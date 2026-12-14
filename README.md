@@ -1,0 +1,155 @@
+# Pterion
+
+A browser-based 3D atlas of the skull, the dura, the brain and ventricles, the cranial nerves,
+and the head's arteries, veins and dural sinuses.
+
+## Run
+
+Double-click `start.command`, or from this folder:
+
+    python3 -m http.server 8137
+
+then open http://localhost:8137. Everything is local; no internet connection is needed.
+
+## Controls
+
+| Action | How |
+| --- | --- |
+| Rotate / pan / zoom | Drag / right-drag / scroll or pinch |
+| Select a structure | Click it, or click its name in the list |
+| Remove the selection | Remove button, Delete or H |
+| Bring it back | Undo remove (Z), its checkbox in the list, or Restore all |
+| Vessels on or off | V, or the Vessels switch |
+| Dura, brain, ventricles, cranial nerves on or off | Their switches in Layers |
+| Large or small arteries, veins and nerves | The Large / Small pills in Layers |
+| Show or hide all small vessels and nerves at once | Major vessels and nerves only (M) |
+| Spin the view in-plane (roll about the line of sight) | Shift + drag |
+| See vessels through bone | Skull opacity slider |
+| Cross-section on or off | C |
+| Move the slice | Scroll, the Position slider, or arrow keys (Shift = 5 mm) |
+| Turn the slice by hand | Set Drag turns to Cut plane (R) and drag, or hold Option/Alt and drag |
+| Turn the slice about one axis | In Cut plane mode, drag one of the rings |
+| Turn the slice by angle | Tilt by angle sliders |
+| Look square-on at the cut | Face cut (F), or pick a View from side |
+| Lift out a bone flap | Craniotome (K): drag a loop on exposed bone |
+| Drill bone away | Burr (B): press and drag on bone; hold still to go deeper |
+| Undo a cut or a removal | Undo (Z) |
+| Put all cut bone back | Restore bone |
+
+The atlas opens with "Major vessels and nerves only" on: every small artery, vein and nerve
+branch is unticked in the Structures list. Press M, or use the Small pills, to bring them in;
+Restore all goes back to this starting set.
+
+Neck vessels are off by default: the common carotid, the external carotid trunk, the
+extracranial parts of the internal carotid and vertebral arteries, the jugular veins, and the
+part of any other vessel that hangs below the skull base behind the jaw. They have their own
+entries under Neck arteries and Jugular and neck veins, and switch on and off with the
+Cervical spine group. The internal carotid is cut at the carotid canal and the vertebral
+artery at the foramen magnum (`SPLIT` in `tools/build_data.py`); the general neck zone is set by
+`NECK_Z` and `NECK_Y` in the same file. The cervical spinal cord and the neck parts of cranial
+nerves IX to XII behave the same way.
+
+With a bone tool on, a drag that starts on the head uses the tool and a drag that starts off it
+turns the head. A stroke may start over dura or brain: the tool does nothing there and cuts once
+it is dragged onto bone, so leftover bits of bone can be painted away from inside an opening,
+and a craniotomy can be extended with a half-moon loop that starts and ends over the dura. A two-finger drag on the trackpad also turns the head while a tool is on (pinch or
+Ctrl + scroll still zooms, Shift + scroll still moves the slice). The craniotome switches itself
+off after each flap; the burr stays on until you press B or Esc. Cut bone is not carved out of the meshes: it is recorded
+in a 0.8 mm voxel volume that the bone shaders read (`src/carve.js`), so cuts are instant and can
+be undone. Cuts are saved in the browser and are still there after a reload or the next visit,
+until you press Restore bone or Restore all; the undo history, the view and which structures
+are shown are not saved.
+
+The selected or hovered bone is drawn with a black outline, so its edges can be told apart from
+the bones next to it. Its cut faces are part of it: on a cross-section, and on the walls of a
+craniotomy or burr hole, the highlighted bone's share of the cut takes its colour and the same
+outline.
+
+Both bone tools work on bone you can see. Dura and brain that are displayed and lie between
+you and a piece of bone stop the tool, so a burr that has gone through the skull meets dura
+rather than the far side of the head, and deep bone (the anterior clinoid from a pterional
+opening, say) can be drilled at any depth once nothing covers it: hide or remove the dura or
+gyri in the way, as you would retract them. Only when no dura or brain is displayed at all is
+there nothing to stop a tool; it is then kept within 70 mm of the first bone surface, more when
+zoomed in or with a small burr (`reachable` in `src/main.js`).
+
+Holding the burr still takes it steadily deeper. It stops when it breaks through into a space
+(press again to carry on with the bone you can now see behind), and when the cursor is over a
+hole or over dura it works on the rim if the ball touches it. The smallest burrs are about the
+size of the 0.8 mm grid the cuts are stored in, so they always take at least 0.9 mm at a touch.
+
+If the files change while the page is open (after an update), a note at the bottom offers a
+reload.
+
+"Large" arteries are the common and internal carotids, vertebrals, basilar, A1, M1, P1 and the
+communicating arteries. "Large" veins are the superior and inferior sagittal, straight, transverse,
+sigmoid, cavernous and petrosal sinuses, the confluence, the internal jugulars, the vein of Galen,
+and the internal cerebral and basal veins. The lists live in `tools/build_data.py`.
+
+A craniotome loop that crosses itself removes everything the line went round (the union of
+its lobes), with no island left where they overlap.
+
+The craniotome cuts at most 1 cm of bone, measured along your line of sight from the outer
+surface under each point of the loop (`CRANIOTOME_DEPTH` in `src/main.js`). Thin vault bone is
+cut through; where the loop crosses thick bone, such as the sphenoid wing in a pterional flap,
+the outer centimetre comes away and the deep part stays. Cutting the same place again takes
+another centimetre; use the burr to work the rest down.
+
+"Large" nerves are the twelve cranial nerve trunks (the olfactory tracts, and the optic nerves,
+chiasm and tracts, for I and II) and the three divisions of the trigeminal. Everything else,
+including the olfactory filaments, is "Small".
+
+The brain is listed by lobe (each gyrus is its own structure), then white matter and
+commissures, basal ganglia, thalamus and hypothalamus, brainstem and cerebellum. On a cut each
+tissue has its own fill: white matter pale, cortex pink, deep nuclei and brainstem darker,
+CSF spaces blue, choroid plexus red, dura violet, nerves yellow. The small hypothalamic nuclei
+are off by default. Nerves and vessels are too thin for the black outline, so they are tinted
+when selected but not outlined.
+
+With the section tool on, the scroll wheel moves the slice. Pinch or Ctrl + scroll still zooms.
+
+## Layout
+
+    index.html, src/     the viewer (three.js, no build step)
+    vendor/              three.js 0.160 (MIT)
+    data/                atlas.bin + atlas.json, generated
+    source-meshes/       BodyParts3D .obj files the data is built from (not in the repository)
+    tools/build_data.py  rebuilds data/ from source-meshes/
+
+Rebuild the data after changing grouping, names or which meshes are included:
+
+    python3 tools/build_data.py source-meshes data
+
+## Anatomy data and licence
+
+See `LICENSE.md` for the full notice.
+
+Meshes are from BodyParts3D / Anatomography 4.3, (c) The Database Center for Life Science,
+licensed CC BY-SA 2.1 Japan (https://creativecommons.org/licenses/by-sa/2.1/jp/). Keep this
+attribution, and share any redistributed derivative under the same licence.
+
+Things to know about the data:
+
+- The dataset models most vessels on the right only. Left-sided vessels here are mirror images
+  of the right, so normal left-right asymmetries (for example transverse sinus dominance) are absent.
+- It contains two overlapping generations of the cerebral arteries. `build_data.py` keeps one
+  copy of each and drops meshes that retrace a vessel already kept.
+- Group assignment (Circle of Willis, MCA, PCA and so on) is done by name in `build_data.py`.
+- Brain, ventricles and nerves are modelled on both sides in the dataset and are not mirrored.
+  The left half of the tentorium is a mirror of the right; the dataset has no left half.
+- The dura is three pieces: the lining of the cranial vault, the falx and the tentorium. The
+  dataset has no arachnoid or pia, and no skull-base dura.
+- The gyri are solid blocks that include their own white matter, so on a cut the cortex is not
+  a thin ribbon, and there are gaps between neighbouring pieces where you see the surface
+  behind the cut.
+- A few meshes are mislabelled in the dataset (for example a right glossopharyngeal nerve
+  named "left"). `build_data.py` renames them (`CNS_RENAME_BY_ID`) and drops the older of any
+  duplicated structure (`CNS_DROP`).
+- The dataset's dura and brain overlap in places. `build_data.py` pulls cortex that would poke
+  through the dura back inside it (`tuck_under_dura`, at most about 5 mm). The dura also runs
+  through thick bone in a few spots (the sphenoid wing), where it shows in a craniotomy before
+  the bone is fully cut.
+- The medulla runs about 1.5 cm below the foramen magnum; switch the Cervical spine on to see
+  it continue as the cord.
+
+For study only. Not for clinical use.

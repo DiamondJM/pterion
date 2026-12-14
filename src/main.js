@@ -1,0 +1,1900 @@
+import * as THREE from 'three';
+import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CarveVolume, injectCarve, wallMaterial, wallUniforms } from './carve.js';
+import { MeshBVH } from './bvh.js';
+
+// Viewer space: X = patient left, Y = superior, Z = anterior. Units are millimetres.
+
+const $ = (sel) => document.querySelector(sel);
+const canvas = $('#view');
+const stage = $('#stage');
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+const rad = THREE.MathUtils.degToRad;
+const deg = THREE.MathUtils.radToDeg;
+const clamp = THREE.MathUtils.clamp;
+
+// ---------------------------------------------------------------- renderer
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+renderer.localClippingEnabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 5, 5000);
+const HOME = { pos: new THREE.Vector3(300, 50, 520), target: new THREE.Vector3(0, -8, 0), up: Y.clone() };
+camera.position.copy(HOME.pos);
+// Vessels live on their own layer so the highlight mask can be drawn without them; otherwise
+// every artery crossing a highlighted bone would be outlined as well.
+const VESSEL_LAYER = 1;
+camera.layers.enable(VESSEL_LAYER);
+scene.add(camera);
+
+// Studio lighting fixed to the patient, not the camera, so shading and shadows shift as
+// the head turns. A soft camera-mounted fill keeps whatever faces the viewer readable.
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const keyLight = new THREE.DirectionalLight(0xfff0dc, 1.9);
+keyLight.position.set(-260, 430, 360); // above, in front, toward the patient's right
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+Object.assign(keyLight.shadow.camera, { left: -240, right: 240, top: 240, bottom: -280, near: 100, far: 1300 });
+keyLight.shadow.bias = -0.0008;
+keyLight.shadow.normalBias = 1.2;
+keyLight.shadow.radius = 5;
+scene.add(keyLight);
+const rimLight = new THREE.DirectionalLight(0xbdd3ff, 1.0);
+rimLight.position.set(320, 140, -380); // behind, toward the patient's left
+scene.add(rimLight);
+const fillLight = new THREE.DirectionalLight(0xffffff, 1.05);
+fillLight.position.set(0.25, 0.3, 1);
+camera.add(fillLight);
+
+let dirty = true;
+const requestRender = () => { dirty = true; };
+
+// ---------------------------------------------------------------- state
+
+const state = {
+  hovered: null,
+  selected: null,
+  undo: [],
+  layers: { bone: true, vessels: true, brain: true, ventricles: true, dura: true, nerves: true },
+  boneOpacity: 1,
+  clickRemoves: false,
+  tool: 'pointer', // 'pointer' | 'craniotome' | 'burr'
+  burrRadius: 3,
+  section: {
+    on: false, preset: 'axial', flip: -1, t: 0, a: 0, b: 0,
+    q: new THREE.Quaternion(), cutVessels: true, outline: true, dragPlane: false, wheel: true,
+  },
+};
+const parts = [];
+const pickables = [];
+let groups = [];
+let defaultOff = new Set();
+const modelBox = new THREE.Box3();
+let carve = null; // bone removed by the craniotome and burr (see carve.js)
+let barriers = []; // displayed dura, brain and ventricle parts: what stops a bone tool (see reachable)
+let barrierShown = false; // whether any of them is dura or brain
+
+// ---------------------------------------------------------------- materials
+
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+const NO_CLIP = [];
+
+// The black line around a highlighted bone is found in image space. Whenever a bone is
+// hovered or selected the scene is drawn a second time into an off-screen "mask", with every
+// material writing a flat id instead of its colour; a final full-screen pass then inks the
+// pixels where that id changes. Because it is the real scene that is drawn, the line follows
+// whatever is actually visible: sutures, cut planes, craniotomy edges, things in front.
+const MASK = { none: 0, hover: 2 / 8, hoverWall: 3 / 8, selected: 5 / 8, selectedWall: 6 / 8 };
+const maskUniforms = { uMaskOn: { value: 0 } };
+function injectMask(shader, id) {
+  shader.uniforms.uMaskOn = maskUniforms.uMaskOn;
+  shader.uniforms.uMaskId = { value: id };
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uMaskOn;\nuniform float uMaskId;')
+    .replace('#include <dithering_fragment>',
+      '#include <dithering_fragment>\nif (uMaskOn > 0.5) gl_FragColor = vec4(uMaskId, 0.0, 0.0, 1.0);');
+}
+
+function materialSet(hex, roughness, envMapIntensity = 0.6) {
+  const base = new THREE.MeshStandardMaterial({
+    color: hex, roughness, metalness: 0, side: THREE.DoubleSide, envMapIntensity,
+    shadowSide: THREE.DoubleSide, clipShadows: true,
+  });
+  const hover = base.clone();
+  hover.emissive = new THREE.Color(hex).multiplyScalar(0.3);
+  const sel = base.clone();
+  sel.color.lerp(new THREE.Color(0xffa914), 0.6);
+  sel.emissive.set(0x5a3300);
+  for (const m of [base, hover, sel]) m.onBeforeCompile = plainShader;
+  return { base, hover, sel };
+}
+function plainShader(shader) { injectMask(shader, this.userData.maskId || 0); }
+const mats = {
+  bone: materialSet(0xead5ae, 0.66, 0.55),
+  tooth: materialSet(0xf4f0e6, 0.28, 0.9),
+  artery: materialSet(0xc62f28, 0.34, 0.9),
+  vein: materialSet(0x3460cc, 0.36, 0.9),
+  sinus: materialSet(0x3f86e0, 0.36, 0.9),
+};
+// Brain, ventricles, dura and nerves. Each part's tissue (from the data) picks its surface
+// colour and the colour of its cut face. The cut fills are painted in `order`, later over
+// earlier, so on a slice the deep nuclei show inside the white matter that encloses them and
+// the ventricles show inside both.
+const TISSUE = {
+  white: { color: 0xefe5d4, rough: 0.55, cut: 0xe2d8c6, order: -7 },
+  grey: { color: 0xd9a99a, rough: 0.5, cut: 0xa9786e, order: -6 },
+  nucleus: { color: 0xb5857f, rough: 0.55, cut: 0x7d5556, order: -5 },
+  csf: { color: 0x6fc0d6, rough: 0.3, cut: 0x1c5670, order: -4 },
+  plexus: { color: 0xcf5f6a, rough: 0.5, cut: 0xc9505c, order: -3 },
+  dura: { color: 0xb7b4c4, rough: 0.7, cut: 0x6c6790, order: -2 },
+  nerve: { color: 0xf0cf4a, rough: 0.45, cut: 0xf5d23c, order: -1 },
+};
+for (const [key, t] of Object.entries(TISSUE)) mats[key] = materialSet(t.color, t.rough, 0.7);
+// Thin, branching structures. They are left out of the outline mask (see VESSEL_LAYER) and
+// are not outlined themselves.
+const THREADLIKE = new Set(['artery', 'vein', 'sinus', 'nerve']);
+
+// Bone surface: the stock physically based material plus (1) mottled colour and fine grain
+// from 3D noise evaluated in patient space, so it needs no UV mapping and does not swim
+// when the head turns, (2) a matching bump, and (3) darkening in concavities using a
+// per-vertex curvature value computed at load (see computeCavity).
+const BONE_PARS = /* glsl */`
+varying vec3 vBonePos;
+varying float vCavity;
+float bHash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float bNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(bHash(i), bHash(i + vec3(1, 0, 0)), f.x), mix(bHash(i + vec3(0, 1, 0)), bHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(bHash(i + vec3(0, 0, 1)), bHash(i + vec3(1, 0, 1)), f.x), mix(bHash(i + vec3(0, 1, 1)), bHash(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
+float bFbm(vec3 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++) { s += a * bNoise(p); p = p * 2.03 + 11.7; a *= 0.5; }
+  return s;
+}
+`;
+const BONE_COLOR = /* glsl */`
+float bonePx = length(fwidth(vBonePos));                 // millimetres per pixel
+float boneFine = 1.0 - smoothstep(0.45, 1.3, bonePx);    // fade grain out before it aliases
+float boneBlotch = bFbm(vBonePos * 0.05);
+float boneGrain = bFbm(vBonePos * 0.5);
+float bonePore = smoothstep(0.64, 0.76, bNoise(vBonePos * 1.7)) * boneFine;
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.90, 0.81, 0.66), smoothstep(0.32, 0.72, boneBlotch));
+diffuseColor.rgb *= 1.0 + (boneGrain - 0.47) * 0.22 * boneFine;
+diffuseColor.rgb *= 1.0 - 0.12 * bonePore;
+float boneHollow = smoothstep(0.5, 1.0, vCavity);
+float boneRidge = smoothstep(0.5, 0.0, vCavity);
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.46, 0.36, 0.25), boneHollow) * (1.0 + 0.12 * boneRidge);
+`;
+const BONE_BUMP = /* glsl */`
+{
+  const float e = 0.3;
+  vec3 g = vec3(
+    bFbm((vBonePos + vec3(e, 0, 0)) * 0.5), bFbm((vBonePos + vec3(0, e, 0)) * 0.5), bFbm((vBonePos + vec3(0, 0, e)) * 0.5)
+  ) - boneGrain;
+  vec3 gv = mat3(viewMatrix) * (g / e);
+  gv -= normal * dot(gv, normal);
+  normal = normalize(normal - gv * (0.42 * boneFine));
+}
+`;
+function boneShader(shader) {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float cavity;\nvarying vec3 vBonePos;\nvarying float vCavity;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBonePos = position;\nvCavity = cavity;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\n${BONE_PARS}`)
+    .replace('#include <color_fragment>', `#include <color_fragment>\n${BONE_COLOR}`)
+    .replace('#include <roughnessmap_fragment>',
+      '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (boneGrain - 0.47) * 0.6 - 0.15 * boneRidge + 0.2 * boneHollow, 0.3, 1.0);')
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BONE_BUMP}`);
+  injectCarve(shader);
+  injectMask(shader, this.userData.maskId || 0);
+}
+function carveShader(shader) { injectCarve(shader); }
+function litShader(shader) { injectCarve(shader); injectMask(shader, this.userData.maskId || 0); }
+for (const key of Object.keys(mats)) {
+  if (THREADLIKE.has(key)) continue;
+  mats[key].hover.userData.maskId = MASK.hover;
+  mats[key].sel.userData.maskId = MASK.selected;
+}
+for (const key of ['bone', 'tooth']) {
+  for (const m of Object.values(mats[key])) m.onBeforeCompile = key === 'bone' ? boneShader : litShader;
+}
+// Shadows have to respect removed bone too, or a craniotomy would let no light in.
+const boneDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+boneDepthMat.onBeforeCompile = carveShader;
+
+/**
+ * Per-vertex concavity in 0..1 (0.5 = flat, higher = hollow): how far a vertex sits below
+ * the average of its neighbours, at the scale of one edge and again after smoothing.
+ * Vertices are welded by position first so seams in the source mesh do not show up as creases.
+ */
+function computeCavity(geometry) {
+  const pos = geometry.attributes.position.array;
+  const nor = geometry.attributes.normal.array;
+  const idx = geometry.index.array;
+  const n = pos.length / 3;
+  const weld = new Uint32Array(n);
+  const seen = new Map();
+  for (let v = 0; v < n; v++) {
+    const k = `${Math.round(pos[3 * v] * 50)},${Math.round(pos[3 * v + 1] * 50)},${Math.round(pos[3 * v + 2] * 50)}`;
+    const w = seen.get(k);
+    if (w === undefined) { seen.set(k, v); weld[v] = v; } else weld[v] = w;
+  }
+  const sum = new Float32Array(n * 3), wn = new Float32Array(n * 3), cnt = new Float32Array(n);
+  for (let v = 0; v < n; v++) {
+    const w = 3 * weld[v];
+    wn[w] += nor[3 * v]; wn[w + 1] += nor[3 * v + 1]; wn[w + 2] += nor[3 * v + 2];
+  }
+  let edge = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    for (let e = 0; e < 3; e++) {
+      const a = weld[idx[t + e]], b = weld[idx[t + (e + 1) % 3]];
+      const dx = pos[3 * b] - pos[3 * a], dy = pos[3 * b + 1] - pos[3 * a + 1], dz = pos[3 * b + 2] - pos[3 * a + 2];
+      edge += Math.hypot(dx, dy, dz);
+      sum[3 * a] += pos[3 * b]; sum[3 * a + 1] += pos[3 * b + 1]; sum[3 * a + 2] += pos[3 * b + 2]; cnt[a]++;
+      sum[3 * b] += pos[3 * a]; sum[3 * b + 1] += pos[3 * a + 1]; sum[3 * b + 2] += pos[3 * a + 2]; cnt[b]++;
+    }
+  }
+  const meanEdge = edge / idx.length || 1;
+  const raw = new Float32Array(n);
+  for (let v = 0; v < n; v++) {
+    if (weld[v] !== v || !cnt[v]) continue;
+    const len = Math.hypot(wn[3 * v], wn[3 * v + 1], wn[3 * v + 2]) || 1;
+    raw[v] = ((sum[3 * v] / cnt[v] - pos[3 * v]) * wn[3 * v]
+      + (sum[3 * v + 1] / cnt[v] - pos[3 * v + 1]) * wn[3 * v + 1]
+      + (sum[3 * v + 2] / cnt[v] - pos[3 * v + 2]) * wn[3 * v + 2]) / (len * meanEdge);
+  }
+  let smooth = raw.slice();
+  const acc = new Float32Array(n);
+  for (let pass = 0; pass < 4; pass++) {
+    acc.fill(0);
+    for (let t = 0; t < idx.length; t += 3) {
+      for (let e = 0; e < 3; e++) {
+        const a = weld[idx[t + e]], b = weld[idx[t + (e + 1) % 3]];
+        acc[a] += smooth[b]; acc[b] += smooth[a];
+      }
+    }
+    const next = new Float32Array(n);
+    for (let v = 0; v < n; v++) if (cnt[v]) next[v] = 0.4 * smooth[v] + 0.6 * acc[v] / cnt[v];
+    smooth = next;
+  }
+  const out = new Float32Array(n);
+  for (let v = 0; v < n; v++) {
+    const w = weld[v];
+    out[v] = clamp(0.5 + 0.9 * raw[w] + 3.2 * smooth[w], 0, 1);
+  }
+  geometry.setAttribute('cavity', new THREE.BufferAttribute(out, 1));
+}
+const capKeyOf = { bone: 'bone', tooth: 'bone', artery: 'artery', vein: 'vein', sinus: 'vein' };
+for (const key of Object.keys(TISSUE)) capKeyOf[key] = key;
+
+// Cut surfaces are filled with the stencil buffer: count back faces minus front faces
+// of every closed mesh in front of the plane, then paint the plane where the count is
+// non-zero. One pass per tissue type so each gets its own cut colour.
+function stencilMaterial(side, op) {
+  return new THREE.MeshBasicMaterial({
+    side, colorWrite: false, depthWrite: false, depthTest: false,
+    stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc,
+    stencilFail: op, stencilZFail: op, stencilZPass: op,
+    clippingPlanes: [clipPlane],
+  });
+}
+const caps = {};
+const planeObj = new THREE.Group();
+planeObj.visible = false;
+scene.add(planeObj);
+for (const [key, order, color] of [
+  ...Object.entries(TISSUE).map(([key, t]) => [key, t.order, t.cut]),
+  ['bone', 1, 0xc9b184], ['artery', 2, 0xff6b57], ['vein', 3, 0x6d9dff],
+]) {
+  const cap = new THREE.Mesh(
+    new THREE.PlaneGeometry(1200, 1200),
+    new THREE.MeshStandardMaterial({
+      color, roughness: 0.95, metalness: 0, side: THREE.DoubleSide,
+      stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+      stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+    }),
+  );
+  cap.material.onBeforeCompile = key === 'bone' ? litShader : plainShader;
+  if (THREADLIKE.has(key)) cap.layers.set(VESSEL_LAYER);
+  cap.receiveShadow = true;
+  cap.renderOrder = order + 0.5;
+  cap.onAfterRender = (r) => r.clearStencil();
+  planeObj.add(cap);
+  caps[key] = {
+    order, cap,
+    back: stencilMaterial(THREE.BackSide, THREE.IncrementWrapStencilOp),
+    front: stencilMaterial(THREE.FrontSide, THREE.DecrementWrapStencilOp),
+  };
+}
+
+// Walls of craniotomies and burr holes: a second stencil count over the bone, this time with
+// the removed region left out, then a pass that draws the wall wherever the count is non-zero.
+const carvePass = {
+  back: stencilMaterial(THREE.BackSide, THREE.IncrementWrapStencilOp),
+  front: stencilMaterial(THREE.FrontSide, THREE.DecrementWrapStencilOp),
+  wall: wallMaterial(maskUniforms.uMaskOn),
+  wallHover: wallMaterial(maskUniforms.uMaskOn, MASK.hoverWall, 0xf0dcae, 0.45),
+  wallSel: wallMaterial(maskUniforms.uMaskOn, MASK.selectedWall, 0xe9a23b, 0.6),
+  order: 5,
+};
+carvePass.back.onBeforeCompile = carveShader;
+carvePass.front.onBeforeCompile = carveShader;
+// Not clipped until a cross-section is switched on (see applySectionMode); left clipped, the count
+// would miss every hole on the hidden side of the idle plane and those walls would not be drawn.
+carvePass.back.clippingPlanes = carvePass.front.clippingPlanes = NO_CLIP;
+wallUniforms.uKeyDir.value.copy(keyLight.position).normalize();
+const carveClear = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({ colorWrite: false, depthTest: false, depthWrite: false }),
+);
+carveClear.frustumCulled = false;
+carveClear.renderOrder = carvePass.order + 0.9;
+carveClear.onAfterRender = (r) => r.clearStencil();
+carveClear.visible = false;
+carveClear.raycast = () => {};
+scene.add(carveClear);
+
+// The highlighted (selected or hovered) bone gets its own cut colour and a black outline on
+// the cut, so its edges can be told apart from the neighbouring bones in cross-section.
+const hlLineMat = new THREE.ShaderMaterial({
+  uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uWidth: { value: 2.5 } },
+  side: THREE.DoubleSide,
+  vertexShader: /* glsl */`
+    attribute vec3 other;
+    attribute float side;
+    uniform vec2 uRes;
+    uniform float uWidth;
+    void main() {
+      vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vec4 b = projectionMatrix * modelViewMatrix * vec4(other, 1.0);
+      vec2 d = (b.xy / b.w - a.xy / a.w) * uRes;
+      d = normalize(d + vec2(1e-5, 0.0));
+      a.xy += vec2(-d.y, d.x) * side * uWidth / uRes * a.w;
+      a.z -= 0.0006 * a.w; // sit just in front of the cut surface
+      gl_Position = a;
+    }`,
+  fragmentShader: 'void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }',
+});
+function makeHighlight(order, color, maskId) {
+  const back = new THREE.Mesh(new THREE.BufferGeometry(), caps.bone.back);
+  const front = new THREE.Mesh(back.geometry, caps.bone.front);
+  const cap = new THREE.Mesh(caps.bone.cap.geometry, caps.bone.cap.material.clone());
+  cap.material.color.set(color);
+  cap.material.userData.maskId = maskId;
+  cap.material.onBeforeCompile = litShader;
+  cap.receiveShadow = true;
+  cap.onAfterRender = (r) => r.clearStencil();
+  const line = new THREE.Mesh(new THREE.BufferGeometry(), hlLineMat);
+  back.renderOrder = front.renderOrder = order;
+  cap.renderOrder = order + 0.1;
+  line.renderOrder = order + 0.2;
+  for (const m of [back, front, cap, line]) { m.visible = false; m.frustumCulled = false; m.raycast = () => {}; }
+  scene.add(back, front, line);
+  planeObj.add(cap);
+  return { back, front, cap, line, part: null };
+}
+const highlight = {
+  selected: makeHighlight(4, 0xe9a23b, MASK.selected),
+  hovered: makeHighlight(4.4, 0xead9b0, MASK.hover),
+};
+
+const maskTarget = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: true, stencilBuffer: true });
+const edgePass = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: { uMask: { value: maskTarget.texture }, uPx: { value: new THREE.Vector2(1, 1) }, uWidth: { value: 2 } },
+  depthTest: false, depthWrite: false, transparent: true, toneMapped: false,
+  vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: /* glsl */`
+    uniform sampler2D uMask;
+    uniform vec2 uPx;
+    uniform float uWidth;
+    float idAt(vec2 uv) { return floor(texture2D(uMask, uv).r * 8.0 + 0.5); }
+    void main() {
+      vec2 uv = gl_FragCoord.xy * uPx;
+      float here = idAt(uv);
+      float n = 0.0;
+      for (int i = 0; i < 12; i++) {
+        float a = float(i) * 0.5235988;
+        if (idAt(uv + vec2(cos(a), sin(a)) * uWidth * uPx) != here) n += 1.0;
+      }
+      float alpha = smoothstep(0.0, 4.0, n);
+      if (alpha <= 0.0) discard;
+      gl_FragColor = vec4(0.0, 0.0, 0.0, alpha);
+    }`,
+}));
+edgePass.frustumCulled = false;
+edgePass.renderOrder = 100;
+edgePass.visible = false;
+edgePass.raycast = () => {};
+scene.add(edgePass);
+let hlDirty = true;
+
+const outline = new THREE.Group();
+{
+  const h = 135;
+  const ring = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints([[-h, -h], [h, -h], [h, h], [-h, h]].map(([x, y]) => new THREE.Vector3(x, y, 0))),
+    new THREE.LineBasicMaterial({ color: 0xf2a93b }),
+  );
+  const sheet = new THREE.Mesh(
+    new THREE.PlaneGeometry(2 * h, 2 * h),
+    new THREE.MeshBasicMaterial({ color: 0xf2a93b, transparent: true, opacity: 0.045, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  sheet.renderOrder = 20;
+  outline.add(ring, sheet);
+  planeObj.add(outline);
+}
+
+// ---------------------------------------------------------------- controls
+
+// The gizmo is created before the trackball so it sees pointer events first and can
+// switch the trackball off before a ring drag is mistaken for a camera drag.
+const gizmo = new TransformControls(camera, canvas);
+gizmo.setMode('rotate');
+gizmo.setSpace('local');
+gizmo.setSize(1.5);
+gizmo.showZ = false; // spinning a plane about its own normal changes nothing
+gizmo.attach(planeObj);
+gizmo.visible = false;
+gizmo.enabled = false;
+scene.add(gizmo);
+
+const controls = new TrackballControls(camera, canvas);
+controls.rotateSpeed = 3.4;
+controls.zoomSpeed = 1.1;
+controls.panSpeed = 0.9;
+controls.staticMoving = true;
+controls.minDistance = 60;
+controls.maxDistance = 2000;
+controls.keys = ['', '', ''];
+controls.target.copy(HOME.target);
+controls.addEventListener('change', requestRender);
+
+gizmo.addEventListener('change', requestRender);
+gizmo.addEventListener('objectChange', onPlaneTurned);
+gizmo.addEventListener('dragging-changed', (e) => {
+  controls.enabled = !e.value;
+  if (!e.value) foldPlaneIntoSliders();
+});
+
+new ResizeObserver(() => {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  const buf = renderer.getDrawingBufferSize(hlLineMat.uniforms.uRes.value);
+  hlLineMat.uniforms.uWidth.value = 2.2 * renderer.getPixelRatio();
+  maskTarget.setSize(buf.x, buf.y);
+  edgePass.material.uniforms.uPx.value.set(1 / buf.x, 1 / buf.y);
+  edgePass.material.uniforms.uWidth.value = 1.15 * renderer.getPixelRatio();
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  controls.handleResize();
+  requestRender();
+}).observe(stage);
+
+// ---------------------------------------------------------------- loading
+
+async function fetchBuffer(url, onProgress) {
+  const res = await fetch(url, { cache: 'no-cache' }); // revalidate so a rebuilt atlas is picked up
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const total = Number(res.headers.get('Content-Length')) || 0;
+  if (!res.body || !total) return res.arrayBuffer();
+  const out = new Uint8Array(total);
+  const reader = res.body.getReader();
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out.set(value, got);
+    got += value.length;
+    onProgress(got / total);
+  }
+  return out.buffer;
+}
+
+function addPart(meta, id, name, positions, indices) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  modelBox.union(geometry.boundingBox);
+
+  const matKey = meta.tissue ? meta.tissue
+    : meta.group === 'Teeth' ? 'tooth'
+    : meta.kind === 'bone' ? 'bone'
+    : meta.group === 'Dural venous sinuses' ? 'sinus'
+    : meta.kind;
+  const capKey = capKeyOf[matKey];
+  if (matKey === 'bone') computeCavity(geometry);
+  const mesh = new THREE.Mesh(geometry, mats[matKey].base);
+  mesh.renderOrder = 10;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  const stencil = [caps[capKey].back, caps[capKey].front].map((m) => {
+    const s = new THREE.Mesh(geometry, m);
+    s.renderOrder = caps[capKey].order;
+    s.raycast = () => {};
+    s.visible = false;
+    mesh.add(s);
+    return s;
+  });
+  let carveMeshes = [];
+  if (capKey === 'bone') {
+    mesh.customDepthMaterial = boneDepthMat;
+    carveMeshes = [[carvePass.back, 0], [carvePass.front, 0], [carvePass.wall, 0.5]].map(([m, o]) => {
+      const c = new THREE.Mesh(geometry, m);
+      c.renderOrder = carvePass.order + o;
+      c.raycast = () => {};
+      c.visible = false;
+      mesh.add(c);
+      return c;
+    });
+  }
+  const solid = !THREADLIKE.has(matKey);
+  if (!solid) for (const m of [mesh, ...stencil]) m.layers.set(VESSEL_LAYER);
+  const part = {
+    id, name, kind: meta.kind, group: meta.group, matKey, capKey, mesh, stencil, carveMeshes,
+    solid, vessel: meta.kind === 'artery' || meta.kind === 'vein',
+    size: SIZED_KINDS.includes(meta.kind) ? meta.kind + (meta.major ? 'Large' : 'Small') : null,
+    on: false, row: null,
+  };
+  part.on = startsOn(part);
+  mesh.userData.part = part;
+  scene.add(mesh);
+  parts.push(part);
+}
+
+// Arteries, veins and nerves come in two sizes. The atlas opens with only the large ones
+// ticked ("Major vessels and nerves only"); that is also what Restore all goes back to.
+const SIZED_KINDS = ['artery', 'vein', 'nerve'];
+const SIZES = SIZED_KINDS.flatMap((k) => [`${k}Large`, `${k}Small`]);
+const LARGE = SIZED_KINDS.map((k) => `${k}Large`), SMALL = SIZED_KINDS.map((k) => `${k}Small`);
+const isDefaultOn = (p) => !defaultOff.has(p.group);
+const startsOn = (p) => isDefaultOn(p) && !SMALL.includes(p.size);
+
+async function load() {
+  const meta = await (await fetch('data/atlas.json', { cache: 'no-cache' })).json();
+  const buf = await fetchBuffer('data/atlas.bin', (p) => { $('#loading-bar').style.width = `${Math.round(p * 100)}%`; });
+  groups = meta.groups;
+  defaultOff = new Set(meta.defaultOff);
+  for (const m of meta.parts) {
+    const pos = new Float32Array(buf, m.vOff, m.vCount * 3);
+    const idx = new Uint16Array(buf, m.iOff, m.iCount);
+    addPart(m, m.id, m.name, pos, idx);
+    if (m.mirrorName) {
+      // Mirror across the midsagittal plane; reverse winding so faces still point outward.
+      const mpos = new Float32Array(pos);
+      for (let i = 0; i < mpos.length; i += 3) mpos[i] = -mpos[i];
+      const midx = new Uint16Array(idx.length);
+      for (let i = 0; i < idx.length; i += 3) {
+        midx[i] = idx[i]; midx[i + 1] = idx[i + 2]; midx[i + 2] = idx[i + 1];
+      }
+      addPart(m, `${m.id}-L`, m.mirrorName, mpos, midx);
+    }
+  }
+  const skull = new THREE.Box3();
+  for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
+  carve = new CarveVolume(skull);
+  await loadCuts();
+  buildTree();
+  refreshVisibility();
+  planeFromSliders();
+  syncCarve();
+  $('#loading').remove();
+}
+
+// ---------------------------------------------------------------- visibility, selection
+
+const LAYER_OF = { bone: 'bone', artery: 'vessels', vein: 'vessels', brain: 'brain', ventricle: 'ventricles', dura: 'dura', nerve: 'nerves' };
+function layerOn(p) {
+  return state.layers[LAYER_OF[p.kind]];
+}
+
+function refreshVisibility() {
+  pickables.length = 0;
+  for (const p of parts) {
+    const v = p.on && layerOn(p);
+    p.mesh.visible = v;
+    if (v) pickables.push(p.mesh);
+  }
+  barriers = parts.filter((p) => p.mesh.visible && p.solid && p.capKey !== 'bone');
+  barrierShown = barriers.some((p) => p.kind === 'dura' || p.kind === 'brain');
+  if (state.hovered && !state.hovered.mesh.visible) setHovered(null);
+  hlDirty = true;
+  syncTree();
+  syncLayerUI();
+  requestRender();
+}
+
+function paint(p) {
+  if (!p) return;
+  const set = mats[p.matKey];
+  p.mesh.material = p === state.selected ? set.sel : p === state.hovered ? set.hover : set.base;
+  if (p.carveMeshes.length) {
+    p.carveMeshes[2].material = p === state.selected ? carvePass.wallSel : p === state.hovered ? carvePass.wallHover : carvePass.wall;
+  }
+  if (p.row) {
+    p.row.classList.toggle('selected', p === state.selected);
+    p.row.classList.toggle('hover', p === state.hovered);
+  }
+  hlDirty = true;
+  requestRender();
+}
+
+function setHovered(p) {
+  if (p === state.hovered) return;
+  const old = state.hovered;
+  state.hovered = p;
+  paint(old);
+  paint(p);
+}
+
+function setSelected(p, { reveal = false } = {}) {
+  const old = state.selected;
+  state.selected = p;
+  paint(old);
+  paint(p);
+  $('#info-empty').hidden = !!p;
+  $('#info-body').hidden = !p;
+  if (p) {
+    $('#info-kind').textContent = p.group;
+    $('#info-name').textContent = p.name;
+    if (reveal && p.row) {
+      p.row.closest('.group').classList.add('open');
+      p.row.scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+
+function removeParts(list) {
+  const changed = list.filter((p) => p.on);
+  if (!changed.length) return;
+  for (const p of changed) p.on = false;
+  state.undo.push(changed);
+  if (state.selected && !state.selected.on) setSelected(null);
+  $('#btn-undo').disabled = false;
+  refreshVisibility();
+}
+
+// Bone cuts are kept in the browser (IndexedDB) so they are still there after a reload. Only
+// the cuts are kept: not the undo history, the view, or which structures are shown.
+// (the database keeps the app's first name, so cuts saved before the rename are still found)
+const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts';
+function cutsStore(mode) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(CUTS_DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(CUTS_STORE);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction(CUTS_STORE, mode);
+      tx.oncomplete = () => open.result.close();
+      resolve(tx.objectStore(CUTS_STORE));
+    };
+  });
+}
+let cutsTimer = 0;
+/** Save the cuts shortly after they change (or forget them, if there are none left). */
+function saveCuts() {
+  clearTimeout(cutsTimer);
+  cutsTimer = setTimeout(async () => {
+    try {
+      const snap = carve.snapshot();
+      const store = await cutsStore('readwrite');
+      if (snap) store.put(snap, CUTS_KEY); else store.delete(CUTS_KEY);
+    } catch (err) { console.warn('Cuts could not be saved', err); }
+  }, 200);
+}
+async function loadCuts() {
+  try {
+    const store = await cutsStore('readonly');
+    const saved = await new Promise((resolve, reject) => {
+      const get = store.get(CUTS_KEY);
+      get.onsuccess = () => resolve(get.result);
+      get.onerror = () => reject(get.error);
+    });
+    if (saved) carve.restore(renderer, saved);
+  } catch (err) { console.warn('Saved cuts could not be read', err); }
+}
+
+/** Undo the last removal: structures taken away, or bone cut with a tool. */
+function undoRemove() {
+  const last = state.undo.pop();
+  if (!last) return;
+  if (Array.isArray(last)) for (const p of last) p.on = true;
+  else { carve.undo(renderer, last.carve); syncCarve(); saveCuts(); }
+  $('#btn-undo').disabled = !state.undo.length;
+  refreshVisibility();
+}
+
+function restoreAll() {
+  for (const p of parts) p.on = startsOn(p);
+  state.undo.length = 0;
+  $('#btn-undo').disabled = true;
+  if (carve) { carve.clear(renderer); syncCarve(); saveCuts(); }
+  refreshVisibility();
+}
+
+/** Put back all bone taken with the craniotome and burr. */
+function restoreBone() {
+  carve.clear(renderer);
+  state.undo = state.undo.filter(Array.isArray);
+  $('#btn-undo').disabled = !state.undo.length;
+  syncCarve();
+  saveCuts();
+}
+
+/** Show or hide the passes that draw the walls of holes, and keep their bounds current. */
+function syncCarve() {
+  if (!carve) return;
+  const show = carve.active && state.boneOpacity >= 1;
+  for (const p of parts) for (const m of p.carveMeshes) m.visible = show;
+  carveClear.visible = show;
+  wallUniforms.uBoxMin.value.copy(carve.bounds.min).addScalar(-1.5);
+  wallUniforms.uBoxMax.value.copy(carve.bounds.max).addScalar(1.5);
+  $('#carve-reset').disabled = !carve.active;
+  hlDirty = true;
+  requestRender();
+}
+
+// ---------------------------------------------------------------- picking
+
+const raycaster = new THREE.Raycaster();
+raycaster.layers.enable(VESSEL_LAYER);
+const ndc = new THREE.Vector2();
+
+function isClipped(part) {
+  return state.section.on && (!part.vessel || state.section.cutVessels);
+}
+
+function pickAt(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(pickables, false);
+  const ghostSkull = state.boneOpacity < 0.5;
+  let bone = null;
+  for (const h of hits) {
+    const part = h.object.userData.part;
+    if (isClipped(part) && clipPlane.distanceToPoint(h.point) < 0) continue; // cut away
+    if (part.capKey === 'bone' && carve.removedAt(h.point)) continue; // drilled or lifted out
+    if (ghostSkull && part.kind === 'bone') { bone = bone || part; continue; } // reach through a faded skull
+    return part;
+  }
+  return bone;
+}
+
+const pointer = { x: 0, y: 0, pending: false, downX: 0, downY: 0, down: false, onGizmo: false };
+const tooltip = $('#tooltip');
+
+canvas.addEventListener('pointermove', (e) => {
+  pointer.x = e.clientX; pointer.y = e.clientY;
+  if (e.buttons === 0 && e.pointerType !== 'touch') pointer.pending = true;
+  else tooltip.hidden = true;
+});
+canvas.addEventListener('pointerleave', () => { pointer.pending = false; setHovered(null); tooltip.hidden = true; });
+canvas.addEventListener('pointerdown', (e) => {
+  pointer.down = e.button === 0;
+  pointer.downX = e.clientX; pointer.downY = e.clientY;
+  pointer.onGizmo = gizmo.enabled && (gizmo.dragging || gizmo.axis !== null);
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (!pointer.down) return;
+  pointer.down = false;
+  if (pointer.onGizmo || Math.hypot(e.clientX - pointer.downX, e.clientY - pointer.downY) > 5) return;
+  const part = pickAt(e.clientX, e.clientY);
+  if (part && state.clickRemoves) removeParts([part]);
+  else setSelected(part, { reveal: true });
+});
+
+function updateHover() {
+  pointer.pending = false;
+  if (state.tool !== 'pointer') return toolHover();
+  const overGizmo = gizmo.enabled && gizmo.axis !== null;
+  const part = overGizmo ? null : pickAt(pointer.x, pointer.y);
+  setHovered(part);
+  if (part) {
+    const r = stage.getBoundingClientRect();
+    tooltip.textContent = part.name;
+    tooltip.style.left = `${pointer.x - r.left}px`;
+    tooltip.style.top = `${pointer.y - r.top}px`;
+  }
+  tooltip.hidden = !part;
+  canvas.style.cursor = part ? 'pointer' : '';
+}
+
+// ---------------------------------------------------------------- structure tree
+
+const NECK_VESSEL_GROUPS = ['Neck arteries', 'Jugular and neck veins', 'Spinal cord', 'Cranial nerves in the neck'];
+const tree = $('#tree');
+const groupEls = new Map();
+
+function buildTree() {
+  const kindTitle = { bone: 'Bones', dura: 'Dura', brain: 'Brain', ventricle: 'Ventricles', nerve: 'Cranial nerves', artery: 'Arteries', vein: 'Veins' };
+  let lastKind = null;
+  for (const g of groups) {
+    const members = parts.filter((p) => p.group === g).sort((a, b) => a.name.localeCompare(b.name));
+    if (!members.length) continue;
+    if (members[0].kind !== lastKind) {
+      lastKind = members[0].kind;
+      const h = document.createElement('div');
+      h.className = 'kind-head';
+      h.textContent = kindTitle[lastKind];
+      tree.append(h);
+    }
+    const el = document.createElement('div');
+    el.className = 'group';
+    el.innerHTML = '<div class="group-head"><span class="caret">&#9654;</span><input type="checkbox">'
+      + '<span class="name"></span><span class="count"></span></div><div class="group-body"></div>';
+    el.querySelector('.name').textContent = g;
+    const body = el.querySelector('.group-body');
+    for (const p of members) {
+      const row = document.createElement('div');
+      row.className = 'part';
+      row.innerHTML = '<input type="checkbox"><span class="label"></span>';
+      row.querySelector('.label').textContent = p.name;
+      row._part = p;
+      p.row = row;
+      body.append(row);
+    }
+    tree.append(el);
+    groupEls.set(g, { el, members, box: el.querySelector('.group-head input'), count: el.querySelector('.count') });
+  }
+
+  tree.addEventListener('click', (e) => {
+    const row = e.target.closest('.part');
+    if (row) {
+      if (e.target.tagName !== 'INPUT') setSelected(row._part === state.selected ? null : row._part);
+      return;
+    }
+    const head = e.target.closest('.group-head');
+    if (head && e.target.tagName !== 'INPUT') head.parentElement.classList.toggle('open');
+  });
+  tree.addEventListener('change', (e) => {
+    const row = e.target.closest('.part');
+    if (row) {
+      row._part.on = e.target.checked;
+    } else {
+      const name = e.target.closest('.group').querySelector('.name').textContent;
+      const major = majorOnly();
+      for (const p of groupEls.get(name).members) p.on = e.target.checked;
+      // The neck vessels, neck nerves and spinal cord are off by default because they hang in
+      // space below the skull. The cervical spine gives them context, so they come and go with it.
+      if (name === 'Cervical spine') {
+        for (const g of NECK_VESSEL_GROUPS) {
+          // In "major only" mode the small neck branches stay off.
+          for (const p of groupEls.get(g)?.members ?? []) p.on = e.target.checked && !(major && SMALL.includes(p.size));
+        }
+      }
+    }
+    if (state.selected && !state.selected.on) setSelected(null);
+    refreshVisibility();
+  });
+  tree.addEventListener('mouseover', (e) => {
+    const row = e.target.closest('.part');
+    setHovered(row && row._part.mesh.visible ? row._part : null);
+  });
+  tree.addEventListener('mouseleave', () => setHovered(null));
+}
+
+function syncTree() {
+  for (const { members, box, count } of groupEls.values()) {
+    let on = 0;
+    for (const p of members) {
+      if (p.on) on++;
+      p.row.firstChild.checked = p.on;
+      p.row.classList.toggle('off', !p.on || !layerOn(p));
+    }
+    box.checked = on === members.length;
+    box.indeterminate = on > 0 && on < members.length;
+    count.textContent = on === members.length ? `${on}` : `${on}/${members.length}`;
+  }
+}
+
+$('#search').addEventListener('input', (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  for (const { el, members } of groupEls.values()) {
+    let any = false;
+    for (const p of members) {
+      const hit = !q || p.name.toLowerCase().includes(q);
+      p.row.classList.toggle('hidden', !hit);
+      any = any || hit;
+    }
+    el.classList.toggle('hidden', !any);
+    if (q) el.classList.toggle('open', any);
+  }
+});
+
+// ---------------------------------------------------------------- layers
+
+// Large / Small are not separate visibility switches: they tick and untick the matching
+// entries in the Structures list, so individual vessels can be added back afterwards.
+const ofSize = (...keys) => parts.filter((p) => keys.includes(p.size));
+
+function majorOnly() {
+  return !ofSize(...SMALL).some((p) => p.on) && ofSize(...LARGE).some((p) => p.on);
+}
+function syncLayerUI() {
+  for (const k of Object.keys(state.layers)) $(`#layer-${k}`).checked = state.layers[k];
+  for (const k of SIZES) {
+    const members = ofSize(k);
+    const on = members.filter((p) => p.on).length;
+    const full = members.filter(isDefaultOn).every((p) => p.on);
+    const pill = $(`#layer-${k}`);
+    pill.classList.toggle('on', on > 0 && full);
+    pill.classList.toggle('some', on > 0 && !full);
+  }
+  $('#major-only').classList.toggle('on', parts.length > 0 && majorOnly());
+}
+/** Tick the default set of the given size classes, or untick all of them. */
+function setSizes(keys, on) {
+  if (on) {
+    for (const p of ofSize(...keys)) if (isDefaultOn(p)) p.on = true;
+    refreshVisibility();
+  } else {
+    removeParts(ofSize(...keys)); // through the undo stack, so Z brings them back
+  }
+}
+// Bone stops casting shadows when it is see-through (no solid shadow on the vessels inside)
+// and when a cut is open (no hard shadow edge across the exposed interior). The camera fill
+// comes up with the cut so the inside of the skull stays readable from any side.
+function syncBoneShadows() {
+  const cast = state.boneOpacity >= 1 && !state.section.on;
+  for (const p of parts) if (p.kind === 'bone') p.mesh.castShadow = cast;
+  fillLight.intensity = state.section.on ? 1.7 : 1.05;
+}
+
+function setLayers(patch) {
+  Object.assign(state.layers, patch);
+  syncLayerUI();
+  if (state.selected && !layerOn(state.selected)) setSelected(null);
+  refreshVisibility();
+}
+function toggleMajorOnly() {
+  state.layers.vessels = state.layers.nerves = true;
+  if (majorOnly()) {
+    setSizes(SMALL, true);
+  } else {
+    for (const p of ofSize(...LARGE)) if (isDefaultOn(p)) p.on = true; // neck trunks stay as they are
+    setSizes(SMALL, false);
+    refreshVisibility();
+  }
+}
+for (const k of Object.keys(state.layers)) {
+  $(`#layer-${k}`).addEventListener('change', (e) => setLayers({ [k]: e.target.checked }));
+}
+for (const k of SIZES) {
+  $(`#layer-${k}`).addEventListener('click', () => {
+    state.layers[k.startsWith('nerve') ? 'nerves' : 'vessels'] = true;
+    setSizes([k], !ofSize(k).some((p) => p.on));
+    refreshVisibility();
+  });
+}
+$('#major-only').addEventListener('click', toggleMajorOnly);
+
+$('#bone-opacity').addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  state.boneOpacity = v;
+  $('#bone-opacity-out').textContent = `${Math.round(v * 100)}%`;
+  for (const key of ['bone', 'tooth']) {
+    for (const m of Object.values(mats[key])) {
+      m.opacity = v;
+      m.transparent = v < 1;
+      m.depthWrite = v >= 1;
+      m.needsUpdate = true;
+    }
+  }
+  syncBoneShadows();
+  syncCarve();
+  requestRender();
+});
+
+// ---------------------------------------------------------------- cross-section
+
+const PRESETS = {
+  axial: { normal: Y, up: Z, sides: ['Above', 'Below'], a: 'Pitch (nod forward or back)', b: 'Roll (tilt to one side)' },
+  coronal: { normal: Z, up: Y, sides: ['Front', 'Behind'], a: 'Pitch (toward axial)', b: 'Yaw (toward sagittal)' },
+  sagittal: { normal: X, up: Y, sides: ['Left', 'Right'], a: 'Roll (toward axial)', b: 'Yaw (toward coronal)' },
+};
+const qBase = new THREE.Quaternion();
+const qTmp = new THREE.Quaternion();
+const vN = new THREE.Vector3();
+const vP = new THREE.Vector3();
+
+function planeNormal(out = vN) {
+  return out.set(0, 0, 1).applyQuaternion(state.section.q).normalize();
+}
+
+function sliceRange(n) {
+  let lo = Infinity, hi = -Infinity;
+  const { min, max } = modelBox;
+  for (let i = 0; i < 8; i++) {
+    const d = (i & 1 ? max.x : min.x) * n.x + (i & 2 ? max.y : min.y) * n.y + (i & 4 ? max.z : min.z) * n.z;
+    lo = Math.min(lo, d); hi = Math.max(hi, d);
+  }
+  return [Math.ceil(lo), Math.floor(hi)];
+}
+
+/** Rebuild the cut plane from preset + tilt sliders + position. */
+function planeFromSliders() {
+  const s = state.section;
+  qBase.setFromUnitVectors(Z, PRESETS[s.preset].normal);
+  s.q.copy(qBase)
+    .multiply(qTmp.setFromAxisAngle(X, rad(s.a)))
+    .multiply(qTmp.setFromAxisAngle(Y, rad(s.b)));
+  const n = planeNormal();
+  const [lo, hi] = sliceRange(n);
+  s.t = clamp(s.t, lo, hi);
+  planeObj.quaternion.copy(s.q);
+  planeObj.position.copy(n).multiplyScalar(s.t);
+  commitPlane();
+
+  const tEl = $('#sec-t');
+  tEl.min = lo; tEl.max = hi; tEl.value = s.t;
+  $('#sec-t-out').textContent = `${s.t > 0 ? '+' : ''}${s.t.toFixed(1)} mm`;
+  $('#sec-a').value = s.a; $('#sec-a-out').textContent = `${Math.round(s.a)}°`;
+  $('#sec-b').value = s.b; $('#sec-b-out').textContent = `${Math.round(s.b)}°`;
+}
+
+/** Push planeObj's current pose into the clipping plane. */
+function commitPlane() {
+  const s = state.section;
+  vN.set(0, 0, 1).applyQuaternion(planeObj.quaternion).normalize();
+  // Everything on the far side of the viewer's look direction is kept.
+  clipPlane.setFromNormalAndCoplanarPoint(vP.copy(vN).multiplyScalar(s.flip), planeObj.position);
+  wallUniforms.uClip.value.set(clipPlane.normal.x, clipPlane.normal.y, clipPlane.normal.z, clipPlane.constant);
+  hlDirty = true;
+  requestRender();
+}
+
+/** The plane was turned by hand (ring or free drag): take its pose as the cut. */
+function onPlaneTurned() {
+  state.section.q.copy(planeObj.quaternion);
+  commitPlane();
+}
+
+function foldPlaneIntoSliders() {
+  // Fold the free rotation back into the two tilt sliders so everything stays in step.
+  const s = state.section;
+  const n = planeNormal(new THREE.Vector3());
+  const local = n.clone().applyQuaternion(qTmp.copy(qBase).invert());
+  if (local.z < 0) { // tipped past 90 degrees: same plane, described from the other side
+    local.negate(); n.negate();
+    s.flip = -s.flip;
+  }
+  s.b = deg(Math.asin(clamp(local.x, -1, 1)));
+  s.a = deg(Math.atan2(-local.y, local.z));
+  s.t = planeObj.position.dot(n);
+  planeFromSliders();
+  syncSectionUI();
+}
+
+function applySectionMode() {
+  const s = state.section;
+  for (const [key, set] of Object.entries(mats)) {
+    const clipped = s.on && (!(key === 'artery' || key === 'vein' || key === 'sinus') || s.cutVessels);
+    for (const m of Object.values(set)) {
+      m.clippingPlanes = clipped ? [clipPlane] : NO_CLIP;
+      m.needsUpdate = true;
+    }
+  }
+  for (const p of parts) {
+    const clipped = isClipped(p);
+    p.stencil[0].visible = clipped;
+    p.stencil[1].visible = clipped;
+  }
+  for (const m of [carvePass.back, carvePass.front]) {
+    m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
+    m.needsUpdate = true;
+  }
+  wallUniforms.uClipOn.value = s.on ? 1 : 0;
+  hlDirty = true;
+  syncBoneShadows();
+  planeObj.visible = s.on;
+  outline.visible = s.outline;
+  caps.artery.cap.visible = caps.vein.cap.visible = s.cutVessels;
+  gizmo.visible = gizmo.enabled = s.on && s.dragPlane;
+  canvas.classList.toggle('turning-plane', s.on && s.dragPlane);
+  requestRender();
+}
+
+function syncSectionUI() {
+  const s = state.section, P = PRESETS[s.preset];
+  $('#sec-on').checked = s.on;
+  $('#sec-body').classList.toggle('disabled', !s.on);
+  for (const b of $('#sec-preset').children) b.classList.toggle('on', b.dataset.v === s.preset);
+  const [first, second] = $('#sec-side').children;
+  first.textContent = P.sides[0]; second.textContent = P.sides[1];
+  first.classList.toggle('on', s.flip === -1); second.classList.toggle('on', s.flip === 1);
+  $('#sec-a-label').textContent = P.a;
+  $('#sec-b-label').textContent = P.b;
+  for (const b of $('#sec-drag').children) b.classList.toggle('on', (b.dataset.v === 'plane') === s.dragPlane);
+  $('#sec-vessels').checked = s.cutVessels;
+  $('#sec-outline').checked = s.outline;
+  $('#sec-wheel').checked = s.wheel;
+}
+
+function setSection(on) {
+  state.section.on = on;
+  syncSectionUI();
+  applySectionMode();
+}
+
+function moveSlice(mm) {
+  state.section.t += mm;
+  planeFromSliders();
+}
+
+/** Turn the camera to look square-on at the cut from the chosen side. */
+function faceCut() {
+  const s = state.section;
+  const look = planeNormal(new THREE.Vector3()).multiplyScalar(s.flip);
+  const target = planeObj.position.clone();
+  const dist = camera.position.distanceTo(controls.target);
+  const up = PRESETS[s.preset].up.clone();
+  up.addScaledVector(look, -up.dot(look));
+  if (up.lengthSq() < 1e-4) up.copy(Y).addScaledVector(look, -Y.dot(look));
+  flyTo(target.clone().addScaledVector(look, -dist), target, up.normalize());
+}
+
+$('#sec-on').addEventListener('change', (e) => setSection(e.target.checked));
+$('#sec-preset').addEventListener('click', (e) => {
+  const v = e.target.dataset.v;
+  if (!v) return;
+  Object.assign(state.section, { preset: v, a: 0, b: 0, t: 0 });
+  planeFromSliders();
+  syncSectionUI();
+});
+$('#sec-side').addEventListener('click', (e) => {
+  if (!e.target.dataset.v) return;
+  state.section.flip = Number(e.target.dataset.v);
+  commitPlane();
+  syncSectionUI();
+  faceCut();
+});
+$('#sec-t').addEventListener('input', (e) => { state.section.t = Number(e.target.value); planeFromSliders(); });
+$('#sec-a').addEventListener('input', (e) => { state.section.a = Number(e.target.value); planeFromSliders(); });
+$('#sec-b').addEventListener('input', (e) => { state.section.b = Number(e.target.value); planeFromSliders(); });
+function setDragPlane(on) {
+  state.section.dragPlane = on;
+  syncSectionUI();
+  applySectionMode();
+}
+$('#sec-drag').addEventListener('click', (e) => { if (e.target.dataset.v) setDragPlane(e.target.dataset.v === 'plane'); });
+
+// Free rotation of the cut: in "Cut plane" drag mode (or with Alt/Option held) a left-drag
+// turns the plane about its centre, following the pointer like a trackball. Captured on the
+// stage so the camera controls never see the gesture.
+let planeDrag = null;
+const qDrag = new THREE.Quaternion();
+stage.addEventListener('pointerdown', (e) => {
+  const s = state.section;
+  if (!s.on || e.target !== canvas || e.button !== 0 || e.shiftKey || !(s.dragPlane || e.altKey)) return;
+  if (gizmo.enabled && gizmo.axis !== null) return; // on a ring: let the ring handle it
+  if (state.tool !== 'pointer' && !e.altKey) return; // a bone tool is active: only Alt-drag turns the plane
+  e.stopPropagation();
+  e.preventDefault();
+  planeDrag = { x: e.clientX, y: e.clientY };
+  controls.enabled = false;
+  setHovered(null);
+  tooltip.hidden = true;
+  window.addEventListener('pointermove', onPlaneDragMove);
+  window.addEventListener('pointerup', onPlaneDragEnd);
+  window.addEventListener('pointercancel', onPlaneDragEnd);
+}, { capture: true });
+function onPlaneDragMove(e) {
+  const k = Math.PI / Math.min(stage.clientWidth, stage.clientHeight);
+  const dx = (e.clientX - planeDrag.x) * k, dy = (e.clientY - planeDrag.y) * k;
+  planeDrag.x = e.clientX; planeDrag.y = e.clientY;
+  qDrag.setFromAxisAngle(vP.copy(Y).applyQuaternion(camera.quaternion), dx);
+  planeObj.quaternion.premultiply(qDrag);
+  qDrag.setFromAxisAngle(vP.copy(X).applyQuaternion(camera.quaternion), dy);
+  planeObj.quaternion.premultiply(qDrag).normalize();
+  onPlaneTurned();
+}
+function onPlaneDragEnd() {
+  window.removeEventListener('pointermove', onPlaneDragMove);
+  window.removeEventListener('pointerup', onPlaneDragEnd);
+  window.removeEventListener('pointercancel', onPlaneDragEnd);
+  planeDrag = null;
+  controls.enabled = !anim;
+  foldPlaneIntoSliders();
+}
+$('#sec-face').addEventListener('click', faceCut);
+$('#sec-reset').addEventListener('click', () => { Object.assign(state.section, { a: 0, b: 0, t: 0 }); planeFromSliders(); });
+$('#sec-vessels').addEventListener('change', (e) => { state.section.cutVessels = e.target.checked; applySectionMode(); });
+$('#sec-outline').addEventListener('change', (e) => { state.section.outline = e.target.checked; applySectionMode(); });
+$('#sec-wheel').addEventListener('change', (e) => { state.section.wheel = e.target.checked; });
+
+/** Turn the view about its centre as if the pointer had dragged (dx, dy) pixels. */
+const qOrbit = new THREE.Quaternion();
+const vEye = new THREE.Vector3();
+const vRight = new THREE.Vector3();
+function orbitBy(dx, dy) {
+  const k = 0.0055; // radians per pixel
+  vEye.copy(camera.position).sub(controls.target);
+  const up = vP.copy(camera.up).normalize();
+  vRight.crossVectors(up, vEye).normalize();
+  qOrbit.setFromAxisAngle(up, -dx * k);
+  qTmp.setFromAxisAngle(vRight, -dy * k);
+  qOrbit.multiply(qTmp);
+  vEye.applyQuaternion(qOrbit);
+  camera.up.applyQuaternion(qOrbit).normalize();
+  camera.position.copy(controls.target).add(vEye);
+  camera.lookAt(controls.target);
+  setHovered(null);
+  tooltip.hidden = true;
+  burrRing.setAttribute('visibility', 'hidden');
+  requestRender();
+}
+
+// With the section tool on, the wheel steps through slices like a scan viewer.
+// Captured on the stage so it runs before the trackball's zoom handler.
+stage.addEventListener('wheel', (e) => {
+  const s = state.section;
+  if (e.target !== canvas) return;
+  // With a bone tool on, a one-finger drag on bone cuts, so a two-finger drag on the trackpad
+  // turns the head instead of zooming or moving the slice. Pinch (which arrives as Ctrl +
+  // wheel) still zooms. A mouse wheel cannot be told from a trackpad reliably, so it turns
+  // the head too while a tool is on, except where it reports whole lines (deltaMode 1).
+  if (state.tool !== 'pointer' && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.deltaMode === 0 && !anim) {
+    e.preventDefault();
+    e.stopPropagation();
+    orbitBy(-e.deltaX, -e.deltaY);
+    return;
+  }
+  if (!s.on) return;
+  const slice = e.shiftKey || (s.wheel && !e.ctrlKey && !e.metaKey);
+  if (!slice) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const d = e.deltaY || e.deltaX;
+  const mm = e.deltaMode === 1 ? clamp(d, -3, 3) : clamp(d, -60, 60) * 0.035;
+  moveSlice(mm * s.flip); // scrolling down goes deeper, away from the viewer
+}, { capture: true, passive: false });
+
+// ---------------------------------------------------------------- highlighted bone on the cut
+
+/** Where the cut plane crosses a part's surface: pairs of points, one pair per triangle crossed. */
+function cutSegments(part) {
+  const pos = part.mesh.geometry.attributes.position.array;
+  const idx = part.mesh.geometry.index.array;
+  const n = clipPlane.normal, c = clipPlane.constant;
+  const dist = new Float32Array(pos.length / 3);
+  for (let v = 0, i = 0; v < dist.length; v++, i += 3) dist[v] = n.x * pos[i] + n.y * pos[i + 1] + n.z * pos[i + 2] + c;
+  const out = [];
+  const pt = [0, 0, 0, 0, 0, 0];
+  for (let t = 0; t < idx.length; t += 3) {
+    let k = 0;
+    for (let e = 0; e < 3 && k < 2; e++) {
+      const a = idx[t + e], b = idx[t + (e + 1) % 3];
+      const da = dist[a], db = dist[b];
+      if ((da < 0) === (db < 0)) continue;
+      const f = da / (da - db);
+      for (let j = 0; j < 3; j++) pt[3 * k + j] = pos[3 * a + j] + f * (pos[3 * b + j] - pos[3 * a + j]);
+      k++;
+    }
+    if (k < 2) continue;
+    if (carve.active && carve.sample((pt[0] + pt[3]) / 2, (pt[1] + pt[4]) / 2, (pt[2] + pt[5]) / 2) > 0.5) continue;
+    out.push(pt[0], pt[1], pt[2], pt[3], pt[4], pt[5]);
+  }
+  return out;
+}
+
+function setHighlight(h, part) {
+  const show = !!part && part.solid && state.section.on && part.mesh.visible;
+  h.back.visible = h.front.visible = h.cap.visible = h.line.visible = show;
+  if (!show) return;
+  h.back.geometry = h.front.geometry = part.mesh.geometry;
+  const seg = cutSegments(part);
+  const count = seg.length / 6;
+  const position = new Float32Array(count * 12), other = new Float32Array(count * 12);
+  const side = new Float32Array(count * 4), index = new Uint32Array(count * 6);
+  for (let s = 0; s < count; s++) {
+    const p = seg.slice(6 * s, 6 * s + 3), q = seg.slice(6 * s + 3, 6 * s + 6);
+    position.set(p, 12 * s); position.set(p, 12 * s + 3); position.set(q, 12 * s + 6); position.set(q, 12 * s + 9);
+    other.set(q, 12 * s); other.set(q, 12 * s + 3); other.set(p, 12 * s + 6); other.set(p, 12 * s + 9);
+    side.set([1, -1, -1, 1], 4 * s);
+    index.set([4 * s, 4 * s + 1, 4 * s + 2, 4 * s + 2, 4 * s + 1, 4 * s + 3], 6 * s);
+  }
+  h.line.geometry.dispose();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  g.setAttribute('other', new THREE.BufferAttribute(other, 3));
+  g.setAttribute('side', new THREE.BufferAttribute(side, 1));
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  h.line.geometry = g;
+}
+
+function updateHighlightCut() {
+  hlDirty = false;
+  if (!carve) return;
+  setHighlight(highlight.selected, state.selected);
+  setHighlight(highlight.hovered, state.hovered === state.selected ? null : state.hovered);
+}
+
+// ---------------------------------------------------------------- bone tools
+//
+// Craniotome: drag a loop on exposed bone; on release the full thickness of bone under the
+// loop is removed. Burr: press and drag; bone is ground away under the pointer, deeper the
+// longer it stays. A drag that starts off the bone still turns the head.
+
+const overlay = $('#tool-overlay');
+const lassoPath = overlay.querySelector('path');
+const burrRing = overlay.querySelector('circle');
+const vRayO = new THREE.Vector3(), vRayD = new THREE.Vector3(), vRun = new THREE.Vector3();
+let toolDrag = null;
+
+function isRemaining(p) {
+  return !carve.removedAt(p) && !(state.section.on && clipPlane.distanceToPoint(p) < 0);
+}
+/** The same test against the bone as it was when the current burr stroke began. */
+function wasRemaining(p) {
+  return !carve.removedBefore(p) && !(state.section.on && clipPlane.distanceToPoint(p) < 0);
+}
+
+/**
+ * Follow the raycaster's ray to the first solid bone that is still there (the bone surface,
+ * a cut face, or the wall of an earlier hole), and on to where that run of bone ends.
+ * A point is inside a bone when the ray has crossed that bone's surface an odd number of times.
+ */
+function boneRun(remaining = isRemaining, hits = null) {
+  hits = hits || raycaster.intersectObjects(pickables.filter((m) => m.userData.part.capKey === 'bone'), false);
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  const inside = new Set();
+  let tIn = -1, at = -1;
+  for (let i = 0; i < hits.length && tIn < 0; i++) {
+    const h = hits[i], p = h.object.userData.part;
+    const entering = !inside.has(p);
+    if (entering) inside.add(p); else inside.delete(p);
+    at = i;
+    if (entering && remaining(h.point)) { tIn = h.distance; continue; }
+    if (inside.size && i + 1 < hits.length) {
+      for (let t = h.distance + 0.2; t < hits[i + 1].distance; t += 0.4) {
+        if (remaining(vRun.copy(d).multiplyScalar(t).add(o))) { tIn = t; break; }
+      }
+    }
+  }
+  if (tIn < 0) return null;
+  let tOut = tIn;
+  for (let j = at + 1; j < hits.length; j++) {
+    const h = hits[j], p = h.object.userData.part;
+    if (!inside.size && h.distance - tOut > 2.5) break; // open space behind: the bone ends here
+    if (inside.has(p)) inside.delete(p); else inside.add(p);
+    tOut = h.distance;
+    if (tOut - tIn > 45) break;
+  }
+  tOut = clamp(tOut, tIn + 2, tIn + 45);
+  return { tIn, tOut, hits, point: new THREE.Vector3().copy(d).multiplyScalar(tIn).add(o) };
+}
+
+function boneRunAt(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  return boneRun();
+}
+
+// Through a hole the tools can still reach bone a little way in (the skull base through a
+// craniotomy, say), but not the far side of the skull.
+// What bone the tools may work on. The rule is what a surgeon would expect: bone you can see.
+// Dura and brain that are displayed and lie between you and the bone stop the tool, so a burr
+// that has gone through the skull meets dura, not the far side of the head, and bone at any
+// depth can be drilled once nothing covers it. Only when no dura or brain is displayed at all
+// is there nothing to stop the tool; then it is kept within TOOL_REACH of the first bone
+// surface on the ray (more when zoomed in, or with a small burr), so it still cannot wander
+// to the far side of an empty skull.
+const TOOL_REACH = 70; // mm
+const REACH_ZOOM_REF = 3; // pixels per millimetre: about the whole-skull view
+
+/** Distance along the ray to the first bone surface on the shown side of the cut, removed or not. */
+function firstSurface(run) {
+  for (const h of run.hits) if (!(state.section.on && clipPlane.distanceToPoint(h.point) < 0)) return h.distance;
+  return run.tIn;
+}
+
+const vBar = new THREE.Vector3();
+/** True if displayed soft tissue crosses the ray boneRun has just followed, nearer than tMax. */
+function softBarrier(tMax) {
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  const accept = state.section.on
+    ? (t) => clipPlane.distanceToPoint(vBar.copy(d).multiplyScalar(t).add(o)) >= 0 // not on the cut-away side
+    : null;
+  for (const p of barriers) {
+    const g = p.mesh.geometry, sph = g.boundingSphere;
+    const along = vBar.copy(sph.center).sub(o).dot(d);
+    if (along - sph.radius > tMax || along + sph.radius < 0) continue;
+    if (vBar.lengthSq() - along * along > sph.radius * sph.radius) continue;
+    if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+    if (p.bvh.anyHit(o.x, o.y, o.z, d.x, d.y, d.z, tMax, accept)) return true;
+  }
+  return false;
+}
+/** Whether a tool may work on the bone this run found. `fine` > 1 lengthens the fallback reach. */
+function reachable(run, fine = 1) {
+  if (barrierShown) return !softBarrier(run.tIn - 0.3);
+  const d0 = Math.max(firstSurface(run), 1);
+  const pxPerMm = canvas.clientHeight / (2 * d0 * Math.tan(rad(camera.fov) / 2));
+  return run.tIn <= d0 + TOOL_REACH * Math.max(1, pxPerMm / REACH_ZOOM_REF) * fine;
+}
+/** True if displayed dura, brain or ventricle is under the cursor. */
+function overTissue(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  return softBarrier(Infinity);
+}
+function toolRunAt(clientX, clientY) {
+  const run = boneRunAt(clientX, clientY);
+  return run && reachable(run) ? run : null;
+}
+
+function setTool(tool) {
+  state.tool = tool;
+  setHovered(null);
+  tooltip.hidden = true;
+  burrRing.setAttribute('visibility', 'hidden');
+  syncToolUI();
+}
+
+function syncToolUI() {
+  for (const b of $('#tool').children) b.classList.toggle('on', b.dataset.v === state.tool);
+  $('#burr-size-row').hidden = state.tool !== 'burr';
+  $('#burr-size-out').textContent = `${(state.burrRadius * 2).toFixed(0)} mm`;
+  const hint = $('#tool-hint');
+  hint.hidden = state.tool === 'pointer';
+  hint.textContent = state.tool === 'craniotome'
+    ? 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone. Drag with two fingers to turn the head.'
+    : 'Press and drag on bone to drill it away; hold still to go deeper. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone. Drag with two fingers to turn the head.';
+  canvas.classList.toggle('tooling', state.tool !== 'pointer');
+}
+
+function toolHover() {
+  setHovered(null);
+  tooltip.hidden = true;
+  const burr = state.tool === 'burr';
+  const hit = burr ? burrTarget(pointer.x, pointer.y, null) : toolRunAt(pointer.x, pointer.y);
+  canvas.style.cursor = hit || overTissue(pointer.x, pointer.y) ? 'crosshair' : '';
+  showBurrRing(burr && hit ? { tIn: hit.t } : null);
+}
+
+function showBurrRing(run) {
+  if (!run) { burrRing.setAttribute('visibility', 'hidden'); return; }
+  const r = stage.getBoundingClientRect();
+  const mmPerPx = 2 * run.tIn * Math.tan(rad(camera.fov) / 2) / r.height;
+  burrRing.setAttribute('cx', pointer.x - r.left);
+  burrRing.setAttribute('cy', pointer.y - r.top);
+  burrRing.setAttribute('r', Math.max(2, state.burrRadius / mmPerPx));
+  burrRing.setAttribute('visibility', 'visible');
+}
+
+stage.addEventListener('pointerdown', (e) => {
+  if (state.tool === 'pointer' || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey) return;
+  if (state.section.on && e.altKey) return;          // Alt-drag still turns the cut plane
+  if (gizmo.enabled && gizmo.axis !== null) return;  // on a ring
+  if (!state.layers.bone) return;
+  // A stroke may begin on bone, or on dura or brain: there the tool is on but idle, and starts
+  // cutting when it is dragged onto bone. That is how leftover bits of bone are painted away
+  // from inside an opening, and how a craniotomy is extended with a half-moon that starts and
+  // ends over the dura. Off the head altogether, the drag is an ordinary camera drag.
+  const hit = state.tool === 'burr' ? burrTarget(e.clientX, e.clientY, null) : toolRunAt(e.clientX, e.clientY);
+  if (!hit && !overTissue(e.clientX, e.clientY)) return;
+  e.stopPropagation();
+  e.preventDefault();
+  controls.enabled = false;
+  toolDrag = { tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0 };
+  pointer.x = e.clientX; pointer.y = e.clientY;
+  if (state.tool === 'burr') {
+    carve.begin();
+    burrAt(e.clientX, e.clientY);
+    // Holding still keeps grinding: each tick takes the newly exposed surface down further.
+    toolDrag.timer = setInterval(() => {
+      if (performance.now() - toolDrag.moved > 70) burrAt(pointer.x, pointer.y);
+    }, 80);
+  } else {
+    drawLasso();
+  }
+  window.addEventListener('pointermove', onToolMove);
+  window.addEventListener('pointerup', onToolEnd);
+  window.addEventListener('pointercancel', onToolEnd);
+}, { capture: true });
+
+function onToolMove(e) {
+  pointer.x = e.clientX; pointer.y = e.clientY;
+  const [lx, ly] = toolDrag.pts[toolDrag.pts.length - 1];
+  if (toolDrag.tool === 'burr') {
+    toolDrag.moved = performance.now();
+    burrAt(e.clientX, e.clientY);
+  } else if (Math.hypot(e.clientX - lx, e.clientY - ly) > 3) {
+    toolDrag.pts.push([e.clientX, e.clientY]);
+    drawLasso();
+  }
+}
+
+function onToolEnd(e) {
+  window.removeEventListener('pointermove', onToolMove);
+  window.removeEventListener('pointerup', onToolEnd);
+  window.removeEventListener('pointercancel', onToolEnd);
+  const drag = toolDrag;
+  toolDrag = null;
+  clearInterval(drag.timer);
+  controls.enabled = !anim;
+  lassoPath.setAttribute('d', '');
+  if (drag.tool === 'burr') {
+    pushCarveUndo(carve.end());
+    syncCarve();
+  } else if (e.type !== 'pointercancel') {
+    // One flap per use: the tool switches itself off once a cut has been made, so the next
+    // drag turns the head. A loop that cut nothing leaves it on for another try.
+    if (craniotomy(drag.pts)) setTool('pointer');
+  }
+}
+
+function pushCarveUndo(op) {
+  if (!op) return;
+  state.undo.push({ carve: op });
+  $('#btn-undo').disabled = false;
+  saveCuts();
+}
+
+// Where to look around the cursor for bone the ball would be up against: a ring just outside
+// the ball and a few points inside it, as fractions of the burr radius.
+const BURR_BITE = 0.9; // mm: the least depth of bone the ball takes at a touch (the bone grid is 0.8 mm)
+const BURR_FEEL = [
+  ...[0, 1, 2, 3, 4, 5].map((k) => [1.15 * Math.cos(k * Math.PI / 3 + 0.3), 1.15 * Math.sin(k * Math.PI / 3 + 0.3)]),
+  ...[0, 1, 2].map((k) => [0.55 * Math.cos(k * Math.PI * 2 / 3), 0.55 * Math.sin(k * Math.PI * 2 / 3)]),
+];
+
+/**
+ * The bone the burr may work on along the ray boneRunAt has just followed: not behind dura or
+ * brain (see reachable). When no dura or brain is displayed there is nothing to stop a held
+ * burr going on through to whatever is behind, so then it is also kept to the layer that was
+ * nearest the viewer when the stroke began.
+ */
+function burrable(run) {
+  if (!run || !reachable(run, Math.sqrt(clamp(3 / state.burrRadius, 1, 2.25)))) return null;
+  if (barrierShown) return run;
+  const near = boneRun(wasRemaining, run.hits);
+  return near && run.tIn <= near.tOut - 0.05 ? run : null;
+}
+
+/**
+ * Where the burr would cut with the cursor here: { t, c } (depth along the ray, ball centre),
+ * or null. The burr stays at the depth it is working at: it goes deeper a little at a time and
+ * follows a sloping surface, but never drops through a hole onto bone far behind. Over a hole
+ * it works on the rim if the ball touches it. `drag` is the stroke in progress, if any.
+ */
+function burrTarget(clientX, clientY, drag) {
+  const r = state.burrRadius;
+  const raw = boneRunAt(clientX, clientY);
+  const run = burrable(raw);
+  const o = vRayO.copy(raycaster.ray.origin), d = vRayD.copy(raycaster.ray.direction);
+  const started = !!drag && drag.depth !== null;
+  const mmPerPx = (t) => 2 * t * Math.tan(rad(camera.fov) / 2) / canvas.getBoundingClientRect().height;
+  let limit = Infinity;
+  if (started) {
+    const slid = Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) * mmPerPx(drag.depth);
+    limit = drag.depth + Math.max(r, 2) + 2.5 * slid;
+  }
+  let t = run && run.tIn <= limit ? run.tIn : -1;
+  // On a surface the ball rides with half its radius sunk in, and never less than BURR_BITE:
+  // a small burr that only grazed the surface would fall between the cells of the bone grid
+  // and take nothing off.
+  let sink = r - Math.max(0.5 * r, Math.min(r, BURR_BITE));
+  // Nothing to cut straight ahead (a hole, bone behind dura, or bone past the working depth):
+  // feel for bone around the cursor, so the ball works on a rim it is touching. With dura and
+  // brain displayed that is the only time; bone you can see under the cursor, however deep in
+  // a pit, is what gets cut. With none displayed, a new stroke over a hole also prefers the rim
+  // to bone seen through the hole.
+  const overHole = t < 0 || (!barrierShown && !started && run.tIn > firstSurface(run) + r);
+  if (overHole) {
+    const ref = started ? drag.depth : raw ? firstSurface(raw) : camera.position.distanceTo(controls.target);
+    const px = r / mmPerPx(ref);
+    let tRim = Infinity;
+    for (const [fx, fy] of BURR_FEEL) {
+      const side = burrable(boneRunAt(clientX + fx * px, clientY + fy * px));
+      if (side && side.tIn <= limit && side.tIn < tRim) tRim = side.tIn;
+    }
+    if (tRim < (t < 0 ? Infinity : run.tIn - r)) { t = tRim; sink = -0.2 * r; }
+  }
+  if (t < 0) return null;
+  // Held still on a spot that did not get deeper last time: lean in a little more each tick.
+  const push = started && drag.push ? drag.push : 0;
+  return { t, c: new THREE.Vector3().copy(d).multiplyScalar(t - sink + push).add(o) };
+}
+
+/** Grind at the cursor. */
+function burrAt(clientX, clientY) {
+  const drag = toolDrag, r = state.burrRadius;
+  let hit = burrTarget(clientX, clientY, drag);
+  showBurrRing(hit && { tIn: hit.t });
+  if (!hit) { drag.last = null; drag.push = 0; return; }
+  // Making no headway (same spot, same depth as the last tick): push further in next time.
+  const stalled = drag.depth !== null && Math.abs(hit.t - drag.depth) < 0.05
+    && Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) < 1.5;
+  const push = stalled ? Math.min(drag.push + 0.3, r + 1) : 0;
+  if (push !== drag.push) { drag.push = push; if (push) hit = burrTarget(clientX, clientY, drag) || hit; }
+  drag.depth = hit.t;
+  drag.at = [clientX, clientY];
+  const c = hit.c;
+  const last = drag.last;
+  if (last) {
+    const gap = last.distanceTo(c);
+    if (gap < 4 * r) { // fill in between samples so a fast drag leaves a groove, not dots
+      for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) carve.sphere(renderer, vRun.lerpVectors(last, c, k / n), r);
+    }
+  }
+  carve.sphere(renderer, c, r);
+  drag.last = c;
+  if (!carveClear.visible) syncCarve();
+  requestRender();
+}
+
+function drawLasso() {
+  const r = stage.getBoundingClientRect();
+  lassoPath.setAttribute('d', toolDrag.pts.map(([x, y], i) => `${i ? 'L' : 'M'}${(x - r.left).toFixed(1)} ${(y - r.top).toFixed(1)}`).join(' ') + ' Z');
+}
+
+const CRANIOTOME_DEPTH = 10; // mm of bone, along the line of sight
+
+/** Remove the bone under a loop of screen points [clientX, clientY]. Returns true if any went. */
+function craniotomy(pts) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  if (pts.length < 6 || x1 - x0 < 8 || y1 - y0 < 8) return false; // a click or a scribble, not a loop
+  const r = canvas.getBoundingClientRect();
+  camera.updateMatrixWorld();
+  const ty = Math.tan(rad(camera.fov) / 2), tx = ty * camera.aspect;
+  const loop = pts.map(([x, y]) => [(((x - r.left) / r.width) * 2 - 1) * tx, (-((y - r.top) / r.height) * 2 + 1) * ty]);
+  const forward = camera.getWorldDirection(new THREE.Vector3());
+  vRayO.setFromMatrixPosition(camera.matrixWorld);
+  const depthAt = (a, b) => {
+    vRayD.set(a, b, -1).applyMatrix4(camera.matrixWorld).sub(vRayO).normalize();
+    raycaster.set(vRayO, vRayD);
+    const run = boneRun();
+    if (!run || !reachable(run)) return null; // nothing, or only bone behind dura or brain
+    const cos = vRayD.dot(forward);
+    // The craniotome only gets through so much bone. Where the bone is thicker (the sphenoid
+    // wing under a pterional flap), the cut stops that deep and the flap comes away along a
+    // floor at that depth, leaving the deep part in place. prism() takes 2 mm past this.
+    const tOut = Math.min(run.tOut, run.tIn + CRANIOTOME_DEPTH - 2);
+    return [run.tIn * cos, tOut * cos];
+  };
+  carve.begin();
+  carve.prism(renderer, camera, loop, depthAt);
+  const op = carve.end();
+  pushCarveUndo(op);
+  syncCarve();
+  return !!op;
+}
+
+// ---------------------------------------------------------------- camera moves
+
+let anim = null;
+const mLook = new THREE.Matrix4();
+
+function flyTo(pos, target, up, ms = 420) {
+  const q1 = new THREE.Quaternion().setFromRotationMatrix(mLook.lookAt(pos, target, up));
+  anim = {
+    start: performance.now(), ms,
+    q0: camera.quaternion.clone(), q1,
+    t0: controls.target.clone(), t1: target.clone(),
+    d0: camera.position.distanceTo(controls.target), d1: pos.distanceTo(target),
+  };
+  controls.enabled = false;
+}
+
+function stepAnim(now) {
+  const k = Math.min(1, (now - anim.start) / anim.ms);
+  const e = k < 0.5 ? 2 * k * k : 1 - ((-2 * k + 2) ** 2) / 2;
+  const q = qTmp.slerpQuaternions(anim.q0, anim.q1, e);
+  const target = vP.lerpVectors(anim.t0, anim.t1, e);
+  const dist = THREE.MathUtils.lerp(anim.d0, anim.d1, e);
+  controls.target.copy(target);
+  camera.position.set(0, 0, 1).applyQuaternion(q).multiplyScalar(dist).add(target);
+  camera.up.set(0, 1, 0).applyQuaternion(q);
+  camera.lookAt(target);
+  requestRender();
+  if (k >= 1) {
+    anim = null;
+    controls.enabled = !gizmo.dragging;
+  }
+}
+
+// Shift-drag spins the view in-plane: the line of sight stays put and the head turns about
+// it, following the pointer around the centre of the view (the "rotate" tool of scan viewers).
+let rollDrag = null;
+const rollAngle = (e) => {
+  const r = canvas.getBoundingClientRect();
+  return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
+};
+stage.addEventListener('pointerdown', (e) => {
+  if (!e.shiftKey || e.target !== canvas || e.button !== 0 || anim) return;
+  if (gizmo.enabled && gizmo.axis !== null) return; // on a ring: let the ring handle it
+  e.stopPropagation();
+  e.preventDefault();
+  rollDrag = { angle: rollAngle(e) };
+  controls.enabled = false;
+  setHovered(null);
+  tooltip.hidden = true;
+  canvas.classList.add('rolling');
+  window.addEventListener('pointermove', onRollMove);
+  window.addEventListener('pointerup', onRollEnd);
+  window.addEventListener('pointercancel', onRollEnd);
+}, { capture: true });
+function onRollMove(e) {
+  const a = rollAngle(e);
+  let d = a - rollDrag.angle;
+  if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
+  rollDrag.angle = a;
+  // Screen angles grow clockwise (y points down); turning the camera's "up" the other way
+  // about the line of sight makes the head follow the pointer.
+  const forward = vP.copy(controls.target).sub(camera.position).normalize();
+  camera.up.applyAxisAngle(forward, -d).normalize();
+  camera.lookAt(controls.target);
+  requestRender();
+}
+function onRollEnd() {
+  window.removeEventListener('pointermove', onRollMove);
+  window.removeEventListener('pointerup', onRollEnd);
+  window.removeEventListener('pointercancel', onRollEnd);
+  rollDrag = null;
+  canvas.classList.remove('rolling');
+  controls.enabled = !anim;
+}
+
+const VIEWS = {
+  anterior: [Z, Y], posterior: [Z.clone().negate(), Y],
+  left: [X, Y], right: [X.clone().negate(), Y],
+  superior: [Y, Z], inferior: [Y.clone().negate(), Z],
+};
+$('#views').addEventListener('click', (e) => {
+  const v = e.target.dataset.view;
+  if (!v) return;
+  if (v === 'home') return flyTo(HOME.pos, HOME.target, HOME.up);
+  const [dir, up] = VIEWS[v];
+  const dist = HOME.pos.distanceTo(HOME.target);
+  flyTo(HOME.target.clone().addScaledVector(dir, dist), HOME.target, up);
+});
+
+// ---------------------------------------------------------------- orientation marker
+
+const orient = $('#orient');
+orient.innerHTML = '<svg viewBox="-42 -42 84 84"></svg>';
+const orientSvg = orient.firstChild;
+const AXES = [[X, 'L', 'R', '#e2574c'], [Y, 'S', 'I', '#58b368'], [Z, 'A', 'P', '#4f8ff7']];
+const qInv = new THREE.Quaternion();
+function updateOrient() {
+  qInv.copy(camera.quaternion).invert();
+  const items = [];
+  for (const [axis, pos, neg, color] of AXES) {
+    const v = vP.copy(axis).applyQuaternion(qInv);
+    items.push({ x: v.x, y: -v.y, z: v.z, label: pos, color, solid: true });
+    items.push({ x: -v.x, y: v.y, z: -v.z, label: neg, color, solid: false });
+  }
+  items.sort((a, b) => a.z - b.z);
+  orientSvg.innerHTML = items.map((i) => {
+    const o = 0.45 + 0.55 * (i.z + 1) / 2;
+    return `<g opacity="${o.toFixed(2)}"><line x1="0" y1="0" x2="${(i.x * 24).toFixed(1)}" y2="${(i.y * 24).toFixed(1)}" stroke="${i.color}" stroke-width="${i.solid ? 2 : 1}" ${i.solid ? '' : 'stroke-dasharray="2 2"'}/>`
+      + `<text x="${(i.x * 34).toFixed(1)}" y="${(i.y * 34 + 3.5).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="600" fill="${i.solid ? i.color : '#8b97a7'}">${i.label}</text></g>`;
+  }).join('');
+}
+
+// ---------------------------------------------------------------- buttons, keyboard
+
+$('#btn-remove').addEventListener('click', () => state.selected && removeParts([state.selected]));
+$('#btn-isolate').addEventListener('click', () => {
+  const keep = state.selected;
+  if (keep) removeParts(parts.filter((p) => p !== keep && p.mesh.visible));
+});
+$('#btn-deselect').addEventListener('click', () => setSelected(null));
+$('#btn-undo').addEventListener('click', undoRemove);
+$('#carve-reset').addEventListener('click', restoreBone);
+$('#tool').addEventListener('click', (e) => { if (e.target.dataset.v) setTool(e.target.dataset.v); });
+$('#burr-size').addEventListener('input', (e) => { state.burrRadius = Number(e.target.value) / 2; syncToolUI(); });
+$('#restore-all').addEventListener('click', restoreAll);
+$('#click-removes').addEventListener('change', (e) => { state.clickRemoves = e.target.checked; });
+$('#sidebar-toggle').addEventListener('click', () => $('#app').classList.toggle('no-sidebar'));
+if (window.innerWidth < 900) $('#app').classList.add('no-sidebar');
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input[type=search], textarea')) return;
+  const s = state.section;
+  switch (e.key) {
+    case 'Delete': case 'Backspace': case 'h': case 'H':
+      if (state.selected) removeParts([state.selected]);
+      break;
+    case 'z': case 'Z': undoRemove(); break;
+    case 'Escape': if (state.tool !== 'pointer') setTool('pointer'); else setSelected(null); break;
+    case 'k': case 'K': setTool(state.tool === 'craniotome' ? 'pointer' : 'craniotome'); break;
+    case 'b': case 'B': setTool(state.tool === 'burr' ? 'pointer' : 'burr'); break;
+    case 'v': case 'V': setLayers({ vessels: !state.layers.vessels }); break;
+    case 'm': case 'M': toggleMajorOnly(); break;
+    case 'r': case 'R': if (s.on) setDragPlane(!s.dragPlane); break;
+    case 'c': case 'C': setSection(!s.on); break;
+    case 'f': case 'F': if (s.on) faceCut(); break;
+    case 'ArrowUp': case 'ArrowDown':
+      if (!s.on) return;
+      moveSlice((e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 5 : 1));
+      break;
+    default: return;
+  }
+  e.preventDefault();
+});
+
+// ---------------------------------------------------------------- main loop
+
+const isHighlightBone = (p) => !!p && p.solid && p.mesh.visible;
+const maskHidden = [outline, gizmo, highlight.selected.line, highlight.hovered.line, edgePass];
+
+/** Draw the id mask the outline pass reads (see MASK). Skipped when no bone is highlighted. */
+function renderHighlightMask() {
+  const needed = isHighlightBone(state.selected) || isHighlightBone(state.hovered);
+  edgePass.visible = false;
+  if (!needed) return;
+  const was = maskHidden.map((o) => o.visible);
+  for (const o of maskHidden) o.visible = false;
+  const shadows = renderer.shadowMap.autoUpdate;
+  renderer.shadowMap.autoUpdate = false; // shading is irrelevant here
+  maskUniforms.uMaskOn.value = 1;
+  camera.layers.disable(VESSEL_LAYER);
+  renderer.setRenderTarget(maskTarget);
+  renderer.clear();
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  camera.layers.enable(VESSEL_LAYER);
+  maskUniforms.uMaskOn.value = 0;
+  renderer.shadowMap.autoUpdate = shadows;
+  maskHidden.forEach((o, i) => { o.visible = was[i]; });
+  edgePass.visible = true;
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (anim) stepAnim(now); else controls.update();
+  if (pointer.pending && !anim && !planeDrag && !toolDrag && !rollDrag) updateHover();
+  if (dirty) {
+    dirty = false;
+    if (hlDirty) updateHighlightCut();
+    renderHighlightMask();
+    renderer.render(scene, camera);
+    updateOrient();
+  }
+}
+
+syncLayerUI();
+syncSectionUI();
+syncToolUI();
+controls.update();
+requestAnimationFrame(frame);
+load().catch((err) => {
+  console.error(err);
+  $('#loading-text').textContent = `Could not load the anatomy data (${err.message}). Serve this folder over http, for example: python3 -m http.server`;
+});
+
+// Handy when poking at the scene from the browser console.
+window.atlas = {
+  state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
+  setTool, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
+  renderNow() { if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },
+  burrTarget, boneRunAt, softBarrier, toolRunAt,
+};

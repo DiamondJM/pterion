@@ -1,0 +1,531 @@
+import * as THREE from 'three';
+
+// Bone removed with the craniotome and burr is not cut out of the meshes. It is recorded in
+// a voxel volume laid over the skull (one byte per cell, 0 = intact, 255 = removed) that the
+// bone shaders sample: any bone fragment inside the removed region is discarded. Values ramp
+// across the boundary, so with linear filtering the 0.5 level is a smooth surface rather than
+// a staircase. The same array is read on the CPU for picking and for the tools themselves.
+
+export const VOXEL = 0.8; // mm
+
+export const carveUniforms = {
+  uCarveTex: { value: null },
+  uCarveMin: { value: new THREE.Vector3() },
+  uCarveInv: { value: new THREE.Vector3(1, 1, 1) },   // 1 / size of the volume in mm
+  uCarveOn: { value: 0 },
+};
+
+export const CARVE_PARS = /* glsl */`
+uniform highp sampler3D uCarveTex;
+uniform vec3 uCarveMin;
+uniform vec3 uCarveInv;
+uniform float uCarveOn;
+float carveAt(vec3 p) { return texture(uCarveTex, (p - uCarveMin) * uCarveInv).r; }
+`;
+
+/** Make a built-in material drop fragments that lie in removed bone. */
+export function injectCarve(shader) {
+  Object.assign(shader.uniforms, carveUniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vCarvePos;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvCarvePos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\nvarying vec3 vCarvePos;\n${CARVE_PARS}`)
+    .replace('#include <clipping_planes_fragment>',
+      '#include <clipping_planes_fragment>\nif (uCarveOn > 0.5 && carveAt(vCarvePos) > 0.5) discard;');
+}
+
+export class CarveVolume {
+  /** @param {THREE.Box3} box region of the model the tools may work in */
+  constructor(box) {
+    this.min = box.min.clone().addScalar(-3);
+    const size = box.max.clone().addScalar(3).sub(this.min);
+    this.nx = Math.ceil(size.x / VOXEL);
+    this.ny = Math.ceil(size.y / VOXEL);
+    this.nz = Math.ceil(size.z / VOXEL);
+    this.data = new Uint8Array(this.nx * this.ny * this.nz);
+    this.texture = new THREE.Data3DTexture(this.data, this.nx, this.ny, this.nz);
+    this.texture.format = THREE.RedFormat;
+    this.texture.type = THREE.UnsignedByteType;
+    this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
+    this.texture.unpackAlignment = 1;
+    this.texture.needsUpdate = true;
+    this.active = false;          // anything removed at all
+    this.bounds = new THREE.Box3(); // world box around everything removed so far
+    this.op = null;               // undo record being filled
+
+    carveUniforms.uCarveTex.value = this.texture;
+    carveUniforms.uCarveMin.value.copy(this.min);
+    carveUniforms.uCarveInv.value.set(1 / (this.nx * VOXEL), 1 / (this.ny * VOXEL), 1 / (this.nz * VOXEL));
+  }
+
+  /** Removed fraction 0..1 at a point in viewer space, with the same filtering as the GPU. */
+  sample(x, y, z) {
+    const fx = (x - this.min.x) / VOXEL - 0.5, fy = (y - this.min.y) / VOXEL - 0.5, fz = (z - this.min.z) / VOXEL - 0.5;
+    const ix = Math.floor(fx), iy = Math.floor(fy), iz = Math.floor(fz);
+    if (ix < 0 || iy < 0 || iz < 0 || ix >= this.nx - 1 || iy >= this.ny - 1 || iz >= this.nz - 1) return 0;
+    const tx = fx - ix, ty = fy - iy, tz = fz - iz;
+    const d = this.data, nx = this.nx, sl = nx * this.ny;
+    const i = ix + iy * nx + iz * sl;
+    const c00 = d[i] + (d[i + 1] - d[i]) * tx;
+    const c10 = d[i + nx] + (d[i + nx + 1] - d[i + nx]) * tx;
+    const c01 = d[i + sl] + (d[i + sl + 1] - d[i + sl]) * tx;
+    const c11 = d[i + sl + nx] + (d[i + sl + nx + 1] - d[i + sl + nx]) * tx;
+    const c0 = c00 + (c10 - c00) * ty, c1 = c01 + (c11 - c01) * ty;
+    return (c0 + (c1 - c0) * tz) / 255;
+  }
+
+  removedAt(p) {
+    return this.active && this.sample(p.x, p.y, p.z) > 0.5;
+  }
+
+  /** As removedAt, but as things stood before the operation now in progress began. */
+  removedBefore(p) {
+    const op = this.op;
+    if (!op || !op.box) return this.removedAt(p);
+    const x = Math.floor((p.x - this.min.x) / VOXEL), y = Math.floor((p.y - this.min.y) / VOXEL), z = Math.floor((p.z - this.min.z) / VOXEL);
+    if (x < 0 || y < 0 || z < 0 || x >= this.nx || y >= this.ny || z >= this.nz) return false;
+    const b = op.box;
+    if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1 && z >= b.z0 && z <= b.z1) {
+      const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
+      return op.data[(x - b.x0) + (y - b.y0) * w + (z - b.z0) * w * h] > 127;
+    }
+    return this.data[x + y * this.nx + z * this.nx * this.ny] > 127;
+  }
+
+  /** Voxel index box (inclusive) covering a world box, kept off the outer layer of cells. */
+  indexBox(minX, minY, minZ, maxX, maxY, maxZ) {
+    const lo = (v, m) => Math.max(1, Math.floor((v - m) / VOXEL - 0.5) - 1);
+    const hi = (v, m, n) => Math.min(n - 2, Math.ceil((v - m) / VOXEL - 0.5) + 1);
+    const b = {
+      x0: lo(minX, this.min.x), y0: lo(minY, this.min.y), z0: lo(minZ, this.min.z),
+      x1: hi(maxX, this.min.x, this.nx), y1: hi(maxY, this.min.y, this.ny), z1: hi(maxZ, this.min.z, this.nz),
+    };
+    return b.x0 > b.x1 || b.y0 > b.y1 || b.z0 > b.z1 ? null : b;
+  }
+
+  copyBox(b) {
+    const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1, dp = b.z1 - b.z0 + 1;
+    const out = new Uint8Array(w * h * dp);
+    const sl = this.nx * this.ny;
+    let o = 0;
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        const i = b.x0 + y * this.nx + z * sl;
+        out.set(this.data.subarray(i, i + w), o);
+        o += w;
+      }
+    }
+    return out;
+  }
+
+  writeBox(b, src) {
+    const w = b.x1 - b.x0 + 1;
+    const sl = this.nx * this.ny;
+    let o = 0;
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        this.data.set(src.subarray(o, o + w), b.x0 + y * this.nx + z * sl);
+        o += w;
+      }
+    }
+  }
+
+  // ---- undo: one record per stroke or craniotomy, holding the cells as they were before
+
+  begin() { this.op = { box: null, data: null }; }
+
+  /** Call before writing into `b`: keeps the old contents so the operation can be undone. */
+  remember(b) {
+    const op = this.op;
+    if (!op) return;
+    if (!op.box) { op.box = { ...b }; op.data = this.copyBox(b); return; }
+    const o = op.box;
+    if (b.x0 >= o.x0 && b.y0 >= o.y0 && b.z0 >= o.z0 && b.x1 <= o.x1 && b.y1 <= o.y1 && b.z1 <= o.z1) return;
+    // Grow the saved box. Cells outside the old box have not been touched by this operation
+    // yet, so their current contents are their original contents.
+    const n = {
+      x0: Math.min(o.x0, b.x0), y0: Math.min(o.y0, b.y0), z0: Math.min(o.z0, b.z0),
+      x1: Math.max(o.x1, b.x1), y1: Math.max(o.y1, b.y1), z1: Math.max(o.z1, b.z1),
+    };
+    const data = this.copyBox(n);
+    const nw = n.x1 - n.x0 + 1, nh = n.y1 - n.y0 + 1;
+    const ow = o.x1 - o.x0 + 1, oh = o.y1 - o.y0 + 1, od = o.z1 - o.z0 + 1;
+    let src = 0;
+    for (let z = 0; z < od; z++) {
+      for (let y = 0; y < oh; y++) {
+        data.set(op.data.subarray(src, src + ow), (o.x0 - n.x0) + (y + o.y0 - n.y0) * nw + (z + o.z0 - n.z0) * nw * nh);
+        src += ow;
+      }
+    }
+    op.box = n; op.data = data;
+  }
+
+  /** Finish the operation; returns its undo record, or null if it changed nothing. */
+  end() {
+    const op = this.op;
+    this.op = null;
+    if (!op || !op.box) return null;
+    const now = this.copyBox(op.box);
+    for (let i = 0; i < now.length; i++) if (now[i] !== op.data[i]) return op;
+    return null;
+  }
+
+  undo(renderer, op) {
+    this.writeBox(op.box, op.data);
+    this.upload(renderer, op.box);
+  }
+
+  clear(renderer) {
+    this.data.fill(0);
+    this.active = false;
+    this.bounds.makeEmpty();
+    carveUniforms.uCarveOn.value = 0;
+    this.texture.needsUpdate = true;
+    renderer.initTexture(this.texture);
+  }
+
+  // ---- keeping cuts between visits: only the part of the volume that has been cut is stored
+
+  /** Everything needed to put the cuts back later, or null if there are none. */
+  snapshot() {
+    if (!this.active || this.bounds.isEmpty()) return null;
+    const lo = this.bounds.min, hi = this.bounds.max;
+    const box = this.indexBox(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
+    if (!box) return null;
+    const data = this.copyBox(box);
+    if (!data.some((v) => v > 0)) return null; // everything has been undone
+    return { voxel: VOXEL, size: [this.nx, this.ny, this.nz], min: this.min.toArray(), box, data };
+  }
+
+  /** Put back cuts from snapshot(). Refused (false) if they were made on a different grid. */
+  restore(renderer, saved) {
+    const same = saved && saved.voxel === VOXEL && saved.data instanceof Uint8Array
+      && saved.size.join() === [this.nx, this.ny, this.nz].join()
+      && saved.min.every((v, i) => Math.abs(v - this.min.getComponent(i)) < 1e-3);
+    const b = same && saved.box;
+    if (!b || saved.data.length !== (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1)) return false;
+    this.writeBox(b, saved.data);
+    this.markChanged(b);
+    this.upload(renderer, b);
+    return true;
+  }
+
+  /** Send a changed box of cells to the GPU without re-uploading the whole volume. */
+  upload(renderer, b) {
+    const gl = renderer.getContext();
+    const props = renderer.properties.get(this.texture);
+    if (!props.__webglTexture || this.texture.version !== props.__version) renderer.initTexture(this.texture);
+    const handle = renderer.properties.get(this.texture).__webglTexture;
+    const sub = this.copyBox(b);
+    renderer.state.bindTexture(gl.TEXTURE_3D, handle);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texSubImage3D(gl.TEXTURE_3D, 0, b.x0, b.y0, b.z0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, b.z1 - b.z0 + 1,
+      gl.RED, gl.UNSIGNED_BYTE, sub);
+    renderer.state.unbindTexture();
+  }
+
+  markChanged(b) {
+    this.active = true;
+    carveUniforms.uCarveOn.value = 1;
+    const m = this.min;
+    this.bounds.expandByPoint(new THREE.Vector3(m.x + b.x0 * VOXEL, m.y + b.y0 * VOXEL, m.z + b.z0 * VOXEL));
+    this.bounds.expandByPoint(new THREE.Vector3(m.x + (b.x1 + 1) * VOXEL, m.y + (b.y1 + 1) * VOXEL, m.z + (b.z1 + 1) * VOXEL));
+  }
+
+  /** Remove a ball of bone (the burr). Returns the changed index box, or null. */
+  sphere(renderer, c, r) {
+    const pad = 2 * VOXEL;
+    const b = this.indexBox(c.x - r - pad, c.y - r - pad, c.z - r - pad, c.x + r + pad, c.y + r + pad, c.z + r + pad);
+    if (!b) return null;
+    this.remember(b);
+    const d = this.data, sl = this.nx * this.ny;
+    for (let z = b.z0; z <= b.z1; z++) {
+      const dz = this.min.z + (z + 0.5) * VOXEL - c.z;
+      for (let y = b.y0; y <= b.y1; y++) {
+        const dy = this.min.y + (y + 0.5) * VOXEL - c.y;
+        let i = b.x0 + y * this.nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++) {
+          const dx = this.min.x + (x + 0.5) * VOXEL - c.x;
+          const v = 127.5 + (r - Math.sqrt(dx * dx + dy * dy + dz * dz)) * (127.5 / VOXEL);
+          if (v > d[i]) d[i] = v > 255 ? 255 : v;
+        }
+      }
+    }
+    this.markChanged(b);
+    this.upload(renderer, b);
+    return b;
+  }
+
+  /**
+   * Remove the bone under a loop drawn on screen (the craniotome).
+   * @param cam        camera the loop was drawn through
+   * @param loop       loop corners as [tx, ty] = view-space x/depth, y/depth
+   * @param depthAt    (tx, ty) => [near, far] view depths bounding the bone to take, or null
+   */
+  prism(renderer, cam, loop, depthAt) {
+    // 2D signed distance to the loop (positive inside) on a grid, in the same tx, ty units.
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of loop) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const margin = 0.06 * Math.max(x1 - x0, y1 - y0) + 1e-4;
+    x0 -= margin; y0 -= margin; x1 += margin; y1 += margin;
+    // Inside means inside the union of everything the line went round (non-zero winding), so
+    // where the line crosses itself the lobes add up and no island is left between them.
+    const n = loop.length;
+    const inside = (px, py) => {
+      let w = 0;
+      for (let k = 0, m = n - 1; k < n; m = k++) {
+        const ax = loop[m][0], ay = loop[m][1], bx = loop[k][0], by = loop[k][1];
+        const left = (bx - ax) * (py - ay) - (px - ax) * (by - ay);
+        if (ay <= py) { if (by > py && left > 0) w++; } else if (by <= py && left < 0) w--;
+      }
+      return w !== 0;
+    };
+    // The outline of that union: points along the line that have inside on one side only.
+    // Stretches of line that run through the interior are not part of it.
+    const size = Math.max(x1 - x0, y1 - y0);
+    const step = size / 300, eps = size * 1e-3;
+    const edge = [];
+    for (let k = 0, m = n - 1; k < n; m = k++) {
+      const ax = loop[m][0], ay = loop[m][1], ex = loop[k][0] - ax, ey = loop[k][1] - ay;
+      const len = Math.hypot(ex, ey);
+      if (!len) continue;
+      const nx = -ey / len * eps, ny = ex / len * eps;
+      for (let i = 0, c = Math.ceil(len / step); i < c; i++) {
+        const px = ax + ex * (i + 0.5) / c, py = ay + ey * (i + 0.5) / c;
+        if (inside(px + nx, py + ny) !== inside(px - nx, py - ny)) edge.push(px, py);
+      }
+    }
+    if (!edge.length) return null;
+    const S = 160;
+    const sdf = new Float32Array(S * S);
+    for (let j = 0; j < S; j++) {
+      const py = y0 + (y1 - y0) * j / (S - 1);
+      for (let i = 0; i < S; i++) {
+        const px = x0 + (x1 - x0) * i / (S - 1);
+        let best = Infinity;
+        for (let e = 0; e < edge.length; e += 2) {
+          const qx = px - edge[e], qy = py - edge[e + 1];
+          const dd = qx * qx + qy * qy;
+          if (dd < best) best = dd;
+        }
+        sdf[i + j * S] = (inside(px, py) ? 1 : -1) * Math.sqrt(best);
+      }
+    }
+    const sdfAt = (tx, ty) => {
+      const fx = (tx - x0) / (x1 - x0) * (S - 1), fy = (ty - y0) / (y1 - y0) * (S - 1);
+      if (fx < 0 || fy < 0 || fx > S - 1 || fy > S - 1) return -1;
+      const ix = Math.min(S - 2, Math.floor(fx)), iy = Math.min(S - 2, Math.floor(fy));
+      const ux = fx - ix, uy = fy - iy, o = ix + iy * S;
+      const a = sdf[o] + (sdf[o + 1] - sdf[o]) * ux, b = sdf[o + S] + (sdf[o + S + 1] - sdf[o + S]) * ux;
+      return a + (b - a) * uy;
+    };
+
+    // Bone depth under the loop, sampled on a coarse grid and filled in where a ray missed.
+    const G = 18;
+    const near = new Float32Array(G * G).fill(NaN), far = new Float32Array(G * G).fill(NaN);
+    const cell = Math.max(x1 - x0, y1 - y0) / (G - 1);
+    let any = false;
+    for (let j = 0; j < G; j++) {
+      for (let i = 0; i < G; i++) {
+        const tx = x0 + (x1 - x0) * i / (G - 1), ty = y0 + (y1 - y0) * j / (G - 1);
+        if (sdfAt(tx, ty) < -1.5 * cell) continue;
+        const d = depthAt(tx, ty);
+        if (d) { near[i + j * G] = d[0]; far[i + j * G] = d[1]; any = true; }
+      }
+    }
+    if (!any) return null;
+    for (let pass = 0; pass < 2 * G; pass++) {
+      let missing = false;
+      const nn = near.slice(), ff = far.slice();
+      for (let j = 0; j < G; j++) {
+        for (let i = 0; i < G; i++) {
+          const o = i + j * G;
+          if (!Number.isNaN(near[o])) continue;
+          let sn = 0, sf = 0, c = 0;
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const a = i + di, b = j + dj;
+            if (a < 0 || b < 0 || a >= G || b >= G || Number.isNaN(near[a + b * G])) continue;
+            sn += near[a + b * G]; sf += far[a + b * G]; c++;
+          }
+          if (c) { nn[o] = sn / c; ff[o] = sf / c; } else missing = true;
+        }
+      }
+      near.set(nn); far.set(ff);
+      if (!missing) break;
+    }
+    const gridAt = (g, tx, ty) => {
+      const fx = clamp01((tx - x0) / (x1 - x0)) * (G - 1), fy = clamp01((ty - y0) / (y1 - y0)) * (G - 1);
+      const ix = Math.min(G - 2, Math.floor(fx)), iy = Math.min(G - 2, Math.floor(fy));
+      const ux = fx - ix, uy = fy - iy, o = ix + iy * G;
+      const a = g[o] + (g[o + 1] - g[o]) * ux, b = g[o + G] + (g[o + G + 1] - g[o + G]) * ux;
+      return a + (b - a) * uy;
+    };
+
+    // World box of the cut: the loop's bounds pushed out to the nearest and farthest depth.
+    const FRONT = 6, BACK = 2; // mm taken beyond the measured bone, outward and inward
+    let dMin = Infinity, dMax = -Infinity;
+    for (let o = 0; o < G * G; o++) {
+      if (Number.isNaN(near[o])) continue;
+      dMin = Math.min(dMin, near[o]); dMax = Math.max(dMax, far[o]);
+    }
+    dMin = Math.max(1, dMin - FRONT); dMax += BACK;
+    const wb = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (const d of [dMin, dMax]) {
+      for (const [tx, ty] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+        wb.expandByPoint(v.set(tx * d, ty * d, -d).applyMatrix4(cam.matrixWorld));
+      }
+    }
+    const b = this.indexBox(wb.min.x, wb.min.y, wb.min.z, wb.max.x, wb.max.y, wb.max.z);
+    if (!b) return null;
+    this.remember(b);
+
+    const e = cam.matrixWorldInverse.elements;
+    const d8 = this.data, sl = this.nx * this.ny, k = 127.5 / VOXEL;
+    let wrote = false;
+    for (let z = b.z0; z <= b.z1; z++) {
+      const wz = this.min.z + (z + 0.5) * VOXEL;
+      for (let y = b.y0; y <= b.y1; y++) {
+        const wy = this.min.y + (y + 0.5) * VOXEL;
+        let i = b.x0 + y * this.nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++) {
+          const wx = this.min.x + (x + 0.5) * VOXEL;
+          const depth = -(e[2] * wx + e[6] * wy + e[10] * wz + e[14]);
+          if (depth < dMin - 2 || depth > dMax + 2) continue;
+          const tx = (e[0] * wx + e[4] * wy + e[8] * wz + e[12]) / depth;
+          const ty = (e[1] * wx + e[5] * wy + e[9] * wz + e[13]) / depth;
+          const side = sdfAt(tx, ty) * depth; // mm inside the loop
+          if (side < -VOXEL) continue;
+          const along = Math.min(depth - (gridAt(near, tx, ty) - FRONT), gridAt(far, tx, ty) + BACK - depth);
+          const val = 127.5 + Math.min(side, along) * k;
+          if (val > d8[i]) { d8[i] = val > 255 ? 255 : val; wrote = true; }
+        }
+      }
+    }
+    if (!wrote) return null;
+    this.markChanged(b);
+    this.upload(renderer, b);
+    return b;
+  }
+}
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+// ---------------------------------------------------------------- cut walls
+//
+// Discarding fragments leaves the bone looking like a hollow shell at the edge of a hole. The
+// walls of the hole are drawn by a second pass over the bone's back faces: where the stencil
+// count says the view ray enters solid bone through a removed region, the shader walks from
+// the back face toward the eye until it reaches the removed region and shades that point.
+
+// Shared by every wall material, so one update reaches them all.
+export const wallUniforms = {
+  uBoxMin: { value: new THREE.Vector3() },
+  uBoxMax: { value: new THREE.Vector3() },
+  uClip: { value: new THREE.Vector4() },   // kept side: dot(xyz, p) + w >= 0
+  uClipOn: { value: 0 },
+  uKeyDir: { value: new THREE.Vector3(0, 1, 0) },
+  uTexel: { value: VOXEL },
+};
+
+/**
+ * @param maskOn  shared uniform: 1 while the highlight mask is being rendered
+ * @param maskId  what this material writes into the mask
+ * @param tint    colour mixed over the wall (for a highlighted bone), with its strength
+ */
+export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      ...carveUniforms,
+      ...wallUniforms,
+      uColor: { value: new THREE.Color(0xb98a60) },
+      uDeep: { value: new THREE.Color(0x7a3d2f) },
+      uTint: { value: new THREE.Color(tint) },
+      uTintAmount: { value: tintAmount },
+      uMaskOn: maskOn,
+      uMaskId: { value: maskId },
+    },
+    stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+    stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,
+    vertexShader: /* glsl */`
+      varying vec3 vWorld;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vWorld = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */`
+      ${CARVE_PARS}
+      uniform mat4 projectionMatrix;
+      uniform vec3 uBoxMin, uBoxMax, uKeyDir, uColor, uDeep, uTint;
+      uniform vec4 uClip;
+      uniform float uClipOn, uTexel, uTintAmount, uMaskOn, uMaskId;
+      varying vec3 vWorld;
+      float wHash(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float wNoise(vec3 x) {
+        vec3 i = floor(x), f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(wHash(i), wHash(i + vec3(1, 0, 0)), f.x), mix(wHash(i + vec3(0, 1, 0)), wHash(i + vec3(1, 1, 0)), f.x), f.y),
+          mix(mix(wHash(i + vec3(0, 0, 1)), wHash(i + vec3(1, 0, 1)), f.x), mix(wHash(i + vec3(0, 1, 1)), wHash(i + vec3(1, 1, 1)), f.x), f.y),
+          f.z);
+      }
+      void main() {
+        if (uClipOn > 0.5 && dot(uClip.xyz, vWorld) + uClip.w < 0.0) discard;
+        if (carveAt(vWorld) > 0.5) discard;
+        vec3 dir = normalize(cameraPosition - vWorld);
+        // Only the stretch of the ray inside the box around all removed bone can find a wall.
+        // However obliquely a wall is seen, and so however far the ray runs inside the bone
+        // behind it, that stretch is walked in full; everything else stops here.
+        vec3 inv = 1.0 / (dir + vec3(1e-6));
+        vec3 ta = (uBoxMin - vWorld) * inv, tb = (uBoxMax - vWorld) * inv;
+        vec3 tlo = min(ta, tb), thi = max(ta, tb);
+        float t0 = max(max(tlo.x, tlo.y), max(tlo.z, 0.0));
+        float t1 = min(min(thi.x, thi.y), thi.z);
+        if (t1 <= t0) discard;
+        float stepLen = max(0.6, (t1 - t0) / 200.0);
+        float t = t0;
+        bool found = false;
+        for (int i = 0; i < 200; i++) {
+          t += stepLen;
+          if (t > t1) break;
+          vec3 q = vWorld + dir * t;
+          if (uClipOn > 0.5 && dot(uClip.xyz, q) + uClip.w < 0.0) break;
+          if (carveAt(q) > 0.5) { found = true; break; }
+        }
+        if (!found) discard;
+        float lo = t - stepLen, hi = t;
+        for (int i = 0; i < 6; i++) {
+          float mid = 0.5 * (lo + hi);
+          if (carveAt(vWorld + dir * mid) > 0.5) hi = mid; else lo = mid;
+        }
+        vec3 p = vWorld + dir * (0.5 * (lo + hi));
+        float e = uTexel;
+        vec3 n = normalize(vec3(
+          carveAt(p + vec3(e, 0, 0)) - carveAt(p - vec3(e, 0, 0)),
+          carveAt(p + vec3(0, e, 0)) - carveAt(p - vec3(0, e, 0)),
+          carveAt(p + vec3(0, 0, e)) - carveAt(p - vec3(0, 0, e))) + 1e-5 * dir);
+        // Cancellous bone: warm, darker than the surface, flecked with marrow spaces.
+        float pores = smoothstep(0.52, 0.7, wNoise(p * 1.9));
+        vec3 base = mix(uColor, uDeep, 0.55 * pores) * (0.9 + 0.2 * wNoise(p * 0.35));
+        base = mix(base, uTint, uTintAmount);
+        float light = 0.26 + 0.6 * max(dot(n, uKeyDir), 0.0) + 0.38 * max(dot(n, dir), 0.0);
+        gl_FragColor = vec4(base * light, 1.0);
+        // Several bones can reach the same wall point from behind. The one whose own back
+        // face is closest owns it, so nudge the depth by the distance walked.
+        float walked = 0.5 * (lo + hi);
+        vec4 c = projectionMatrix * viewMatrix * vec4(p - dir * (0.01 * walked), 1.0);
+        gl_FragDepth = 0.5 * c.z / c.w + 0.5;
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        if (uMaskOn > 0.5) gl_FragColor = vec4(uMaskId, 0.0, 0.0, 1.0);
+      }`,
+  });
+}

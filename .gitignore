@@ -1,0 +1,6 @@
+# The original BodyParts3D .obj files (150 MB) are not kept in the repository. They are only
+# needed to rebuild data/atlas.bin; see the README for where they come from.
+source-meshes/
+.claude/
+.DS_Store
+__pycache__/

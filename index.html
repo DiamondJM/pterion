@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Pterion</title>
+<link rel="stylesheet" href="src/style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.min.js",
+    "three/addons/": "./vendor/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <header class="brand">
+      <h1>Pterion</h1>
+      <p>Skull, brain, nerves and cerebral vessels</p>
+    </header>
+
+    <section class="panel">
+      <h2>Layers</h2>
+      <label class="row switch-row">
+        <input type="checkbox" id="layer-bone" checked>
+        <span class="swatch bone"></span><span class="grow">Skull</span>
+      </label>
+      <div class="row sub slider-row">
+        <span class="dim">Opacity</span>
+        <input type="range" id="bone-opacity" min="0.05" max="1" step="0.05" value="1">
+        <output id="bone-opacity-out">100%</output>
+      </div>
+      <label class="row switch-row">
+        <input type="checkbox" id="layer-dura" checked>
+        <span class="swatch dura"></span><span class="grow">Dura</span>
+      </label>
+      <label class="row switch-row">
+        <input type="checkbox" id="layer-brain" checked>
+        <span class="swatch brain"></span><span class="grow">Brain</span>
+      </label>
+      <label class="row switch-row">
+        <input type="checkbox" id="layer-ventricles" checked>
+        <span class="swatch ventricles"></span><span class="grow">Ventricles</span>
+      </label>
+      <label class="row switch-row">
+        <input type="checkbox" id="layer-nerves" checked>
+        <span class="swatch nerves"></span><span class="grow">Cranial nerves</span>
+      </label>
+      <div class="row sub">
+        <span class="swatch nerves"></span><span class="grow">Nerves</span>
+        <div class="pills">
+          <button id="layer-nerveLarge" class="pill on" title="The twelve cranial nerve trunks, the optic chiasm and tracts, and the three divisions of the trigeminal">Large</button>
+          <button id="layer-nerveSmall" class="pill" title="All other nerve branches and the olfactory filaments">Small</button>
+        </div>
+      </div>
+      <label class="row switch-row">
+        <input type="checkbox" id="layer-vessels" checked>
+        <span class="swatch vessels"></span><span class="grow">Vessels</span><kbd>V</kbd>
+      </label>
+      <div class="row sub">
+        <span class="swatch artery"></span><span class="grow">Arteries</span>
+        <div class="pills">
+          <button id="layer-arteryLarge" class="pill on" title="Carotid, vertebral and basilar trunks, circle of Willis, A1, M1, P1">Large</button>
+          <button id="layer-arterySmall" class="pill" title="All other arterial branches">Small</button>
+        </div>
+      </div>
+      <div class="row sub">
+        <span class="swatch vein"></span><span class="grow">Veins</span>
+        <div class="pills">
+          <button id="layer-veinLarge" class="pill on" title="Main dural sinuses, internal jugular, Galen, internal cerebral and basal veins">Large</button>
+          <button id="layer-veinSmall" class="pill" title="All other veins and minor sinuses">Small</button>
+        </div>
+      </div>
+      <div class="row major-row">
+        <button id="major-only" class="btn grow on" title="Untick every small artery, vein and nerve in the Structures list; click again to tick them all back">Major vessels and nerves only</button>
+        <kbd>M</kbd>
+      </div>
+    </section>
+
+    <section class="panel structures">
+      <div class="panel-head">
+        <h2>Structures</h2>
+        <button id="restore-all" class="link" title="Show every structure in the default set">Restore all</button>
+      </div>
+      <input type="search" id="search" placeholder="Search structures" autocomplete="off" spellcheck="false">
+      <div id="tree"></div>
+    </section>
+
+    <footer class="credits">
+      Anatomy: BodyParts3D, &copy; The Database Center for Life Science, licensed CC BY-SA 2.1 Japan.
+      Left-sided vessels and the left half of the tentorium are mirrored from the right. For study only, not for clinical use.
+    </footer>
+  </aside>
+
+  <main id="stage">
+    <canvas id="view"></canvas>
+
+    <div id="loading"><div class="bar"><i id="loading-bar"></i></div><span id="loading-text">Loading anatomy</span></div>
+    <div id="tooltip" hidden></div>
+    <svg id="tool-overlay"><path d=""/><circle r="0" visibility="hidden"/></svg>
+
+    <button id="sidebar-toggle" class="icon-btn" title="Show or hide the structure list">&#9776;</button>
+
+    <div id="info" class="card">
+      <div id="info-empty" class="dim">Click a structure to select it. Drag to rotate, Shift-drag to spin in plane, right-drag to pan.</div>
+      <div id="info-body" hidden>
+        <div class="info-kind" id="info-kind"></div>
+        <div class="info-name" id="info-name"></div>
+        <div class="btn-row">
+          <button id="btn-remove" class="btn primary" title="Remove the selected structure (Delete)">Remove</button>
+          <button id="btn-isolate" class="btn" title="Hide everything else">Isolate</button>
+          <button id="btn-deselect" class="btn ghost" title="Clear selection (Esc)">Clear</button>
+        </div>
+      </div>
+      <div class="btn-row undo-row">
+        <button id="btn-undo" class="btn ghost" disabled title="Bring back the last structure or bone removed (Z)">Undo</button>
+        <label class="check"><input type="checkbox" id="click-removes"> Click removes</label>
+      </div>
+      <div class="tools">
+        <div class="field-head">
+          <span class="dim">Bone tools</span>
+          <button id="carve-reset" class="link" disabled title="Put back all bone removed with the craniotome and burr">Restore bone</button>
+        </div>
+        <div class="seg" id="tool">
+          <button data-v="pointer" class="on" title="No tool: click selects, drag turns the head (Esc)">Off</button>
+          <button data-v="craniotome" title="Drag a loop on exposed bone to lift out a flap (K)">Craniotome</button>
+          <button data-v="burr" title="Press and drag on bone to drill it away (B)">Burr</button>
+        </div>
+        <div class="field slider-row" id="burr-size-row" hidden>
+          <span class="dim">Burr size</span>
+          <input type="range" id="burr-size" min="2" max="16" step="1" value="6">
+          <output id="burr-size-out">6 mm</output>
+        </div>
+        <p class="hint" id="tool-hint" hidden></p>
+      </div>
+    </div>
+
+    <div id="section" class="card">
+      <label class="row switch-row head">
+        <input type="checkbox" id="sec-on">
+        <span class="grow"><b>Cross-section</b></span><kbd>C</kbd>
+      </label>
+      <div id="sec-body" class="disabled">
+        <div class="seg" id="sec-preset">
+          <button data-v="axial" class="on">Axial</button>
+          <button data-v="coronal">Coronal</button>
+          <button data-v="sagittal">Sagittal</button>
+        </div>
+        <div class="field">
+          <span class="dim">View from</span>
+          <div class="seg" id="sec-side">
+            <button data-v="-1" class="on">Above</button>
+            <button data-v="1">Below</button>
+          </div>
+        </div>
+        <div class="field stack">
+          <div class="field-head"><span class="dim">Position</span><output id="sec-t-out">0 mm</output></div>
+          <input type="range" id="sec-t" min="-100" max="100" step="0.5" value="0">
+        </div>
+        <div class="field">
+          <span class="dim">Drag turns</span>
+          <div class="seg" id="sec-drag">
+            <button data-v="view" class="on" title="Dragging rotates the whole head">View</button>
+            <button data-v="plane" title="Dragging rotates the cut plane itself. Drag a ring to turn about one axis only.">Cut plane</button>
+          </div>
+          <kbd>R</kbd>
+        </div>
+        <details class="fine">
+          <summary>Tilt by angle</summary>
+          <div class="field stack">
+            <div class="field-head"><span class="dim" id="sec-a-label">Pitch</span><output id="sec-a-out">0&deg;</output></div>
+            <input type="range" id="sec-a" min="-90" max="90" step="1" value="0">
+          </div>
+          <div class="field stack">
+            <div class="field-head"><span class="dim" id="sec-b-label">Roll</span><output id="sec-b-out">0&deg;</output></div>
+            <input type="range" id="sec-b" min="-90" max="90" step="1" value="0">
+          </div>
+        </details>
+        <div class="btn-row">
+          <button id="sec-face" class="btn" title="Turn the camera to look straight at the cut (F)">Face cut</button>
+          <button id="sec-reset" class="btn ghost" title="Remove tilt and recentre">Reset cut</button>
+        </div>
+        <label class="check"><input type="checkbox" id="sec-vessels" checked> Cut vessels too</label>
+        <label class="check"><input type="checkbox" id="sec-outline" checked> Show plane outline</label>
+        <label class="check"><input type="checkbox" id="sec-wheel" checked> Scroll wheel moves the slice</label>
+        <p class="hint">Hold Option (Alt) and drag to turn the cut at any time. Pinch or Ctrl + scroll still zooms. Arrow keys step 1 mm.</p>
+      </div>
+    </div>
+
+    <div id="views" class="card">
+      <button data-view="anterior" title="Anterior view">A</button>
+      <button data-view="posterior" title="Posterior view">P</button>
+      <button data-view="left" title="Left lateral view">L</button>
+      <button data-view="right" title="Right lateral view">R</button>
+      <button data-view="superior" title="Superior view">S</button>
+      <button data-view="inferior" title="Inferior view">I</button>
+      <span class="sep"></span>
+      <button data-view="home" title="Reset view" class="wide">Reset</button>
+    </div>
+
+    <div id="orient" title="Patient orientation"></div>
+  </main>
+</div>
+<div id="update-note" hidden>
+  <span>A newer version of the atlas is ready.</span>
+  <button class="btn primary" id="update-reload" title="Reload the page. Bone cuts are kept; the view and removed structures are not.">Reload</button>
+  <button class="btn ghost" id="update-later">Later</button>
+</div>
+<script type="module">
+  // The viewer's own files are checked with the server before they are loaded, so a reload
+  // always runs the current code (the browser would otherwise reuse a recent copy for a while).
+  // They are then checked again every so often, and a note offers a reload when one changes.
+  const FILES = ['index.html', 'src/main.js', 'src/carve.js', 'src/bvh.js', 'src/style.css', 'data/atlas.json'];
+  const stamp = async (f, cache) => {
+    try { return (await fetch(f, { method: cache === 'no-store' ? 'HEAD' : 'GET', cache })).headers.get('Last-Modified'); }
+    catch { return null; }
+  };
+  const loaded = await Promise.all(FILES.map((f) => stamp(f, 'no-cache')));
+  await import('./src/main.js');
+  const note = document.getElementById('update-note');
+  let quiet = false;
+  document.getElementById('update-reload').onclick = () => location.reload();
+  document.getElementById('update-later').onclick = () => { quiet = true; note.hidden = true; };
+  setInterval(async () => {
+    if (quiet || document.hidden || !note.hidden) return;
+    const now = await Promise.all(FILES.map((f) => stamp(f, 'no-store')));
+    if (now.some((m, i) => m && loaded[i] && m !== loaded[i])) note.hidden = false;
+  }, /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? 10000 : 300000); // hosted copies change rarely
+</script>
+</body>
+</html>
