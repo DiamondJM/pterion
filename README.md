@@ -1,5 +1,7 @@
 # Pterion
 
+Live: https://diamondjm.github.io/pterion/
+
 A browser-based 3D atlas of the skull, the dura, the brain and ventricles, the cranial nerves,
 and the head's arteries, veins and dural sinuses.
 
@@ -119,6 +121,12 @@ With the section tool on, the scroll wheel moves the slice. Pinch or Ctrl + scro
 Rebuild the data after changing grouping, names or which meshes are included:
 
     python3 tools/build_data.py source-meshes data
+
+## Publishing
+
+The site is served by GitHub Pages from the `main` branch of this repository; pushing to `main`
+updates the live link within a minute or two. Open copies of the page offer a reload when they
+notice the change.
 
 ## Anatomy data and licence
 
