@@ -229,6 +229,15 @@
     try { return (await fetch(f, { method: cache === 'no-store' ? 'HEAD' : 'GET', cache })).headers.get('Last-Modified'); }
     catch { return null; }
   };
+  // The page is one of those files, but the browser keeps it under the address it was opened at,
+  // and may show a copy from before an update while it fetches the new scripts. The two do not
+  // fit together, so if the server's page is newer than the one on screen, load that one (once).
+  const page = await stamp(location.pathname, 'no-cache');
+  if (Date.parse(page) - Date.parse(document.lastModified) > 1500 && sessionStorage.getItem('pterion-page') !== page) {
+    sessionStorage.setItem('pterion-page', page);
+    location.reload();
+    await new Promise(() => {});
+  }
   const loaded = await Promise.all(FILES.map((f) => stamp(f, 'no-cache')));
   await import('./src/main.js');
   const note = document.getElementById('update-note');
