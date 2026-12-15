@@ -109,6 +109,10 @@ Tick Advanced craniotome and the craniotome works as it does in theatre. It is o
   magnum with no burr hole. The bone beside the edge has to face you: the outline of the vault
   seen from the side is not an edge. Anywhere else the cursor shows a no-entry sign and the
   stroke is refused.
+- The footplate has to fit: a burr hole takes the craniotome only if it is at least 1 cm wide
+  (and through, or about as deep as it is wide across the middle). Set the burr to 10 mm or
+  more, or widen a smaller hole. A cut that runs from such a hole can be picked up anywhere
+  along its length; a hole or a groove made with a small burr cannot, and a label says so.
 - A stroke cuts a line 2.4 mm wide along the path you drag, not a loop, and always right
   through the bone.
 - The blade is 1 cm long (`CRANIOTOME_DEPTH`). Where the bone ahead is thicker than that along

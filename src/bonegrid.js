@@ -21,6 +21,10 @@ const BRIDGE = 3;
 /** A piece this many cells or more (about 200 cm3 of bone) is the skull, not a flap. */
 const LIMIT = 400000;
 const SEED = 255, HALO = 254, MAX_PIECES = 200;
+/** The most cells of half-cut bone followed as one speck (see crumbs); more than that is left alone. */
+const CRUMB_LIMIT = 20000;
+/** The most removed cells followed from a cut looking for a hole wide enough (see room). */
+const ROOM_LIMIT = 200000;
 // A crossing that lands exactly on an edge between two triangles can be counted twice or not
 // at all, so the lines are nudged off the cell centres, and nudged again if the count is odd.
 const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
@@ -183,6 +187,129 @@ export class BoneGrid {
     for (const s of seeds) mark[s] = 0;
     for (const p of out) for (let q = 0; q < p.cells.length; q++) mark[p.cells[q]] = 0;
     return out;
+  }
+
+  /**
+   * Specks of bone the operation in progress has left hanging in space. Bone is drawn down to
+   * 127 but counts as cut from CUT up, so where a burr skims it leaves cells that are still
+   * drawn and yet hold nothing: freePieces neither lifts them nor is held by them. A speck is
+   * such cells, joined to one another and to no bone that is whole. Returns { cells, box } for
+   * all of them together, or null.
+   */
+  crumbs(op) {
+    if (!op || !op.box) return null;
+    this.fill();
+    const c = this.carve, d = c.data, own = this.owner, mark = this.mark, queue = this.queue;
+    const nx = c.nx, ny = c.ny, nz = c.nz, sl = nx * ny;
+    const STEP = [1, -1, nx, -nx, sl, -sl];
+    const b = op.box;
+    const x0 = Math.max(1, b.x0 - 1), y0 = Math.max(1, b.y0 - 1), z0 = Math.max(1, b.z0 - 1);
+    const x1 = Math.min(nx - 2, b.x1 + 1), y1 = Math.min(ny - 2, b.y1 + 1), z1 = Math.min(nz - 2, b.z1 + 1);
+    const cells = [], seen = [];
+    const box = { x0: nx, y0: ny, z0: nz, x1: 0, y1: 0, z1: 0 };
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        let i = x0 + y * nx + z * sl;
+        for (let x = x0; x <= x1; x++, i++) {
+          if (own[i] === 0 || d[i] <= CUT || d[i] > 127 || mark[i] !== 0) continue;
+          let head = 0, tail = 0, held = false;
+          mark[i] = 1; queue[tail++] = i;
+          walk: while (head < tail) {
+            const a = queue[head++];
+            for (let s = 0; s < 6; s++) {
+              const j = a + STEP[s];
+              if (own[j] === 0 || d[j] > 127 || mark[j] === 1) continue;
+              if (d[j] <= CUT || mark[j] === 2 || tail >= CRUMB_LIMIT) { held = true; break walk; }
+              mark[j] = 1; queue[tail++] = j;
+            }
+          }
+          for (let q = 0; q < tail; q++) {
+            const j = queue[q];
+            seen.push(j);
+            if (held) { mark[j] = 2; continue; }
+            cells.push(j);
+            const cx = j % nx, cy = ((j / nx) | 0) % ny, cz = (j / sl) | 0;
+            if (cx < box.x0) box.x0 = cx; if (cx > box.x1) box.x1 = cx;
+            if (cy < box.y0) box.y0 = cy; if (cy > box.y1) box.y1 = cy;
+            if (cz < box.z0) box.z0 = cz; if (cz > box.z1) box.z1 = cz;
+          }
+        }
+      }
+    }
+    for (let q = 0; q < seen.length; q++) mark[seen[q]] = 0;
+    return cells.length ? { cells, box } : null;
+  }
+
+  /**
+   * Whether an opening in the bone has room for something `wide` mm across. `p` is a point in
+   * the opening, level with the bone beside it, and `away` points from that bone out into the
+   * opening (1 mm long).
+   *
+   * In a hole or a cut, the removed cells are followed from p (along a cut back to its burr
+   * hole, say) until one is found that was bone and has no bone left standing within wide / 2
+   * of it. That takes a hole wide enough across and about as deep as half its width, or
+   * through; a narrow hole, a narrow groove, or a shallow dish with a pinhole in it has no such
+   * cell. In space that never held bone (off an edge the skull has of its own) the room is
+   * looked for straight out from the edge.
+   */
+  room(p, away, wide) {
+    const c = this.carve, d = c.data, own = this.owner, mark = this.mark, queue = this.queue;
+    const nx = c.nx, ny = c.ny, nz = c.nz, sl = nx * ny;
+    const R = (wide / 2 - 0.6) / VOXEL; // 0.6 mm of grace: the cells are 0.8 mm
+    if (!this.ball || this.ball.R !== R) {
+      const o = [];
+      const m = Math.ceil(R);
+      for (let z = -m; z <= m; z++) for (let y = -m; y <= m; y++) for (let x = -m; x <= m; x++) {
+        if (x * x + y * y + z * z <= R * R) o.push([x * x + y * y + z * z, x, y, z]);
+      }
+      o.sort((a, b) => a[0] - b[0]); // nearest first: in a narrow place the walls are found at once
+      this.ball = { R, at: Int8Array.from(o.flatMap((q) => q.slice(1))) };
+    }
+    const ball = this.ball.at;
+    const clear = (x, y, z) => {
+      for (let k = 0; k < ball.length; k += 3) {
+        const xx = x + ball[k], yy = y + ball[k + 1], zz = z + ball[k + 2];
+        if (xx < 1 || yy < 1 || zz < 1 || xx > nx - 2 || yy > ny - 2 || zz > nz - 2) continue; // off the volume: no bone there
+        if (!this.filled[yy + zz * ny]) this.column(yy, zz);
+        const j = xx + yy * nx + zz * sl;
+        if (own[j] !== 0 && d[j] <= 127) return false;
+      }
+      return true;
+    };
+    const x0 = Math.floor((p.x - c.min.x) / VOXEL), y0 = Math.floor((p.y - c.min.y) / VOXEL), z0 = Math.floor((p.z - c.min.z) / VOXEL);
+    if (x0 < 2 || y0 < 2 || z0 < 2 || x0 > nx - 3 || y0 > ny - 3 || z0 > nz - 3) return true;
+
+    // The removed cell p is in, or the nearest one beside it (values ramp across a cut's edge).
+    let start = -1, best = 127;
+    for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const j = x0 + dx + (y0 + dy) * nx + (z0 + dz) * sl;
+      const v = d[j] + (dx || dy || dz ? 0 : 256);
+      if (d[j] > 127 && v > best) { best = v; start = j; }
+    }
+    if (start < 0) {
+      for (let k = 3; k <= 8; k++) {
+        if (clear(Math.floor((p.x + away.x * k - c.min.x) / VOXEL), Math.floor((p.y + away.y * k - c.min.y) / VOXEL), Math.floor((p.z + away.z * k - c.min.z) / VOXEL))) return true;
+      }
+      return false;
+    }
+
+    const STEP = [1, -1, nx, -nx, sl, -sl];
+    let head = 0, tail = 0, found = false;
+    queue[tail++] = start; mark[start] = 1;
+    while (head < tail && !found) {
+      const i = queue[head++];
+      const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / sl) | 0;
+      if (x < 1 || y < 1 || z < 1 || x > nx - 2 || y > ny - 2 || z > nz - 2) continue;
+      if (!this.filled[y + z * ny]) this.column(y, z);
+      if (own[i] !== 0 && clear(x, y, z)) { found = true; break; }
+      if (tail > ROOM_LIMIT) continue;
+      for (let s = 0; s < 6; s++) {
+        const j = i + STEP[s];
+        if (mark[j] === 0 && d[j] > 127) { mark[j] = 1; queue[tail++] = j; }
+      }
+    }
+    for (let k = 0; k < tail; k++) mark[queue[k]] = 0;
+    return found;
   }
 
   /** A loose piece's cells plus the empty or already cut cells within two of them. */
