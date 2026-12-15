@@ -1,0 +1,11 @@
+.cache/
+__pycache__/
+
+# The record of a series stays on the machine it was run on: the attempts with their videos,
+# the notebook the operators wrote, the standings and the notes on them.
+runs/
+archive/
+notebook.md
+results.json
+findings.md
+review.json

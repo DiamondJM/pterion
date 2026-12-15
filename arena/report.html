@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pterion arena: pterional craniotomies</title>
+<style>
+  :root {
+    color-scheme: light;
+    --plane: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --series-1: #257de0; --series-2: #f47230; --wash: rgba(37,125,224,0.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --series-1: #338ced; --series-2: #e76624; --wash: rgba(51,140,237,0.12);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--plane); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 40px 0 10px; }
+  h3 { font-size: 16px; margin: 0; }
+  p { margin: 0 0 10px; max-width: 76ch; }
+  .dim { color: var(--ink-2); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin: 14px 0; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 16px 0; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .tile .label { color: var(--ink-2); font-size: 13px; }
+  .tile .value { font-size: 28px; font-weight: 600; }
+  .tile .sub { color: var(--ink-2); font-size: 13px; }
+  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+  svg text { fill: var(--ink-2); font-size: 12px; }
+  svg text.val { fill: var(--ink); font-weight: 600; }
+  .chart { position: relative; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+         font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.12); white-space: nowrap; display: none; z-index: 5; }
+  .tip b { font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th { color: var(--ink-2); font-weight: 500; vertical-align: bottom; white-space: normal; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.group th { text-align: center; border-bottom: 1px solid var(--axis); }
+  .attempt-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .attempt-head .score { font-size: 22px; font-weight: 600; }
+  video { width: 100%; border-radius: 8px; background: #12161c; display: block; margin: 12px 0; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .shots figure { margin: 0; }
+  .shots img { width: 100%; border-radius: 6px; display: block; cursor: zoom-in; background: #12161c; }
+  .shots figcaption { font-size: 12px; color: var(--ink-2); margin-top: 3px; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+  pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 10px 0 0; }
+  nav { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  nav a { padding: 4px 10px; border: 1px solid var(--border); border-radius: 14px; color: var(--ink); text-decoration: none; font-size: 13px; background: var(--surface); }
+  #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 20; cursor: zoom-out; }
+  #lightbox img { max-width: 96vw; max-height: 94vh; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pterion arena: pterional craniotomies</h1>
+  <p class="dim">One model, repeated attempts at a right pterional craniotomy in the atlas's advanced craniotome mode. Each attempt was made by a fresh
+  instance that knew only the protocol and a shared notebook, and was scored by a separate evaluator from the saved bone volume and tool log.</p>
+  <div id="findings"></div>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Score by attempt</h2>
+  <div class="card">
+    <div class="legend"><span><i style="background:var(--series-1)"></i>Bony work (of 60)</span><span><i style="background:var(--series-2)"></i>Safety (of 40)</span><span>The figure above each bar is the total, after points lost for time</span></div>
+    <div class="chart" id="chart-score"></div>
+  </div>
+
+  <h2 id="review-h" hidden>Blind visual review</h2>
+  <div class="card" id="review-card" hidden>
+    <p class="dim">A separate reviewer rated the closing pictures of every attempt, shuffled and unlabelled, from 0 to 10 for how much each looks like a proper pterional craniotomy.</p>
+    <div class="chart" id="chart-review"></div>
+  </div>
+
+  <h2>What the evaluator measured</h2>
+  <div class="card scroll"><table id="table"></table></div>
+
+  <h2>The attempts</h2>
+  <nav id="nav"></nav>
+  <div id="attempts"></div>
+
+  <h2>The notebook, as the last attempt left it</h2>
+  <div class="card"><pre id="notebook"></pre></div>
+</main>
+<div id="lightbox"><img alt=""></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'text') e.textContent = v; else if (k === 'html') e.innerHTML = v; else e.setAttribute(k, v); }
+  for (const k of kids) e.append(k);
+  return e;
+};
+const svgEl = (tag, attrs = {}) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+};
+const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+const pct = (v) => `${Math.round(v * 100)}%`;
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+/** A column per attempt, one or two stacked segments, the total on the cap, a tooltip on hover. */
+function columns(host, rows, series, yMax, yStep, tipFor) {
+  const W = Math.max(520, host.clientWidth || 900), H = 280, m = { l: 36, r: 12, t: 22, b: 34 };
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img' });
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const y = (v) => m.t + ph - (v / yMax) * ph;
+  for (let v = 0; v <= yMax; v += yStep) {
+    svg.append(svgEl('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v ? 'var(--grid)' : 'var(--axis)', 'stroke-width': 1 }));
+    const t = svgEl('text', { x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = v; svg.append(t);
+  }
+  const band = pw / rows.length, bw = Math.min(24, band * 0.5);
+  const tip = el('div', { class: 'tip' });
+  rows.forEach((row, i) => {
+    const cx = m.l + band * (i + 0.5);
+    let base = 0;
+    const live = series.filter((s) => row[s.key] > 0);
+    live.forEach((s, k) => {
+      const v = row[s.key], top = y(base + v), bottom = y(base) - (k ? 2 : 0), h = Math.max(0, bottom - top);
+      const r = k === live.length - 1 ? Math.min(4, h) : 0; // only the data end is rounded
+      const d = `M${cx - bw / 2},${bottom} V${top + r} Q${cx - bw / 2},${top} ${cx - bw / 2 + r},${top} H${cx + bw / 2 - r} Q${cx + bw / 2},${top} ${cx + bw / 2},${top + r} V${bottom} Z`;
+      svg.append(svgEl('path', { d, fill: s.color }));
+      base += v;
+    });
+    const cap = svgEl('text', { x: cx, y: y(base) - 6, 'text-anchor': 'middle', class: 'val' }); cap.textContent = row.capLabel; svg.append(cap);
+    const lab = svgEl('text', { x: cx, y: H - m.b + 18, 'text-anchor': 'middle' }); lab.textContent = row.label; svg.append(lab);
+    const hit = svgEl('rect', { x: cx - band / 2, y: m.t, width: band, height: ph, fill: 'transparent' });
+    hit.addEventListener('mouseenter', () => { hit.setAttribute('fill', 'var(--wash)'); tip.innerHTML = tipFor(row); tip.style.display = 'block'; });
+    hit.addEventListener('mousemove', (e) => {
+      const b = host.getBoundingClientRect();
+      tip.style.left = `${Math.min(e.clientX - b.left + 14, b.width - tip.offsetWidth - 4)}px`;
+      tip.style.top = `${e.clientY - b.top + 14}px`;
+    });
+    hit.addEventListener('mouseleave', () => { hit.setAttribute('fill', 'transparent'); tip.style.display = 'none'; });
+    svg.append(hit);
+  });
+  const xl = svgEl('text', { x: m.l + pw / 2, y: H - 2, 'text-anchor': 'middle' }); xl.textContent = 'Attempt'; svg.append(xl);
+  host.replaceChildren(svg, tip);
+}
+
+function tile(label, value, sub) {
+  return el('div', { class: 'tile' }, el('div', { class: 'label', text: label }), el('div', { class: 'value', text: value }), el('div', { class: 'sub', text: sub || '' }));
+}
+
+const SHOT_NAMES = { 'view-lateral.png': 'From the right', 'view-surgical.png': 'Surgical view', 'view-surgical-bone.png': 'Surgical view, bone only',
+  'view-lateral-bone.png': 'Lateral, bone only', 'view-along-ridge-bone.png': 'Along the ridge, bone only', 'view-from-above-bone.png': 'From above, bone only' };
+
+async function main() {
+  const res = await fetch('results.json', { cache: 'no-store' }).catch(() => null);
+  if (!res || !res.ok) { $('#tiles').append(tile('Attempts', '0', 'No results here yet. Run python3 arena/summarise.py after an attempt.')); return; }
+  const data = await res.json();
+  const A = data.attempts;
+  if (!A.length) { $('#tiles').append(tile('Attempts', '0', 'Nothing has been handed in yet.')); return; }
+  if (data.findings) $('#findings').innerHTML = data.findings.split(/\n\s*\n/).map((p) => `<p>${esc(p.trim())}</p>`).join('');
+
+  const first = A[0], last = A[A.length - 1], best = A.reduce((a, b) => (b.score.total > a.score.total ? b : a));
+  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const half = Math.floor(A.length / 2);
+  $('#tiles').append(
+    tile('Attempts scored', String(A.length), `${Math.round(mean(A.map((a) => a.seconds || 0)) / 60)} min each on average`),
+    tile('First attempt', f1(first.score.total), 'of 100'),
+    tile('Best attempt', f1(best.score.total), `attempt ${best.n}`),
+    tile('Last attempt', f1(last.score.total), `attempt ${last.n}`),
+  );
+  if (A.length >= 4) $('#tiles').append(tile('First half to second half', `${f1(mean(A.slice(0, half).map((a) => a.score.total)))} → ${f1(mean(A.slice(half).map((a) => a.score.total)))}`, 'mean score'));
+
+  const draw = () => {
+    columns($('#chart-score'), A.map((a) => ({ label: String(a.n), bony: a.score.bony_work, safety: a.score.safety, capLabel: f1(a.score.total) + (a.score.time_lost ? ` (−${f1(a.score.time_lost)} time)` : ''), a })),
+      [{ key: 'bony', color: 'var(--series-1)' }, { key: 'safety', color: 'var(--series-2)' }], 100, 20,
+      (r) => `<b>Attempt ${r.a.n}: ${f1(r.a.score.total)} / 100</b><br>Bony work ${f1(r.bony)} / 60<br>Safety ${f1(r.safety)} / 40<br>Time −${f1(r.a.score.time_lost || 0)}<br>`
+        + `<span class="dim">${r.a.measures.strokes.standing} strokes, ${Math.round((r.a.seconds || 0) / 60)} min</span>`);
+    const R = A.filter((a) => a.review);
+    if (R.length) {
+      $('#review-h').hidden = $('#review-card').hidden = false;
+      columns($('#chart-review'), R.map((a) => ({ label: String(a.n), v: a.review.overall, capLabel: String(a.review.overall), a })),
+        [{ key: 'v', color: 'var(--series-1)' }], 10, 2, (r) => `<b>Attempt ${r.a.n}: ${r.a.review.overall} / 10</b><br><span class="dim">${esc(r.a.review.verdict || '')}</span>`);
+    }
+  };
+  draw();
+  let timer = 0;
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(draw, 150); });
+
+  // The table: every figure behind the chart.
+  const cols = [
+    ['Total', (a) => f1(a.score.total)], ['Bony', (a) => f1(a.score.bony_work)], ['Safety', (a) => f1(a.score.safety)],
+    ['Largest piece cm³', (a) => f1(a.measures.largest_piece_cm3)], ['Pieces', (a) => String((a.measures.pieces_cm3 || []).length)], ['Frontal', (a) => pct(a.measures.coverage.frontal)], ['Low frontal', (a) => pct(a.measures.coverage.low_frontal)], ['Front frontal', (a) => pct(a.measures.coverage.front_frontal)],
+    ['Temporal', (a) => pct(a.measures.coverage.temporal)], ['Low temporal', (a) => pct(a.measures.coverage.low_temporal)], ['Front temporal', (a) => pct(a.measures.coverage.front_temporal)],
+    ['Ridge', (a) => pct(a.measures.ridge)], ['Corridor sr', (a) => a.measures.corridor_sr.toFixed(2)],
+    ['Dura', (a) => `−${f1(a.score.lost.dura)}`], ['Brain', (a) => `−${f1(a.score.lost.brain)}`], ['Vessels, nerves', (a) => `−${f1(a.score.lost.vessels_nerves)}`],
+    ['Orbit', (a) => `−${f1(a.score.lost.orbit)}`], ['Stray bone', (a) => `−${f1(a.score.lost.stray_bone)}`],
+    ['Strokes', (a) => a.measures.strokes.standing], ['Undone', (a) => a.measures.strokes.undone], ['Minutes', (a) => Math.round((a.seconds || 0) / 60)], ['Time', (a) => `−${f1(a.score.time_lost || 0)}`],
+  ];
+  if (A.some((a) => a.review)) cols.push(['Blind review /10', (a) => (a.review ? a.review.overall : '')]);
+  const t = $('#table');
+  t.append(el('tr', { class: 'group' }, el('th'), el('th', { colspan: 3, text: 'Score' }), el('th', { colspan: 7, text: 'Bony work (measured)' }),
+    el('th', { colspan: 5, text: 'Safety (points lost)' }), el('th', { colspan: cols.length - 15, text: 'Conduct' })));
+  t.append(el('tr', {}, el('th', { text: 'Attempt' }), ...cols.map(([h]) => el('th', { text: h }))));
+  for (const a of A) t.append(el('tr', {}, el('td', { text: a.n }), ...cols.map(([, fn]) => el('td', { text: fn(a) }))));
+
+  // The attempts themselves.
+  for (const a of A) {
+    $('#nav').append(el('a', { href: `#attempt-${a.n}`, text: `Attempt ${a.n} · ${f1(a.score.total)}` }));
+    const card = el('div', { class: 'card', id: `attempt-${a.n}` });
+    card.append(el('div', { class: 'attempt-head' }, el('h3', { text: `Attempt ${a.n}` }), el('span', { class: 'score', text: `${f1(a.score.total)} / 100` }),
+      el('span', { class: 'dim', text: `bony work ${f1(a.score.bony_work)}, safety ${f1(a.score.safety)} · ${a.measures.strokes.standing} strokes · ${Math.round((a.seconds || 0) / 60)} min`
+        + (a.review ? ` · blind review ${a.review.overall}/10` : '') })));
+    if (a.video) {
+      const v = el('video', { controls: '', preload: 'metadata', playsinline: '', src: `${a.folder}/${a.video}` });
+      // A recording made in the browser carries no length; looking for its end makes the player work it out.
+      v.addEventListener('loadedmetadata', () => {
+        if (v.duration === Infinity) { v.addEventListener('seeked', () => { v.currentTime = 0; }, { once: true }); v.currentTime = 1e7; }
+      }, { once: true });
+      card.append(v);
+    }
+    const shots = el('div', { class: 'shots' });
+    for (const p of a.pictures) {
+      const img = el('img', { src: `${a.folder}/${p}`, loading: 'lazy', alt: SHOT_NAMES[p] || p });
+      img.addEventListener('click', () => { $('#lightbox img').src = img.src; $('#lightbox').style.display = 'flex'; });
+      shots.append(el('figure', {}, img, el('figcaption', { text: SHOT_NAMES[p] || p })));
+    }
+    card.append(shots);
+    if (a.comment) card.append(el('p', { class: 'dim', style: 'margin-top:12px', text: `The operator's own account: ${a.comment}` }));
+    if (a.review && a.review.verdict) card.append(el('p', { class: 'dim', text: `Blind reviewer: ${a.review.verdict}` }));
+    card.append(el('details', {}, el('summary', { text: 'Evaluator feedback' }), el('pre', { text: a.feedback })));
+    $('#attempts').append(card);
+  }
+  $('#lightbox').addEventListener('click', () => { $('#lightbox').style.display = 'none'; });
+  $('#notebook').textContent = data.notebook;
+}
+main();
+</script>
+</body>
+</html>
