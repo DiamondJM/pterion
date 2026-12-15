@@ -201,6 +201,17 @@ Things to know about the data:
 - A few meshes are mislabelled in the dataset (for example a right glossopharyngeal nerve
   named "left"). `build_data.py` renames them (`CNS_RENAME_BY_ID`) and drops the older of any
   duplicated structure (`CNS_DROP`).
+- The dataset has no hypoglossal canal: its occipital bone is solid there, and its hypoglossal
+  nerve leaves the skull through the jugular foramen with IX, X and XI. `build_data.py` bores a
+  canal 4.8 mm across through the condylar part of the occipital bone on each side (`CANALS`,
+  `drill`) and leads each nerve through its own (`HYPOGLOSSAL`, `reroute_hypoglossal`): the
+  rootlets are leaned over to gather at the inner opening, and a new stretch of trunk runs
+  through the canal and down to rejoin the original mesh about 1.3 cm below the skull base. The
+  canal follows published measurements of dry skulls and CT, scaled to this skull, whose
+  foramen magnum is large (40 by 35 mm): it runs forward and outward at about 35 degrees to
+  the midline, from the wall of the foramen magnum above the middle third of the condyle to the
+  front of the bone above the condyle's front third, about 4 mm medial to the jugular foramen,
+  with some 9 mm of bone along its length. It is a fit to this skull, not a copy of one scan.
 - The dataset's dura and brain overlap in places. `build_data.py` pulls cortex that would poke
   through the dura back inside it (`tuck_under_dura`, at most about 5 mm). The dura also runs
   through thick bone in a few spots (the sphenoid wing), where it shows in a craniotomy before
