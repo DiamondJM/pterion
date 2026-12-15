@@ -35,7 +35,7 @@ then open http://localhost:8137. Everything is local; no internet connection is 
 | Look square-on at the cut | Face cut (F), or pick a View from side |
 | Lift out a bone flap | Craniotome (K): drag a loop on exposed bone |
 | Drill bone away | Burr (B): press and drag on bone; hold still to go deeper |
-| Make the craniotome cut lines, from burr holes | Advanced craniotome, under the tool buttons (off by default) |
+| Make the craniotome cut lines, from burr holes and bone edges | Advanced craniotome, under the tool buttons (off by default) |
 | Undo a cut or a removal | Undo (Z) |
 | Put all cut bone back | Restore bone |
 | See what the tools touched | Tool log, under the tools; Save writes it to a file |
@@ -103,8 +103,12 @@ another centimetre; use the burr to work the rest down.
 
 Tick Advanced craniotome and the craniotome works as it does in theatre. It is off by default.
 
-- A stroke has to start in a burr hole or in an earlier cut, where the bone is open all the way
-  through. Anywhere else the cursor shows a no-entry sign and the stroke is refused.
+- The craniotome is a side cutter, so a stroke has to start where the bone has an edge to come
+  at: a burr hole or an earlier cut that is open all the way through, or an edge the skull has
+  of its own. A suboccipital craniectomy can be run straight up from the rim of the foramen
+  magnum with no burr hole. The bone beside the edge has to face you: the outline of the vault
+  seen from the side is not an edge. Anywhere else the cursor shows a no-entry sign and the
+  stroke is refused.
 - A stroke cuts a line 2.4 mm wide along the path you drag, not a loop, and always right
   through the bone.
 - The blade is 1 cm long (`CRANIOTOME_DEPTH`). Where the bone ahead is thicker than that along

@@ -73,7 +73,7 @@ const state = {
   clickRemoves: false,
   tool: 'pointer', // 'pointer' | 'craniotome' | 'burr'
   burrRadius: 3,
-  advanced: false, // craniotome goes in through a burr hole and cuts a line; the flap lifts out once cut free
+  advanced: false, // craniotome starts at a hole, a cut or a bone edge and cuts a line; the flap lifts out once cut free
   section: {
     on: false, preset: 'axial', flip: -1, t: 0, a: 0, b: 0,
     q: new THREE.Quaternion(), cutVessels: true, outline: true, dragPlane: false, wheel: true,
@@ -1417,13 +1417,13 @@ function boneRun(remaining = isRemaining, hits = null) {
   hits = hits || raycaster.intersectObjects(pickables.filter((m) => m.userData.part.capKey === 'bone'), false);
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
   const inside = new Set();
-  let tIn = -1, at = -1;
+  let tIn = -1, at = -1, face = null;
   for (let i = 0; i < hits.length && tIn < 0; i++) {
     const h = hits[i], p = h.object.userData.part;
     const entering = !inside.has(p);
     if (entering) inside.add(p); else inside.delete(p);
     at = i;
-    if (entering && remaining(h.point)) { tIn = h.distance; continue; }
+    if (entering && remaining(h.point)) { tIn = h.distance; face = h; continue; } // the bone's own surface, not a cut
     if (inside.size && i + 1 < hits.length) {
       for (let t = h.distance + 0.2; t < hits[i + 1].distance; t += 0.4) {
         if (remaining(vRun.copy(d).multiplyScalar(t).add(o))) { tIn = t; break; }
@@ -1440,7 +1440,7 @@ function boneRun(remaining = isRemaining, hits = null) {
     if (tOut - tIn > 45) break;
   }
   tOut = clamp(tOut, tIn + 2, tIn + 45);
-  return { tIn, tOut, hits, point: new THREE.Vector3().copy(d).multiplyScalar(tIn).add(o) };
+  return { tIn, tOut, hits, face, point: new THREE.Vector3().copy(d).multiplyScalar(tIn).add(o) };
 }
 
 function boneRunAt(clientX, clientY) {
@@ -1522,7 +1522,7 @@ function syncToolUI() {
   hint.textContent = state.tool === 'burr'
     ? 'Press and drag on bone to drill it away; hold still to go deeper. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone. Drag with two fingers to turn the head.'
     : state.advanced
-      ? 'Start in a burr hole or an earlier cut and drag: the craniotome cuts a line. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round. Drag with two fingers to turn the head.'
+      ? 'Start at a burr hole, an earlier cut or a natural bone edge and drag: the craniotome cuts a line. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round. Drag with two fingers to turn the head.'
       : 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone. Drag with two fingers to turn the head.';
   canvas.classList.toggle('tooling', state.tool !== 'pointer');
 }
@@ -1539,7 +1539,7 @@ function toolHover() {
   tooltip.hidden = true;
   const burr = state.tool === 'burr';
   if (!burr && state.advanced) {
-    // The craniotome can only go in where the bone is already open.
+    // The craniotome can only go in where the bone has an edge: a hole, a cut, or its own.
     const onHead = toolRunAt(pointer.x, pointer.y) || overTissue(pointer.x, pointer.y);
     canvas.style.cursor = entryNear(pointer.x, pointer.y) ? 'crosshair' : onHead ? 'not-allowed' : '';
     showBurrRing(null);
@@ -1598,9 +1598,9 @@ stage.addEventListener('pointerdown', (e) => {
       kerfTo(e.clientX, e.clientY);
     } else {
       toolDrag.lifted = true;
-      log.add('refused', { tool: 'craniotome', reason: 'not started in a burr hole or an earlier cut' });
+      log.add('refused', { tool: 'craniotome', reason: 'not started at a burr hole, a cut or a bone edge' });
       const r = stage.getBoundingClientRect();
-      tooltip.textContent = 'The craniotome goes in through a burr hole';
+      tooltip.textContent = 'The craniotome starts at a burr hole, a cut or a bone edge';
       tooltip.style.left = `${e.clientX - r.left}px`;
       tooltip.style.top = `${e.clientY - r.top}px`;
       tooltip.hidden = false;
@@ -1861,9 +1861,10 @@ function craniotomy(pts, drag = { tool: 'craniotome', began: performance.now(), 
 // ---- advanced mode: the craniotome goes in through a hole and cuts a line
 //
 // In the simple mode above a loop is drawn and the bone inside it goes, wherever the loop is.
-// Here the craniotome behaves more like the real one. Its footplate has to get under the bone,
-// so a cut can only start where the bone is already open right through (a burr hole or an
-// earlier cut), and each stroke removes only the line the blade has travelled. The flap comes
+// Here the craniotome behaves more like the real one. It is a side cutter with a footplate that
+// has to get under the bone, so a cut can only start where the bone has an edge to come at: a
+// burr hole, an earlier cut, or an edge the skull has of its own (the rim of the foramen magnum
+// for a posterior fossa craniectomy). Each stroke removes only the line the blade has travelled. The flap comes
 // away when the cuts and holes between them have separated it from the rest of the skull all
 // the way round and all the way through (see freePieces in bonegrid.js), not before. The blade
 // is CRANIOTOME_DEPTH long: bone thicker than that along the line of sight stops it dead, as it
@@ -1890,14 +1891,50 @@ function throughAt(clientX, clientY) {
   return !now || now.tIn > was.tOut - 0.2;
 }
 
-/** Where the craniotome can go in for a stroke starting here: the point itself or an opening right beside it, else null. */
+const ENTRY_GAP = 0.5;   // mm clear behind a piece of bone before the space beside it counts as open
+const ENTRY_SLOPE = 6;   // mm the bone's surface may fall away over ENTRY_FEEL and still be faced, not seen edge-on
+const ENTRY_FACED = 0.35; // least cosine between the line of sight and the bone's surface for it to count as faced
+const vFace = new THREE.Vector3();
+
+/**
+ * What the blade would find under a point of the screen: `open`, the depth at which bone still
+ * standing begins there (Infinity if none), and `run`, that bone if the blade could be put to
+ * it, else null: it has to be in reach, at the surface, and seen more or less face-on rather
+ * than grazed where a rounded surface turns away.
+ */
+function bladeAt(clientX, clientY) {
+  const raw = boneRunAt(clientX, clientY);
+  if (!raw) return { open: Infinity, run: null };
+  let ok = reachable(raw) && raw.tIn <= firstSurface(raw) + CRANIOTOME_DEPTH;
+  if (ok && raw.face && raw.face.face) {
+    vFace.copy(raw.face.face.normal).transformDirection(raw.face.object.matrixWorld);
+    ok = Math.abs(vFace.dot(raycaster.ray.direction)) >= ENTRY_FACED;
+  }
+  return { open: raw.tIn, run: ok ? raw : null };
+}
+
+/**
+ * Where the craniotome can go in for a stroke starting here, or null: a point with bone on one
+ * side and, beside it, nothing standing at that depth. That is a burr hole or a cut that has
+ * gone right through, and equally an edge the bone has of its own. The bone has to carry on
+ * away from the edge at much the same depth: the outline of a rounded surface seen from the
+ * side is not an edge. The point returned is the open one; the cursor may be on it or on the
+ * bone just beside it.
+ */
 function entryNear(clientX, clientY) {
-  if (!carve.active) return null;
-  if (throughAt(clientX, clientY)) return [clientX, clientY];
-  const run = boneRunAt(clientX, clientY);
-  const px = ENTRY_FEEL / mmPerPixel(run ? run.tIn : camera.position.distanceTo(controls.target));
+  const here = bladeAt(clientX, clientY);
+  const px = ENTRY_FEEL / mmPerPixel(here.open < Infinity ? here.open : camera.position.distanceTo(controls.target));
+  const carriesOn = (run, x, y) => {
+    const on = bladeAt(x, y).run;
+    return !!on && Math.abs(on.tIn - run.tIn) <= ENTRY_SLOPE;
+  };
   for (const [fx, fy] of ENTRY_RING) {
-    if (throughAt(clientX + fx * px, clientY + fy * px)) return [clientX + fx * px, clientY + fy * px];
+    const dx = fx * px, dy = fy * px;
+    const side = bladeAt(clientX + dx, clientY + dy);
+    // The cursor is over the opening and the bone is beside it ...
+    if (side.run && here.open > side.run.tOut + ENTRY_GAP && carriesOn(side.run, clientX + 2 * dx, clientY + 2 * dy)) return [clientX, clientY];
+    // ... or the cursor is on the bone and the opening is beside it.
+    if (here.run && side.open > here.run.tOut + ENTRY_GAP && carriesOn(here.run, clientX - dx, clientY - dy)) return [clientX + dx, clientY + dy];
   }
   return null;
 }
@@ -1937,9 +1974,7 @@ function kerfAt(clientX, clientY) {
   // deep in a hole.
   const run = raw && reachable(raw) && raw.tIn <= firstSurface(raw) + CRANIOTOME_DEPTH ? raw : null;
   if (!run) {
-    // Over an opening the blade runs free. Off the head altogether it has been lifted out, and
-    // it cannot go back in except through a hole: the rest of this stroke cuts nothing.
-    if (!raw && !softBarrier(Infinity)) drag.lifted = true;
+    // Over an opening, or off the edge of the bone, the blade runs free.
     drag.last = null;
     return true;
   }
@@ -2205,7 +2240,7 @@ load().catch((err) => {
 window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
   setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
-  log, get grid() { return grid; }, throughAt,
+  log, get grid() { return grid; }, throughAt, entryNear,
   renderNow() { if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },
   burrTarget, boneRunAt, softBarrier, toolRunAt,
 };
