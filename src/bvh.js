@@ -1,9 +1,10 @@
 // A small bounding-volume hierarchy over one indexed triangle mesh.
 //
-// It answers a single question quickly: does a ray meet this mesh before a given distance?
-// The bone tools ask it of the brain and dura on every pointer move, to decide whether soft
-// tissue is in the way of the bone under the cursor. three.js's own ray test walks every
-// triangle of a mesh, which is too slow for that on a million triangles.
+// It answers three questions quickly: does a ray meet this mesh before a given distance, where
+// does a line cross it, and how near is the mesh to a point. The bone tools ask the first of
+// the brain and dura on every pointer move, to decide whether soft tissue is in the way of the
+// bone under the cursor; the tool log asks the last, to tell what a burr touched. three.js's
+// own ray test walks every triangle of a mesh, which is too slow for that on a million triangles.
 
 const LEAF = 6; // triangles per leaf
 
@@ -111,6 +112,74 @@ export class MeshBVH {
     }
     return false;
   }
+
+  /**
+   * Every crossing of the ray with the mesh, as sorted distances. Used to tell which stretches
+   * of a line lie inside a closed mesh (between an odd crossing and the next).
+   */
+  crossings(ox, oy, oz, dx, dy, dz, tMax = Infinity) {
+    const out = [];
+    this.anyHit(ox, oy, oz, dx, dy, dz, tMax, (t) => { out.push(t); return false; });
+    return out.sort((a, b) => a - b);
+  }
+
+  /** Distance from a point to the nearest part of the mesh, or Infinity if that is `r` or more. */
+  nearest(cx, cy, cz, r) {
+    const { pos, idx, tri, box, first, count } = this;
+    let best = r * r;
+    const stack = STACK;
+    let top = 0;
+    stack[top++] = 0;
+    while (top) {
+      const node = stack[--top], b = node * 6;
+      const qx = cx < box[b] ? box[b] - cx : cx > box[b + 3] ? cx - box[b + 3] : 0;
+      const qy = cy < box[b + 1] ? box[b + 1] - cy : cy > box[b + 4] ? cy - box[b + 4] : 0;
+      const qz = cz < box[b + 2] ? box[b + 2] - cz : cz > box[b + 5] ? cz - box[b + 5] : 0;
+      if (!(qx * qx + qy * qy + qz * qz < best)) continue;
+      const c = count[node];
+      if (c === 0) { stack[top++] = first[node]; stack[top++] = first[node] + 1; continue; }
+      for (let i = first[node], e = i + c; i < e; i++) {
+        const t3 = tri[i] * 3;
+        const d2 = triDist2(cx, cy, cz, pos, idx[t3] * 3, idx[t3 + 1] * 3, idx[t3 + 2] * 3);
+        if (d2 < best) best = d2;
+      }
+    }
+    return best < r * r ? Math.sqrt(best) : Infinity;
+  }
+}
+
+/** Squared distance from a point to triangle abc (offsets into pos), by the region of the triangle nearest to it. */
+function triDist2(px, py, pz, pos, a, b, c) {
+  const ax = pos[a], ay = pos[a + 1], az = pos[a + 2];
+  const abx = pos[b] - ax, aby = pos[b + 1] - ay, abz = pos[b + 2] - az;
+  const acx = pos[c] - ax, acy = pos[c + 1] - ay, acz = pos[c + 2] - az;
+  const apx = px - ax, apy = py - ay, apz = pz - az;
+  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz;            // corner a
+  const bpx = apx - abx, bpy = apy - aby, bpz = apz - abz;
+  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz;            // corner b
+  let v, w;
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) { v = d1 / (d1 - d3); w = 0; }             // edge ab
+  else {
+    const cpx = apx - acx, cpy = apy - acy, cpz = apz - acz;
+    const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+    if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz;          // corner c
+    const vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { v = 0; w = d2 / (d2 - d6); }           // edge ac
+    else {
+      const va = d3 * d6 - d5 * d4;
+      if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {                            // edge bc
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); v = 1 - w;
+      } else {                                                                 // the face
+        const k = 1 / (va + vb + vc);
+        v = vb * k; w = vc * k;
+      }
+    }
+  }
+  const rx = apx - v * abx - w * acx, ry = apy - v * aby - w * acy, rz = apz - v * abz - w * acz;
+  return rx * rx + ry * ry + rz * rz;
 }
 
 const STACK = new Int32Array(256);

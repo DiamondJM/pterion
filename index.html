@@ -129,12 +129,23 @@
           <button data-v="craniotome" title="Drag a loop on exposed bone to lift out a flap (K)">Craniotome</button>
           <button data-v="burr" title="Press and drag on bone to drill it away (B)">Burr</button>
         </div>
+        <label class="check" title="The craniotome goes in through a burr hole or an earlier cut and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
+          <input type="checkbox" id="tool-advanced"> Advanced craniotome
+        </label>
         <div class="field slider-row" id="burr-size-row" hidden>
           <span class="dim">Burr size</span>
           <input type="range" id="burr-size" min="2" max="16" step="1" value="6">
           <output id="burr-size-out">6 mm</output>
         </div>
         <p class="hint" id="tool-hint" hidden></p>
+        <div class="field-head log-head">
+          <span class="dim">Tool log</span>
+          <span class="log-links">
+            <button id="log-save" class="link" disabled title="Save a record of this visit's strokes, and what each one touched, as a JSON file">Save</button>
+            <button id="log-clear" class="link" disabled title="Forget the record so far. The bone is left as it is.">Clear</button>
+          </span>
+        </div>
+        <p class="hint" id="log-out">No strokes yet.</p>
       </div>
     </div>
 
@@ -213,7 +224,7 @@
   // The viewer's own files are checked with the server before they are loaded, so a reload
   // always runs the current code (the browser would otherwise reuse a recent copy for a while).
   // They are then checked again every so often, and a note offers a reload when one changes.
-  const FILES = ['index.html', 'src/main.js', 'src/carve.js', 'src/bvh.js', 'src/style.css', 'data/atlas.json'];
+  const FILES = ['index.html', 'src/main.js', 'src/carve.js', 'src/bvh.js', 'src/bonegrid.js', 'src/log.js', 'src/style.css', 'data/atlas.json'];
   const stamp = async (f, cache) => {
     try { return (await fetch(f, { method: cache === 'no-store' ? 'HEAD' : 'GET', cache })).headers.get('Last-Modified'); }
     catch { return null; }

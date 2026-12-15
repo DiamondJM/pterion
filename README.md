@@ -35,8 +35,10 @@ then open http://localhost:8137. Everything is local; no internet connection is 
 | Look square-on at the cut | Face cut (F), or pick a View from side |
 | Lift out a bone flap | Craniotome (K): drag a loop on exposed bone |
 | Drill bone away | Burr (B): press and drag on bone; hold still to go deeper |
+| Make the craniotome cut lines, from burr holes | Advanced craniotome, under the tool buttons (off by default) |
 | Undo a cut or a removal | Undo (Z) |
 | Put all cut bone back | Restore bone |
+| See what the tools touched | Tool log, under the tools; Save writes it to a file |
 
 The atlas opens with "Major vessels and nerves only" on: every small artery, vein and nerve
 branch is unticked in the Structures list. Press M, or use the Small pills, to bring them in;
@@ -97,6 +99,47 @@ cut through; where the loop crosses thick bone, such as the sphenoid wing in a p
 the outer centimetre comes away and the deep part stays. Cutting the same place again takes
 another centimetre; use the burr to work the rest down.
 
+### Advanced craniotome
+
+Tick Advanced craniotome and the craniotome works as it does in theatre. It is off by default.
+
+- A stroke has to start in a burr hole or in an earlier cut, where the bone is open all the way
+  through. Anywhere else the cursor shows a no-entry sign and the stroke is refused.
+- A stroke cuts a line 2.4 mm wide along the path you drag, not a loop, and always right
+  through the bone.
+- The blade is 1 cm long (`CRANIOTOME_DEPTH`). Where the bone ahead is thicker than that along
+  your line of sight it stops dead and a note says so; nothing is cut there, not even a groove.
+  The blade stays where it stopped and still follows the cursor wherever the bone is thin
+  enough, so it can be steered round. Look at the bone square-on: seen at a slant it measures
+  thicker. Thin the thick stretch with the burr, or drill it through, and carry on from there.
+- Nothing lifts out until a piece of bone is cut free all the way round and all the way through.
+  After every stroke, of either tool, the bone beside the new cut is followed through the 0.8 mm
+  grid (`src/bonegrid.js`); a piece that no longer reaches the rest of the skull comes away, and
+  the largest piece always stays. Bones joined at a suture count as joined.
+- Bone the blade would not cut still holds the flap. In a pterional flap that is the sphenoid
+  ridge, which also joins the flap's inner surface behind the keyhole: drill it with the burr.
+- The craniotome stays on from stroke to stroke and switches off once a flap of 1 cm³ or more
+  has come away. One Undo puts back a stroke and any flap it freed.
+
+### Tool log
+
+Every stroke of a bone tool is recorded: the tool, how long it took, the bone removed (mm³, by
+bone), any bone that came free, whether thick bone stopped the craniotome (`blocked`), and every soft structure the tool touched, with how far into
+the tool it reached (mm, at most the tool's radius). The burr is tested as its ball; the
+craniotome as a footplate 2 mm thick running just under the inner table, for which the dura
+does not count. Structures that are not displayed are tested too and marked `shown: false`, so a
+vessel can be scored without being visible. That includes scalp vessels and nerves outside the
+skull, which a burr on the outer table will touch; filter them by name or `group` when scoring.
+Strokes refused in advanced mode, undos, restores and changes to what is displayed are recorded
+as well.
+
+The panel shows the last stroke and running totals for what is displayed. Save downloads the
+whole log as JSON; it is also at `atlas.log.events` in the console, with `atlas.log.summary()`
+for the totals and `atlas.setAdvanced(true)` to switch the mode. An undone stroke stays in the
+log with `undone: true`. The log is kept for the page only: a reload starts a new one. It
+records contact with structures in the atlas, so entering a space that has nothing in it, the
+orbit for one, leaves no mark beyond the names of the bones that were cut.
+
 "Large" nerves are the twelve cranial nerve trunks (the olfactory tracts, and the optic nerves,
 chiasm and tracts, for I and II) and the three divisions of the trigeminal. Everything else,
 including the olfactory filaments, is "Small".
@@ -112,7 +155,8 @@ With the section tool on, the scroll wheel moves the slice. Pinch or Ctrl + scro
 
 ## Layout
 
-    index.html, src/     the viewer (three.js, no build step)
+    index.html, src/     the viewer (three.js, no build step); src/carve.js holds the cuts,
+                         src/bonegrid.js works out which bone is cut free, src/log.js is the tool log
     vendor/              three.js 0.160 (MIT)
     data/                atlas.bin + atlas.json, generated
     source-meshes/       BodyParts3D .obj files the data is built from (not in the repository)

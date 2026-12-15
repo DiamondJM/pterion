@@ -260,6 +260,50 @@ export class CarveVolume {
   }
 
   /**
+   * Remove everything within `r` of the line from a to b: one step of a craniotome cut, taken
+   * along the line of sight through the thickness of the bone. Returns the changed index box.
+   */
+  capsule(renderer, a, b, r) {
+    const pad = r + 2 * VOXEL;
+    const box = this.indexBox(
+      Math.min(a.x, b.x) - pad, Math.min(a.y, b.y) - pad, Math.min(a.z, b.z) - pad,
+      Math.max(a.x, b.x) + pad, Math.max(a.y, b.y) + pad, Math.max(a.z, b.z) + pad,
+    );
+    if (!box) return null;
+    this.remember(box);
+    const ex = b.x - a.x, ey = b.y - a.y, ez = b.z - a.z;
+    const len2 = ex * ex + ey * ey + ez * ez || 1;
+    const d = this.data, sl = this.nx * this.ny, k = 127.5 / VOXEL;
+    for (let z = box.z0; z <= box.z1; z++) {
+      const pz = this.min.z + (z + 0.5) * VOXEL - a.z;
+      for (let y = box.y0; y <= box.y1; y++) {
+        const py = this.min.y + (y + 0.5) * VOXEL - a.y;
+        let i = box.x0 + y * this.nx + z * sl;
+        for (let x = box.x0; x <= box.x1; x++, i++) {
+          const px = this.min.x + (x + 0.5) * VOXEL - a.x;
+          let t = (px * ex + py * ey + pz * ez) / len2;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const qx = px - t * ex, qy = py - t * ey, qz = pz - t * ez;
+          const v = 127.5 + (r - Math.sqrt(qx * qx + qy * qy + qz * qz)) * k;
+          if (v > d[i]) d[i] = v > 255 ? 255 : v;
+        }
+      }
+    }
+    this.markChanged(box);
+    this.upload(renderer, box);
+    return box;
+  }
+
+  /** Remove the listed cells outright: a piece of bone that has been cut free. `box` bounds them. */
+  removeCells(renderer, cells, box) {
+    this.remember(box);
+    const d = this.data;
+    for (let i = 0; i < cells.length; i++) d[cells[i]] = 255;
+    this.markChanged(box);
+    this.upload(renderer, box);
+  }
+
+  /**
    * Remove the bone under a loop drawn on screen (the craniotome).
    * @param cam        camera the loop was drawn through
    * @param loop       loop corners as [tx, ty] = view-space x/depth, y/depth

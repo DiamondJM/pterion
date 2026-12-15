@@ -1,0 +1,220 @@
+import { VOXEL } from './carve.js';
+import { MeshBVH } from './bvh.js';
+
+// Which cells of the carve volume are bone, and which bone.
+//
+// The carve volume only records what has been removed. Two things need to know where the
+// bone itself is: the tool log, to say how much of which bone a stroke took, and the advanced
+// craniotome, where a flap lifts out only once it is really cut free. That is decided here by
+// walking through the bone that is left, cell to cell, from each side of a new cut: a piece
+// that can be walked all over without reaching the rest of the skull is loose.
+//
+// A cell is bone if its centre is inside a bone mesh. That is worked out a column of cells at
+// a time, when it is first needed: a line along x crosses each closed mesh an even number of
+// times, and is inside it between an odd crossing and the next. The whole skull takes about a
+// fifth of a second.
+
+/** A cell counts as cut from this value up. Bone is drawn down to 127, so this is 0.4 mm more forgiving: a sliver too thin to see does not hold a flap. */
+const CUT = 64;
+/** Empty cells a walk may step across to reach more bone: sutures in this data are hairline gaps between separate meshes. Never across a cut. */
+const BRIDGE = 3;
+/** A piece this many cells or more (about 200 cm3 of bone) is the skull, not a flap. */
+const LIMIT = 400000;
+const SEED = 255, HALO = 254, MAX_PIECES = 200;
+// A crossing that lands exactly on an edge between two triangles can be counted twice or not
+// at all, so the lines are nudged off the cell centres, and nudged again if the count is odd.
+const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
+
+export class BoneGrid {
+  constructor(carve) {
+    this.carve = carve;
+    const n = carve.nx * carve.ny * carve.nz;
+    this.owner = new Uint8Array(n);                     // 0 = not bone, else index into bones + 1
+    this.filled = new Uint8Array(carve.ny * carve.nz);  // columns worked out so far
+    this.next = 0;                                      // where fill() has got to
+    this.bones = [];
+    this.mark = new Uint8Array(n);                      // scratch for freePieces
+    this.queue = new Int32Array(LIMIT + 8);
+  }
+
+  /** @param parts the bone parts the tools can work on (each with name, mesh and a lazily built bvh) */
+  setBones(parts) {
+    this.bones = parts.slice(0, 250);
+    this.owner.fill(0);
+    this.filled.fill(0);
+    this.next = 0;
+  }
+
+  /** Work out one column of cells, if it has not been done. */
+  column(y, z) {
+    const c = this.carve, key = y + z * c.ny;
+    if (this.filled[key]) return;
+    this.filled[key] = 1;
+    // The outer layer of cells is left empty, so a walk through the bone never leaves the volume.
+    if (y < 1 || z < 1 || y > c.ny - 2 || z > c.nz - 2) return;
+    const row = y * c.nx + z * c.nx * c.ny;
+    const ox = c.min.x - 1;
+    const cy = c.min.y + (y + 0.5) * VOXEL, cz = c.min.z + (z + 0.5) * VOXEL;
+    for (let b = 0; b < this.bones.length; b++) {
+      const p = this.bones[b], g = p.mesh.geometry, bb = g.boundingBox;
+      if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
+      if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+      let ts = null;
+      for (const [jy, jz] of NUDGE) {
+        const raw = p.bvh.crossings(ox, cy + jy, cz + jz, 1, 0, 0);
+        ts = raw.filter((t, k) => k === 0 || t - raw[k - 1] > 1e-4);
+        if (ts.length % 2 === 0) break;
+      }
+      if (ts.length % 2) continue; // still odd: leave a pinhole here rather than risk a false streak of bone
+      for (let k = 0; k < ts.length; k += 2) {
+        const f0 = (ox + ts[k] - c.min.x) / VOXEL - 0.5, f1 = (ox + ts[k + 1] - c.min.x) / VOXEL - 0.5;
+        let i0 = Math.ceil(f0), i1 = Math.floor(f1);
+        if (i0 > i1) i0 = i1 = Math.round((f0 + f1) / 2); // thinner than a cell: keep the cell it is in
+        i0 = Math.max(1, i0); i1 = Math.min(c.nx - 2, i1);
+        for (let i = i0; i <= i1; i++) if (!this.owner[row + i]) this.owner[row + i] = b + 1;
+      }
+    }
+  }
+
+  /** Work out every column not yet done. */
+  fill() {
+    const ny = this.carve.ny, total = this.filled.length;
+    for (; this.next < total; this.next++) this.column(this.next % ny, (this.next / ny) | 0);
+  }
+
+  /** Bone that an operation has taken away so far, in cubic millimetres per bone name. */
+  removed(op) {
+    const out = {};
+    if (!op || !op.box) return out;
+    const c = this.carve, b = op.box, sl = c.nx * c.ny;
+    const counts = new Uint32Array(this.bones.length + 1);
+    let k = 0;
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        this.column(y, z);
+        let i = b.x0 + y * c.nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++, k++) {
+          if (op.data[k] <= 127 && c.data[i] > 127) counts[this.owner[i]]++;
+        }
+      }
+    }
+    for (let j = 1; j < counts.length; j++) {
+      if (counts[j]) out[this.bones[j - 1].name] = Math.round(counts[j] * VOXEL ** 3);
+    }
+    return out;
+  }
+
+  /**
+   * Pieces of bone that the operation in progress has cut loose from the rest of the skull.
+   * Each is { cells, box, volume }: the cells to remove (the piece and a thin margin of empty
+   * space round it, so its surface goes too), their index box, and the bone's volume in mm3.
+   */
+  freePieces(op) {
+    if (!op || !op.box) return [];
+    this.fill();
+    const c = this.carve, d = c.data, own = this.owner, mark = this.mark, queue = this.queue;
+    const nx = c.nx, ny = c.ny, sl = nx * ny, n = d.length;
+    const STEP = [1, -1, nx, -nx, sl, -sl];
+
+    // Start from the bone left standing right beside what this operation cut.
+    const seeds = [];
+    const b = op.box;
+    let k = 0;
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        let i = b.x0 + y * nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++, k++) {
+          if (op.data[k] > CUT || d[i] <= CUT) continue; // not cut by this operation
+          for (let s = 0; s < 6; s++) {
+            const j = i + STEP[s];
+            if (mark[j] === 0 && own[j] !== 0 && d[j] <= CUT) { mark[j] = SEED; seeds.push(j); }
+          }
+        }
+      }
+    }
+
+    // Walk each piece. One that runs out of bone below LIMIT is closed; one that reaches
+    // LIMIT, or an earlier piece that did, is the skull.
+    const pieces = [];
+    let left = seeds.length, single = false;
+    for (let si = 0; si < seeds.length && pieces.length < MAX_PIECES && !single; si++) {
+      if (mark[seeds[si]] !== SEED) continue;
+      const id = pieces.length + 1;
+      let head = 0, tail = 0, anchored = false;
+      mark[seeds[si]] = id; queue[tail++] = seeds[si]; left--;
+      walk: while (head < tail) {
+        if (id === 1 && left === 0) { single = true; break; } // every side of the cut is one piece: nothing is loose
+        const i = queue[head++];
+        for (let s = 0; s < 6; s++) {
+          const st = STEP[s];
+          let j = i + st;
+          if (d[j] > CUT) continue;
+          if (own[j] === 0) {
+            let g = 0;
+            for (; g < BRIDGE; g++) {
+              j += st;
+              if (j < 0 || j >= n || d[j] > CUT) { g = BRIDGE; break; }
+              if (own[j] !== 0) break;
+            }
+            if (g === BRIDGE) continue;
+          }
+          const m = mark[j];
+          if (m === id) continue;
+          if (m === SEED) left--;
+          else if (m !== 0) { anchored = true; break walk; }
+          mark[j] = id; queue[tail++] = j;
+          if (tail >= LIMIT) { anchored = true; break walk; }
+        }
+      }
+      pieces.push({ id, cells: queue.slice(0, tail), anchored });
+    }
+
+    // The largest piece stays even if every one of them is closed.
+    let free = [];
+    if (!single) {
+      free = pieces.filter((p) => !p.anchored);
+      if (free.length && free.length === pieces.length) {
+        const biggest = free.reduce((a, p) => (p.cells.length > a.cells.length ? p : a));
+        free = free.filter((p) => p !== biggest);
+      }
+    }
+    const out = free.map((p) => this.withMargin(p));
+    for (const p of pieces) for (let q = 0; q < p.cells.length; q++) mark[p.cells[q]] = 0;
+    for (const s of seeds) mark[s] = 0;
+    for (const p of out) for (let q = 0; q < p.cells.length; q++) mark[p.cells[q]] = 0;
+    return out;
+  }
+
+  /** A loose piece's cells plus the empty or already cut cells within two of them. */
+  withMargin(piece) {
+    const c = this.carve, d = c.data, own = this.owner, mark = this.mark;
+    const nx = c.nx, ny = c.ny, nz = c.nz, sl = nx * ny;
+    const cells = Array.from(piece.cells);
+    let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
+    for (let q = 0, count = piece.cells.length; q < count; q++) {
+      const i = piece.cells[q];
+      const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / sl) | 0;
+      for (let dz = -2; dz <= 2; dz++) {
+        const zz = z + dz;
+        if (zz < 1 || zz > nz - 2) continue;
+        for (let dy = -2; dy <= 2; dy++) {
+          const yy = y + dy;
+          if (yy < 1 || yy > ny - 2) continue;
+          for (let dx = -2; dx <= 2; dx++) {
+            const xx = x + dx;
+            if (xx < 1 || xx > nx - 2 || dx * dx + dy * dy + dz * dz > 6) continue;
+            if (xx < x0) x0 = xx; if (xx > x1) x1 = xx;
+            if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
+            if (zz < z0) z0 = zz; if (zz > z1) z1 = zz;
+            const j = xx + yy * nx + zz * sl;
+            if (mark[j] !== 0) continue;                    // part of a piece, or already taken
+            if (own[j] !== 0 && d[j] <= CUT) continue;      // bone that stays
+            mark[j] = HALO;
+            cells.push(j);
+          }
+        }
+      }
+    }
+    return { cells, box: { x0, y0, z0, x1, y1, z1 }, volume: Math.round(piece.cells.length * VOXEL ** 3) };
+  }
+}
