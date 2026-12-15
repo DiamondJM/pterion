@@ -1,6 +1,6 @@
 # Pterion
 
-Live: https://diamondjm.github.io/pterion/
+Live: https://pterion.online/
 
 A browser-based 3D atlas of the skull, the dura, the brain and ventricles, the cranial nerves,
 and the head's arteries, veins and dural sinuses.
