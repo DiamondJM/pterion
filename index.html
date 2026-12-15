@@ -230,7 +230,7 @@
   // The viewer's own files are checked with the server before they are loaded, so a reload
   // always runs the current code (the browser would otherwise reuse a recent copy for a while).
   // They are then checked again every so often, and a note offers a reload when one changes.
-  const FILES = ['index.html', 'src/main.js', 'src/carve.js', 'src/bvh.js', 'src/bonegrid.js', 'src/log.js', 'src/style.css', 'data/atlas.json'];
+  const FILES = ['index.html', 'src/main.js', 'src/carve.js', 'src/bvh.js', 'src/bonegrid.js', 'src/log.js', 'src/style.css', 'data/atlas.json', 'data/orbits.json'];
   const stamp = async (f, cache) => {
     try { return (await fetch(f, { method: cache === 'no-store' ? 'HEAD' : 'GET', cache })).headers.get('Last-Modified'); }
     catch { return null; }

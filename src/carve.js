@@ -14,6 +14,8 @@ export const carveUniforms = {
   uCarveInv: { value: new THREE.Vector3(1, 1, 1) },   // 1 / size of the volume in mm
   uCarveOn: { value: 0 },
 };
+/** Which cells are bone, cut or not (255 = bone), on the same grid as the cuts. */
+export const solidUniforms = { uSolidTex: { value: null } };
 
 export const CARVE_PARS = /* glsl */`
 uniform highp sampler3D uCarveTex;
@@ -50,6 +52,13 @@ export class CarveVolume {
     this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
     this.texture.unpackAlignment = 1;
     this.texture.needsUpdate = true;
+    this.solid = new THREE.Data3DTexture(new Uint8Array(this.data.length), this.nx, this.ny, this.nz);
+    this.solid.format = THREE.RedFormat;
+    this.solid.type = THREE.UnsignedByteType;
+    this.solid.minFilter = this.solid.magFilter = THREE.LinearFilter;
+    this.solid.unpackAlignment = 1;
+    this.solid.needsUpdate = true;
+    solidUniforms.uSolidTex.value = this.solid;
     this.active = false;          // anything removed at all
     this.bounds = new THREE.Box3(); // world box around everything removed so far
     this.op = null;               // undo record being filled
@@ -464,6 +473,14 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // walls of the hole are drawn by a second pass over the bone's back faces: where the stencil
 // count says the view ray enters solid bone through a removed region, the shader walks from
 // the back face toward the eye until it reaches the removed region and shades that point.
+//
+// That count is zero where bone is left standing between two cuts: the ray goes in through one
+// hole and out through another, so neither face of the bone is there to be counted, and on its
+// own this pass would leave the two tables with nothing between them. A further pass
+// (`between`) covers that. It needs no count: it walks every back face, whether that has been
+// cut away or not, and takes the cut surface nearest the eye that has bone behind it, looking
+// up where bone is in a second volume (solidUniforms). That volume is only as fine as the
+// grid, so the first pass, which follows the real surface, still draws all that it can.
 
 // Shared by every wall material, so one update reaches them all.
 export const wallUniforms = {
@@ -479,12 +496,15 @@ export const wallUniforms = {
  * @param maskOn  shared uniform: 1 while the highlight mask is being rendered
  * @param maskId  what this material writes into the mask
  * @param tint    colour mixed over the wall (for a highlighted bone), with its strength
+ * @param between true for the pass that draws bone left between two cuts
  */
-export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0) {
+export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0, between = false) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
+    defines: between ? { BETWEEN: 1 } : {},
     uniforms: {
       ...carveUniforms,
+      ...solidUniforms,
       ...wallUniforms,
       uColor: { value: new THREE.Color(0xb98a60) },
       uDeep: { value: new THREE.Color(0x7a3d2f) },
@@ -493,7 +513,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
       uMaskOn: maskOn,
       uMaskId: { value: maskId },
     },
-    stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+    stencilWrite: !between, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
     stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,
     vertexShader: /* glsl */`
       varying vec3 vWorld;
@@ -509,6 +529,10 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
       uniform vec4 uClip;
       uniform float uClipOn, uTexel, uTintAmount, uMaskOn, uMaskId;
       varying vec3 vWorld;
+      #ifdef BETWEEN
+      uniform highp sampler3D uSolidTex;
+      float solidAt(vec3 p) { return texture(uSolidTex, (p - uCarveMin) * uCarveInv).r; }
+      #endif
       float wHash(vec3 p) {
         p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0;
         return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
@@ -523,7 +547,9 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
       }
       void main() {
         if (uClipOn > 0.5 && dot(uClip.xyz, vWorld) + uClip.w < 0.0) discard;
+        #ifndef BETWEEN
         if (carveAt(vWorld) > 0.5) discard;
+        #endif
         vec3 dir = normalize(cameraPosition - vWorld);
         // Only the stretch of the ray inside the box around all removed bone can find a wall.
         // However obliquely a wall is seen, and so however far the ray runs inside the bone
@@ -537,6 +563,24 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         float stepLen = max(0.6, (t1 - t0) / 200.0);
         float t = t0;
         bool found = false;
+        #ifdef BETWEEN
+        // Keep going after a cut surface is found: a nearer one hides it. Past the near side of
+        // this bone the walk is over.
+        float wall = 0.0, air = 0.0;
+        bool bone = false;
+        for (int i = 0; i < 200; i++) {
+          t += stepLen;
+          if (t > t1) break;
+          vec3 q = vWorld + dir * t;
+          if (uClipOn > 0.5 && dot(uClip.xyz, q) + uClip.w < 0.0) break;
+          bool inBone = solidAt(q) > 0.5, cut = carveAt(q) > 0.5;
+          if (bone && cut) { wall = t; found = true; }
+          bone = inBone && !cut;
+          air = inBone ? 0.0 : air + stepLen;
+          if (air > 3.0) break;
+        }
+        t = wall;
+        #else
         for (int i = 0; i < 200; i++) {
           t += stepLen;
           if (t > t1) break;
@@ -544,6 +588,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
           if (uClipOn > 0.5 && dot(uClip.xyz, q) + uClip.w < 0.0) break;
           if (carveAt(q) > 0.5) { found = true; break; }
         }
+        #endif
         if (!found) discard;
         float lo = t - stepLen, hi = t;
         for (int i = 0; i < 6; i++) {
@@ -552,6 +597,11 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         }
         vec3 p = vWorld + dir * (0.5 * (lo + hi));
         float e = uTexel;
+        #ifdef BETWEEN
+        // The grid is blockier than the bone. Keep well inside it, or the wall would stand proud
+        // of the bone's surface in a ragged fringe along the edge of every hole.
+        if (solidAt(p - dir * 0.4) < 0.75 || solidAt(p) < 0.7) discard;
+        #endif
         vec3 n = normalize(vec3(
           carveAt(p + vec3(e, 0, 0)) - carveAt(p - vec3(e, 0, 0)),
           carveAt(p + vec3(0, e, 0)) - carveAt(p - vec3(0, e, 0)),

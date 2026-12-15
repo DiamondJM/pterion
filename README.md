@@ -77,6 +77,14 @@ gyri in the way, as you would retract them. Only when no dura or brain is displa
 there nothing to stop a tool; it is then kept within 70 mm of the first bone surface, more when
 zoomed in or with a small burr (`reachable` in `src/main.js`).
 
+The contents of each orbit stop the tools in the same way, so a burr or craniotome that has come
+through the lateral wall does not go on into the medial wall. They are not drawn, and like the
+rest they count only while dura or brain is displayed. The shape is worked out from the skull itself (`tools/build_orbits.py`): the hollow of
+the orbit, 1 mm off the bone, and a 24 mm globe placed from the front end of the optic nerve.
+
+After every stroke of either tool, with Advanced craniotome on or off, bone that is no longer
+joined to the skull is removed, down to slivers of surface left at the edge of a cut.
+
 Holding the burr still takes it steadily deeper. It stops when it breaks through into a space
 (press again to carry on with the bone you can now see behind), and when the cursor is over a
 hole or over dura it works on the rim if the ball touches it. The smallest burrs are about the
@@ -146,7 +154,7 @@ whole log as JSON; it is also at `atlas.log.events` in the console, with `atlas.
 for the totals and `atlas.setAdvanced(true)` to switch the mode. An undone stroke stays in the
 log with `undone: true`. The log is kept for the page only: a reload starts a new one. It
 records contact with structures in the atlas, so entering a space that has nothing in it, the
-orbit for one, leaves no mark beyond the names of the bones that were cut.
+orbit for one (its contents stop the tools but are not logged), leaves no mark beyond the names of the bones that were cut.
 
 "Large" nerves are the twelve cranial nerve trunks (the olfactory tracts, and the optic nerves,
 chiasm and tracts, for I and II) and the three divisions of the trigeminal. Everything else,
@@ -166,13 +174,15 @@ With the section tool on, the scroll wheel moves the slice. Pinch or Ctrl + scro
     index.html, src/     the viewer (three.js, no build step); src/carve.js holds the cuts,
                          src/bonegrid.js works out which bone is cut free, src/log.js is the tool log
     vendor/              three.js 0.160 (MIT)
-    data/                atlas.bin + atlas.json, generated
+    data/                atlas.bin + atlas.json + orbits.json, generated
     source-meshes/       BodyParts3D .obj files the data is built from (not in the repository)
-    tools/build_data.py  rebuilds data/ from source-meshes/
+    tools/build_data.py  rebuilds the atlas in data/ from source-meshes/
+    tools/build_orbits.py  works out data/orbits.json from the atlas
 
 Rebuild the data after changing grouping, names or which meshes are included:
 
     python3 tools/build_data.py source-meshes data
+    python3 tools/build_orbits.py data
 
 ## Publishing
 

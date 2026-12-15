@@ -21,8 +21,10 @@ const BRIDGE = 3;
 /** A piece this many cells or more (about 200 cm3 of bone) is the skull, not a flap. */
 const LIMIT = 400000;
 const SEED = 255, HALO = 254, MAX_PIECES = 200;
-/** The most cells of half-cut bone followed as one speck (see crumbs); more than that is left alone. */
-const CRUMB_LIMIT = 20000;
+/** A piece of drawn bone with this many cells or more (about 2 cm3) is not a scrap (see scraps). */
+const SCRAP_LIMIT = 4000;
+/** Links across a suture that hold a small piece, per cell of its size to the power 2/3 (its girth, so to speak). */
+const SUTURE_HOLD = 0.5;
 /** The most removed cells followed from a cut looking for a hole wide enough (see room). */
 const ROOM_LIMIT = 200000;
 // A crossing that lands exactly on an edge between two triangles can be counted twice or not
@@ -37,6 +39,7 @@ export class BoneGrid {
     this.filled = new Uint8Array(carve.ny * carve.nz);  // columns worked out so far
     this.next = 0;                                      // where fill() has got to
     this.bones = [];
+    this.shown = false;                                 // whether the shaders have this grid (see showSolid)
     this.mark = new Uint8Array(n);                      // scratch for freePieces
     this.queue = new Int32Array(LIMIT + 8);
   }
@@ -47,6 +50,17 @@ export class BoneGrid {
     this.owner.fill(0);
     this.filled.fill(0);
     this.next = 0;
+    this.shown = false;
+  }
+
+  /** Give the shaders that draw cut walls the whole grid, if they do not have it yet. */
+  showSolid() {
+    if (this.shown) return;
+    this.shown = true;
+    this.fill();
+    const to = this.carve.solid.image.data, own = this.owner;
+    for (let i = 0; i < own.length; i++) to[i] = own[i] ? 255 : 0;
+    this.carve.solid.needsUpdate = true;
   }
 
   /** Work out one column of cells, if it has not been done. */
@@ -190,54 +204,113 @@ export class BoneGrid {
   }
 
   /**
-   * Specks of bone the operation in progress has left hanging in space. Bone is drawn down to
-   * 127 but counts as cut from CUT up, so where a burr skims it leaves cells that are still
-   * drawn and yet hold nothing: freePieces neither lifts them nor is held by them. A speck is
-   * such cells, joined to one another and to no bone that is whole. Returns { cells, box } for
-   * all of them together, or null.
+   * Scraps left hanging round the cuts: all of them, not only those beside the latest one.
+   * freePieces deals with pieces of sound bone; two sorts of leftover are too slight for it.
+   *
+   * - Bone is drawn down to 127 but counts as cut from CUT up, so a burr that skims it leaves
+   *   cells that are still drawn and yet hold nothing. Any small piece of drawn bone, sound or
+   *   not, that touches no other bone goes; one that lies along a suture stays if it has a fair
+   *   length of it (see BRIDGE), and goes if it only comes near other bone at a point or two.
+   * - A cell whose centre is just outside the bone can still hold a sliver of its surface. Once
+   *   the bone beside it has gone that sliver is all that is drawn there, so it goes as well.
+   *
+   * Returns { cells, box } for all of them together, or null.
    */
-  crumbs(op) {
-    if (!op || !op.box) return null;
-    this.fill();
+  scraps() {
     const c = this.carve, d = c.data, own = this.owner, mark = this.mark, queue = this.queue;
+    if (!c.active || c.bounds.isEmpty()) return null;
+    this.fill();
     const nx = c.nx, ny = c.ny, nz = c.nz, sl = nx * ny;
     const STEP = [1, -1, nx, -nx, sl, -sl];
-    const b = op.box;
-    const x0 = Math.max(1, b.x0 - 1), y0 = Math.max(1, b.y0 - 1), z0 = Math.max(1, b.z0 - 1);
-    const x1 = Math.min(nx - 2, b.x1 + 1), y1 = Math.min(ny - 2, b.y1 + 1), z1 = Math.min(nz - 2, b.z1 + 1);
+    const lo = c.bounds.min, hi = c.bounds.max;
+    const b = c.indexBox(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
+    if (!b) return null;
+    const x0 = Math.max(4, b.x0), y0 = Math.max(4, b.y0), z0 = Math.max(4, b.z0);
+    const x1 = Math.min(nx - 5, b.x1), y1 = Math.min(ny - 5, b.y1), z1 = Math.min(nz - 5, b.z1);
     const cells = [], seen = [];
     const box = { x0: nx, y0: ny, z0: nz, x1: 0, y1: 0, z1: 0 };
+    const take = (j) => {
+      cells.push(j);
+      const cx = j % nx, cy = ((j / nx) | 0) % ny, cz = (j / sl) | 0;
+      if (cx < box.x0) box.x0 = cx; if (cx > box.x1) box.x1 = cx;
+      if (cy < box.y0) box.y0 = cy; if (cy > box.y1) box.y1 = cy;
+      if (cz < box.z0) box.z0 = cz; if (cz > box.z1) box.z1 = cz;
+    };
+    const besideCut = (i) => d[i + 1] > 127 || d[i - 1] > 127 || d[i + nx] > 127 || d[i - nx] > 127 || d[i + sl] > 127 || d[i - sl] > 127;
+
+    // Small pieces. mark: 1 = in the piece being walked, 2 = known to be held, 3 = going.
     for (let z = z0; z <= z1; z++) {
       for (let y = y0; y <= y1; y++) {
         let i = x0 + y * nx + z * sl;
         for (let x = x0; x <= x1; x++, i++) {
-          if (own[i] === 0 || d[i] <= CUT || d[i] > 127 || mark[i] !== 0) continue;
-          let head = 0, tail = 0, held = false;
+          if (own[i] === 0 || d[i] > 127 || mark[i] !== 0 || !besideCut(i)) continue;
+          let head = 0, tail = 0, held = false, links = 0;
           mark[i] = 1; queue[tail++] = i;
           walk: while (head < tail) {
             const a = queue[head++];
             for (let s = 0; s < 6; s++) {
-              const j = a + STEP[s];
-              if (own[j] === 0 || d[j] > 127 || mark[j] === 1) continue;
-              if (d[j] <= CUT || mark[j] === 2 || tail >= CRUMB_LIMIT) { held = true; break walk; }
-              mark[j] = 1; queue[tail++] = j;
+              let j = a + STEP[s];
+              if (d[j] > 127 || mark[j] === 1) continue;
+              if (own[j] !== 0) {
+                if (mark[j] === 2 || tail >= SCRAP_LIMIT) { held = true; break walk; }
+                mark[j] = 1; queue[tail++] = j;
+                continue;
+              }
+              for (let g = 1; g < BRIDGE; g++) {
+                j += STEP[s];
+                if (j < 0 || j >= d.length || d[j] > CUT) break;
+                if (own[j] !== 0) { if (mark[j] !== 1) links++; break; }
+              }
             }
           }
+          if (!held && links > 0) held = links >= Math.max(3, SUTURE_HOLD * Math.cbrt(tail * tail));
           for (let q = 0; q < tail; q++) {
             const j = queue[q];
             seen.push(j);
-            if (held) { mark[j] = 2; continue; }
-            cells.push(j);
-            const cx = j % nx, cy = ((j / nx) | 0) % ny, cz = (j / sl) | 0;
-            if (cx < box.x0) box.x0 = cx; if (cx > box.x1) box.x1 = cx;
-            if (cy < box.y0) box.y0 = cy; if (cy > box.y1) box.y1 = cy;
-            if (cz < box.z0) box.z0 = cz; if (cz > box.z1) box.z1 = cz;
+            mark[j] = held ? 2 : 3;
+            if (!held) take(j);
+          }
+        }
+      }
+    }
+
+    // Slivers of surface with no bone left beside them: looked for round every cell of bone that
+    // has gone, at its corners too. mark: 4 = looked at.
+    const gone = (j) => d[j] > 127 || mark[j] === 3;
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        let i = x0 + y * nx + z * sl;
+        for (let x = x0; x <= x1; x++, i++) {
+          if (own[i] === 0 || !gone(i)) continue;
+          for (let dz = -sl; dz <= sl; dz += sl) {
+            for (let dy = -nx; dy <= nx; dy += nx) {
+              for (let dx = -1; dx <= 1; dx++) {
+                const j = i + dz + dy + dx;
+                if (own[j] !== 0 || d[j] > 127 || mark[j] !== 0) continue;
+                mark[j] = 4; seen.push(j);
+                if (!this.bonesBeside(j, gone)) take(j);
+              }
+            }
           }
         }
       }
     }
     for (let q = 0; q < seen.length; q++) mark[seen[q]] = 0;
     return cells.length ? { cells, box } : null;
+  }
+
+  /** Whether any bone that has not gone touches cell i, corners included. */
+  bonesBeside(i, gone) {
+    const own = this.owner, nx = this.carve.nx, sl = nx * this.carve.ny;
+    for (let dz = -sl; dz <= sl; dz += sl) {
+      for (let dy = -nx; dy <= nx; dy += nx) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const j = i + dz + dy + dx;
+          if (own[j] !== 0 && !gone(j)) return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**

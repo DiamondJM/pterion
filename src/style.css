@@ -159,7 +159,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #tooltip {
   position: absolute; pointer-events: none; z-index: 5; background: rgba(10, 12, 15, .92);
   border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px;
-  max-width: 280px; transform: translate(14px, 14px); white-space: nowrap;
+  width: max-content; max-width: 300px; transform: translate(14px, 14px);
 }
 #loading {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center;

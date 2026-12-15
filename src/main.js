@@ -340,6 +340,9 @@ const carvePass = {
   wall: wallMaterial(maskUniforms.uMaskOn),
   wallHover: wallMaterial(maskUniforms.uMaskOn, MASK.hoverWall, 0xf0dcae, 0.45),
   wallSel: wallMaterial(maskUniforms.uMaskOn, MASK.selectedWall, 0xe9a23b, 0.6),
+  between: wallMaterial(maskUniforms.uMaskOn, 0, 0xffffff, 0, true),
+  betweenHover: wallMaterial(maskUniforms.uMaskOn, MASK.hoverWall, 0xf0dcae, 0.45, true),
+  betweenSel: wallMaterial(maskUniforms.uMaskOn, MASK.selectedWall, 0xe9a23b, 0.6, true),
   order: 5,
 };
 carvePass.back.onBeforeCompile = carveShader;
@@ -554,7 +557,7 @@ function addPart(meta, id, name, positions, indices) {
   let carveMeshes = [];
   if (capKey === 'bone') {
     mesh.customDepthMaterial = boneDepthMat;
-    carveMeshes = [[carvePass.back, 0], [carvePass.front, 0], [carvePass.wall, 0.5]].map(([m, o]) => {
+    carveMeshes = [[carvePass.back, 0], [carvePass.front, 0], [carvePass.wall, 0.5], [carvePass.between, 0.6]].map(([m, o]) => {
       const c = new THREE.Mesh(geometry, m);
       c.renderOrder = carvePass.order + o;
       c.raycast = () => {};
@@ -611,6 +614,7 @@ async function load() {
   for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
   carve = new CarveVolume(skull);
   grid = new BoneGrid(carve);
+  await loadOrbits();
   await loadCuts();
   buildTree();
   refreshVisibility();
@@ -653,6 +657,7 @@ function syncGrid() {
   if (key === boneKey) return;
   boneKey = key;
   grid.setBones(bones);
+  if (carve.active) grid.showSolid();
 }
 
 /** Note in the log which structures have just been shown or hidden. */
@@ -673,6 +678,7 @@ function paint(p) {
   p.mesh.material = p === state.selected ? set.sel : p === state.hovered ? set.hover : set.base;
   if (p.carveMeshes.length) {
     p.carveMeshes[2].material = p === state.selected ? carvePass.wallSel : p === state.hovered ? carvePass.wallHover : carvePass.wall;
+    p.carveMeshes[3].material = p === state.selected ? carvePass.betweenSel : p === state.hovered ? carvePass.betweenHover : carvePass.between;
   }
   if (p.row) {
     p.row.classList.toggle('selected', p === state.selected);
@@ -803,6 +809,7 @@ function bonePutBack(what) {
 function syncCarve() {
   if (!carve) return;
   const show = carve.active && state.boneOpacity >= 1;
+  if (show) grid.showSolid();
   for (const p of parts) for (const m of p.carveMeshes) m.visible = show;
   carveClear.visible = show;
   wallUniforms.uBoxMin.value.copy(carve.bounds.min).addScalar(-1.5);
@@ -1468,14 +1475,43 @@ function firstSurface(run) {
   return run.tIn;
 }
 
+// The eye and the rest of the orbital contents are not drawn, but they count as tissue all the
+// same: a tool that has come through the lateral wall of the orbit meets them, and does not go
+// on to the medial wall. The shapes come from tools/build_orbits.py. Like the dura and brain
+// they are there only while dura or brain is displayed, so a bare skull can be drilled anywhere.
+let orbits = [];
+async function loadOrbits() {
+  try {
+    const meta = await (await fetch('data/orbits.json', { cache: 'no-cache' })).json();
+    orbits = meta.orbits.map((o) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.position), 3));
+      geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(o.index), 1));
+      geometry.computeBoundingSphere();
+      return { name: o.name, mesh: { geometry }, bvh: null };
+    });
+  } catch (err) { console.warn('The orbital contents could not be read; the tools will not stop at them', err); }
+}
+
 const vBar = new THREE.Vector3();
-/** True if displayed soft tissue crosses the ray boneRun has just followed, nearer than tMax. */
+/** True if displayed soft tissue, or an orbit's contents, crosses the ray boneRun has just followed nearer than tMax. */
 function softBarrier(tMax) {
+  return crosses(barriers, tMax) || orbitBarrier(tMax);
+}
+function orbitBarrier(tMax) {
+  return barrierShown && crosses(orbits, tMax);
+}
+/** True if what stops the tools at this point of the screen, short of bone, is an orbit's contents. */
+function orbitInWay(clientX, clientY) {
+  const run = boneRunAt(clientX, clientY);
+  return !!run && orbitBarrier(run.tIn - 0.3) && !crosses(barriers, run.tIn - 0.3);
+}
+function crosses(list, tMax) {
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
   const accept = state.section.on
     ? (t) => clipPlane.distanceToPoint(vBar.copy(d).multiplyScalar(t).add(o)) >= 0 // not on the cut-away side
     : null;
-  for (const p of barriers) {
+  for (const p of list) {
     const g = p.mesh.geometry, sph = g.boundingSphere;
     const along = vBar.copy(sph.center).sub(o).dot(d);
     if (along - sph.radius > tMax || along + sph.radius < 0) continue;
@@ -1600,19 +1636,18 @@ stage.addEventListener('pointerdown', (e) => {
       kerfTo(e.clientX, e.clientY);
     } else {
       // Nowhere to go in, or an opening too narrow for the footplate: say so, and cut nothing.
+      // Pressed on the contents of the orbit, it simply does not cut: that needs no explaining.
       toolDrag.lifted = true;
+      const orbit = !hit && !entry && orbitInWay(e.clientX, e.clientY);
       log.add('refused', {
         tool: 'craniotome',
-        reason: narrow ? 'opening narrower than 1 cm' : 'not started at a burr hole, a cut or a bone edge',
+        reason: orbit ? 'orbital contents in the way' : narrow ? 'opening narrower than 1 cm' : 'not started at a burr hole, a cut or a bone edge',
       });
-      const r = stage.getBoundingClientRect();
-      tooltip.textContent = narrow
-        ? 'Too narrow for the craniotome: the burr hole needs to be at least 1 cm wide'
-        : 'The craniotome starts at a burr hole, a cut or a bone edge';
-      tooltip.style.left = `${e.clientX - r.left}px`;
-      tooltip.style.top = `${e.clientY - r.top}px`;
-      tooltip.hidden = false;
-      tipHold = performance.now() + TIP_HOLD;
+      if (!orbit) {
+        showTip(narrow
+          ? 'Too narrow for the craniotome: the burr hole needs to be at least 1 cm wide'
+          : 'The craniotome starts at a burr hole, a cut or a bone edge', e.clientX, e.clientY);
+      }
     }
   } else {
     drawLasso();
@@ -1621,6 +1656,22 @@ stage.addEventListener('pointerdown', (e) => {
   window.addEventListener('pointerup', onToolEnd);
   window.addEventListener('pointercancel', onToolEnd);
 }, { capture: true });
+
+/** Say by the cursor why the tool is not cutting, for long enough to be read. */
+function showTip(text, clientX, clientY) {
+  const r = stage.getBoundingClientRect();
+  tooltip.textContent = text;
+  tooltip.style.left = `${clientX - r.left}px`;
+  tooltip.style.top = `${clientY - r.top}px`;
+  tooltip.hidden = false;
+  tipHold = performance.now() + TIP_HOLD;
+}
+/** Take such a label away once it has had its time, unless another stroke is under way. */
+function dropTip() {
+  const wait = tipHold - performance.now();
+  if (wait > 0) setTimeout(() => { if (!toolDrag && performance.now() >= tipHold) tooltip.hidden = true; }, wait + 20);
+  else tooltip.hidden = true;
+}
 
 function onToolMove(e) {
   pointer.x = e.clientX; pointer.y = e.clientY;
@@ -1647,10 +1698,7 @@ function onToolEnd(e) {
   lassoPath.setAttribute('d', '');
   if (drag.kerf) {
     // The craniotome stays on from cut to cut, and switches off once a flap has come away.
-    // A label saying why a cut could not start stays up long enough to be read.
-    const wait = tipHold - performance.now();
-    if (wait > 0) setTimeout(() => { if (!toolDrag && performance.now() >= tipHold) tooltip.hidden = true; }, wait + 20);
-    else tooltip.hidden = true;
+    dropTip();
     if (drag.cutting && finishStroke(drag) >= FLAP_MIN) setTool('pointer');
   } else if (drag.tool === 'burr') {
     finishStroke(drag);
@@ -1662,20 +1710,27 @@ function onToolEnd(e) {
 }
 
 /**
- * End a burr stroke or an advanced-mode craniotome cut: in advanced mode lift out any bone the
- * stroke has cut loose, then record the stroke. Returns the volume of bone that came loose, mm3.
+ * Take away bone the operation in progress has cut loose from the rest of the skull, whatever
+ * its size and whichever tool did it, and any scraps left hanging. Returns its volume, mm3.
+ */
+function liftLoose() {
+  if (!carve.op || !carve.op.box) return 0;
+  let freed = 0;
+  for (const piece of grid.freePieces(carve.op)) {
+    carve.removeCells(renderer, piece.cells, piece.box);
+    freed += piece.volume;
+  }
+  const scraps = grid.scraps();
+  if (scraps) carve.removeCells(renderer, scraps.cells, scraps.box);
+  return freed;
+}
+
+/**
+ * End a burr stroke or an advanced-mode craniotome cut: lift out any bone the stroke has cut
+ * loose, then record the stroke. Returns the volume of bone that came loose, mm3.
  */
 function finishStroke(drag) {
-  let freed = 0;
-  if (state.advanced) {
-    for (const piece of grid.freePieces(carve.op)) {
-      carve.removeCells(renderer, piece.cells, piece.box);
-      freed += piece.volume;
-    }
-    // Bone dust: specks the stroke left hanging in space, held by nothing.
-    const dust = grid.crumbs(carve.op);
-    if (dust) carve.removeCells(renderer, dust.cells, dust.box);
-  }
+  const freed = liftLoose();
   const op = carve.end();
   pushCarveUndo(op, logStroke(drag, op, freed));
   syncCarve();
@@ -1866,9 +1921,10 @@ function craniotomy(pts, drag = { tool: 'craniotome', began: performance.now(), 
   };
   carve.begin();
   carve.prism(renderer, camera, loop, depthAt);
+  const freed = liftLoose();
   const op = carve.end();
   if (op) for (const f of feet) touch(drag, f, FOOT, true);
-  pushCarveUndo(op, op && logStroke(drag, op));
+  pushCarveUndo(op, op && logStroke(drag, op, freed));
   syncCarve();
   return !!op;
 }
