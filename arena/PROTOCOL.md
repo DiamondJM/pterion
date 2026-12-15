@@ -127,8 +127,9 @@ in the bone at the pterion and along the ridge, and are not counted.
   in space, joined to nothing, are cleared away when the stroke ends.
   `arena.hover` shows a ring of the burr's true diameter at that spot: a ruler.
 - **Craniotome (advanced mode, always on here).** A stroke must start at a burr hole, a cut
-  that runs from one, or a natural bone edge, where the bone is open right through; elsewhere
-  it is refused. **The burr hole has to be at least 1 cm wide** (10 mm burr or larger, or a
+  that runs from one, or a natural bone edge, where the bone is open right through; pressed
+  on bone elsewhere it is refused. It may also start on displayed dura or brain: it does nothing
+  there, and cuts from the first such edge it is dragged to. **The burr hole has to be at least 1 cm wide** (10 mm burr or larger, or a
   smaller hole widened to that), as it must be to take a real craniotome's footplate: from a
   narrower hole, or from a groove made with a small burr, the stroke is refused with the reason
   `opening narrower than 1 cm`. It cuts a line 2.4 mm wide along the path you drag, right through the bone. The

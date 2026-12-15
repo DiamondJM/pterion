@@ -1496,15 +1496,7 @@ async function loadOrbits() {
 const vBar = new THREE.Vector3();
 /** True if displayed soft tissue, or an orbit's contents, crosses the ray boneRun has just followed nearer than tMax. */
 function softBarrier(tMax) {
-  return crosses(barriers, tMax) || orbitBarrier(tMax);
-}
-function orbitBarrier(tMax) {
-  return barrierShown && crosses(orbits, tMax);
-}
-/** True if what stops the tools at this point of the screen, short of bone, is an orbit's contents. */
-function orbitInWay(clientX, clientY) {
-  const run = boneRunAt(clientX, clientY);
-  return !!run && orbitBarrier(run.tIn - 0.3) && !crosses(barriers, run.tIn - 0.3);
+  return crosses(barriers, tMax) || (barrierShown && crosses(orbits, tMax));
 }
 function crosses(list, tMax) {
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
@@ -1558,7 +1550,7 @@ function syncToolUI() {
   hint.textContent = state.tool === 'burr'
     ? 'Press and drag on bone to drill it away; hold still to go deeper. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone. Drag with two fingers to turn the head.'
     : state.advanced
-      ? 'Start at a burr hole at least 1 cm wide, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round. Drag with two fingers to turn the head.'
+      ? 'Start at a burr hole at least 1 cm wide, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round. Drag with two fingers to turn the head.'
       : 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone. Drag with two fingers to turn the head.';
   canvas.classList.toggle('tooling', state.tool !== 'pointer');
 }
@@ -1575,10 +1567,13 @@ function toolHover() {
   if (performance.now() >= tipHold) tooltip.hidden = true;
   const burr = state.tool === 'burr';
   if (!burr && state.advanced) {
-    // The craniotome can only go in where the bone has an edge: a hole, a cut, or its own.
-    const onHead = toolRunAt(pointer.x, pointer.y) || overTissue(pointer.x, pointer.y);
+    // The craniotome can only go in where the bone has an edge: a hole, a cut, or its own. A
+    // stroke may also start on dura or brain and be dragged to such an edge.
     const entry = entryNear(pointer.x, pointer.y);
-    canvas.style.cursor = entry && entryRoom(entry) ? 'crosshair' : onHead || entry ? 'not-allowed' : '';
+    const onBone = !!toolRunAt(pointer.x, pointer.y);
+    const idle = !entry && !onBone && overTissue(pointer.x, pointer.y);
+    const ok = entry ? entryRoom(entry) : idle && !narrowNear(pointer.x, pointer.y);
+    canvas.style.cursor = ok ? 'crosshair' : onBone || idle || entry ? 'not-allowed' : '';
     showBurrRing(null);
     return;
   }
@@ -1629,26 +1624,16 @@ stage.addEventListener('pointerdown', (e) => {
   } else if (kerf) {
     const narrow = entry ? !entryRoom(entry) : narrowNear(e.clientX, e.clientY);
     if (entry && !narrow) {
-      // The cut begins at the opening, even if the press landed on the bone just beside it.
-      carve.begin();
-      toolDrag.cutting = true;
-      toolDrag.pts = [entry.at];
-      kerfTo(e.clientX, e.clientY);
-    } else {
-      // Nowhere to go in, or an opening too narrow for the footplate: say so, and cut nothing.
-      // Pressed on the contents of the orbit, it simply does not cut: that needs no explaining.
-      toolDrag.lifted = true;
-      const orbit = !hit && !entry && orbitInWay(e.clientX, e.clientY);
-      log.add('refused', {
-        tool: 'craniotome',
-        reason: orbit ? 'orbital contents in the way' : narrow ? 'opening narrower than 1 cm' : 'not started at a burr hole, a cut or a bone edge',
-      });
-      if (!orbit) {
-        showTip(narrow
-          ? 'Too narrow for the craniotome: the burr hole needs to be at least 1 cm wide'
-          : 'The craniotome starts at a burr hole, a cut or a bone edge', e.clientX, e.clientY);
-      }
+      kerfBegin(entry, e.clientX, e.clientY);
+    } else if (narrow) {
+      refuseNarrow(e.clientX, e.clientY);
+    } else if (hit) {
+      // On bone, with nowhere to go in: say so, and cut nothing.
+      log.add('refused', { tool: 'craniotome', reason: 'not started at a burr hole, a cut or a bone edge' });
+      showTip('The craniotome starts at a burr hole, a cut or a bone edge', e.clientX, e.clientY);
     }
+    // Pressed on dura or brain, the craniotome idles until it is dragged to an edge (kerfSeek).
+    toolDrag.lifted = !!hit && !toolDrag.cutting;
   } else {
     drawLasso();
   }
@@ -1681,6 +1666,7 @@ function onToolMove(e) {
     burrAt(e.clientX, e.clientY);
   } else if (toolDrag.kerf) {
     if (toolDrag.cutting) kerfTo(e.clientX, e.clientY);
+    else if (!toolDrag.lifted) kerfSeek(e.clientX, e.clientY);
   } else if (Math.hypot(e.clientX - lx, e.clientY - ly) > 3) {
     toolDrag.pts.push([e.clientX, e.clientY]);
     drawLasso();
@@ -2058,6 +2044,49 @@ function narrowNear(clientX, clientY) {
     if (carve.removedAt(vNarrow)) return !grid.room(vNarrow, NO_WAY, ENTRY_WIDE);
   }
   return false;
+}
+
+/** Say that an opening is too narrow for the craniotome, and note it once in a stroke. */
+function refuseNarrow(clientX, clientY) {
+  if (!toolDrag.refused) log.add('refused', { tool: 'craniotome', reason: 'opening narrower than 1 cm' });
+  toolDrag.refused = true;
+  showTip('Too narrow for the craniotome: the burr hole needs to be at least 1 cm wide', clientX, clientY);
+}
+
+/**
+ * Start cutting at an opening found by entryNear, and go on to this point of the screen. The
+ * cut begins in the opening even if the cursor is on the bone just beside it.
+ */
+function kerfBegin(entry, clientX, clientY) {
+  carve.begin();
+  toolDrag.cutting = true;
+  toolDrag.began = performance.now();
+  toolDrag.pts = [entry.at];
+  kerfTo(clientX, clientY);
+}
+
+/**
+ * Carry on a stroke that was started on dura or brain and has not cut anything yet. It does
+ * nothing there; at the first edge it is dragged to that the footplate will go under, it cuts.
+ */
+function kerfSeek(clientX, clientY) {
+  const drag = toolDrag;
+  if (performance.now() >= tipHold) tooltip.hidden = true;
+  const [lx, ly] = drag.pts[0];
+  const step = 0.8 * ENTRY_FEEL / mmPerPixel(camera.position.distanceTo(controls.target));
+  const n = Math.ceil(Math.hypot(clientX - lx, clientY - ly) / Math.max(1, step));
+  for (let k = 1; k <= n; k++) {
+    const x = lx + (clientX - lx) * k / n, y = ly + (clientY - ly) * k / n;
+    const entry = entryNear(x, y);
+    if (!entry) continue;
+    if (entryRoom(entry)) {
+      kerfBegin(entry, x, y);
+      kerfTo(clientX, clientY);
+      return;
+    }
+    refuseNarrow(x, y);
+  }
+  drag.pts = [[clientX, clientY]];
 }
 
 /** Carry an advanced-mode cut on to this point of the screen. */

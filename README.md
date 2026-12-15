@@ -115,8 +115,10 @@ Tick Advanced craniotome and the craniotome works as it does in theatre. It is o
   at: a burr hole or an earlier cut that is open all the way through, or an edge the skull has
   of its own. A suboccipital craniectomy can be run straight up from the rim of the foramen
   magnum with no burr hole. The bone beside the edge has to face you: the outline of the vault
-  seen from the side is not an edge. Anywhere else the cursor shows a no-entry sign and the
-  stroke is refused.
+  seen from the side is not an edge. Pressed on bone anywhere else, the stroke is refused; the
+  cursor shows a no-entry sign there.
+- A stroke can also start anywhere on displayed dura or brain. Nothing happens until it is
+  dragged to an edge the footplate can go under, and from there it cuts.
 - The footplate has to fit: a burr hole takes the craniotome only if it is at least 1 cm wide
   (and through, or about as deep as it is wide across the middle). Set the burr to 10 mm or
   more, or widen a smaller hole. A cut that runs from such a hole can be picked up anywhere
