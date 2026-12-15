@@ -492,21 +492,28 @@ new ResizeObserver(() => {
 
 // ---------------------------------------------------------------- loading
 
-async function fetchBuffer(url, onProgress) {
+/**
+ * Fetch a binary file, reporting progress as a fraction of `size`, the file's real length.
+ * The Content-Length header is not used for that: a web host that compresses the file on the
+ * way gives the compressed length there, which is smaller than what arrives.
+ */
+async function fetchBuffer(url, size, onProgress) {
   const res = await fetch(url, { cache: 'no-cache' }); // revalidate so a rebuilt atlas is picked up
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
-  const total = Number(res.headers.get('Content-Length')) || 0;
-  if (!res.body || !total) return res.arrayBuffer();
-  const out = new Uint8Array(total);
+  if (!res.body) return res.arrayBuffer();
   const reader = res.body.getReader();
+  const chunks = [];
   let got = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    out.set(value, got);
+    chunks.push(value);
     got += value.length;
-    onProgress(got / total);
+    onProgress(Math.min(1, got / size));
   }
+  const out = new Uint8Array(got);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
   return out.buffer;
 }
 
@@ -574,7 +581,9 @@ const startsOn = (p) => isDefaultOn(p) && !SMALL.includes(p.size);
 
 async function load() {
   const meta = await (await fetch('data/atlas.json', { cache: 'no-cache' })).json();
-  const buf = await fetchBuffer('data/atlas.bin', (p) => { $('#loading-bar').style.width = `${Math.round(p * 100)}%`; });
+  const size = Math.max(...meta.parts.map((m) => Math.max(m.vOff + m.vCount * 12, m.iOff + m.iCount * 2)));
+  const buf = await fetchBuffer('data/atlas.bin', size, (p) => { $('#loading-bar').style.width = `${Math.round(p * 100)}%`; });
+  if (buf.byteLength < size) throw new Error(`data/atlas.bin is incomplete: ${buf.byteLength} of ${size} bytes`);
   groups = meta.groups;
   defaultOff = new Set(meta.defaultOff);
   for (const m of meta.parts) {
@@ -1888,7 +1897,8 @@ controls.update();
 requestAnimationFrame(frame);
 load().catch((err) => {
   console.error(err);
-  $('#loading-text').textContent = `Could not load the anatomy data (${err.message}). Serve this folder over http, for example: python3 -m http.server`;
+  const hint = location.protocol === 'file:' ? ' Serve this folder over http, for example: python3 -m http.server' : ' Try reloading the page.';
+  $('#loading-text').textContent = `Could not load the anatomy data (${err.message}).${hint}`;
 });
 
 // Handy when poking at the scene from the browser console.
