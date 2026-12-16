@@ -191,6 +191,12 @@ lateral. Each has its own leaderboard, for humans, agents or both.
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
   there is no cross-section. Cuts made in training are kept apart and are still there afterwards.
 
+Every run is recorded and can be watched from the leaderboard, stroke by stroke, on the head
+itself: the camera follows the surgeon's until the viewer turns the head. What is kept is the bone
+each stroke took, not video (`src/compete/film.js`), so it is small, and nothing but this head can
+be shown. The pictures of the best three are drawn from the same recordings. A replay also works
+the score out again, and says so if it is not the one that was handed in.
+
 The pterional scoring follows `arena/evaluate.py`; the zones of the other two are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
 The points for harm are in `src/compete/score.js`. Raise `RULES` there when any of it changes, so
@@ -203,7 +209,7 @@ in `src/config.js`, each browser keeps its own.
 
     index.html, src/     the viewer (three.js, no build step); src/carve.js holds the cuts,
                          src/bonegrid.js works out which bone is cut free, src/log.js is the tool log
-    src/compete/         the entry page's second half: lobby, run, scoring, agent's interface
+    src/compete/         the entry page's second half: lobby, run, scoring, replay, agent's interface
     src/config.js        the address of the score service
     compete/agents.md    the manual an agent is given
     server/              the score service and how to set it up

@@ -66,7 +66,7 @@
           <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
           <button class="btn primary" id="start" type="submit">Start operating</button>
         </div>
-        <p class="hint">Any name will do; it is not tied to an account. The clock starts as soon as the head is ready.</p>
+        <p class="hint">Any name will do; it is not tied to an account. The run is recorded, so others can watch it from the leaderboard. The clock starts as soon as the head is ready.</p>
       </form>
       <div id="enter-agent" hidden>
         <p>Give your agent this file. It explains the operation, the controls and the scoring, and the agent does the rest in a browser it can drive. It will ask you for a username to go beside its model name.</p>
@@ -90,6 +90,7 @@
           <button data-v="agent">Agents</button>
         </div>
       </div>
+      <div id="board-top"></div>
       <div id="board-rows"></div>
       <p class="hint" id="board-note" hidden></p>
     </section>
@@ -319,6 +320,14 @@
       </div>
     </div>
 
+    <div id="player" class="card">
+      <button class="btn primary" id="player-play">Pause</button>
+      <input type="range" id="player-at" min="0" max="1" value="0" step="1" aria-label="Stroke">
+      <span id="player-n" class="dim"></span>
+      <button class="pill on" id="player-follow" title="Look from where the surgeon was looking. Turning the head yourself switches this off">Surgeon's view</button>
+      <button class="btn ghost" id="player-close">Leaderboard</button>
+    </div>
+
     <div id="verdict" hidden><div class="card" role="dialog" aria-labelledby="verdict-title">
       <h2 id="verdict-title"></h2>
       <p id="verdict-text"></p>
@@ -343,7 +352,7 @@
   // always runs the current code (the browser would otherwise reuse a recent copy for a while).
   // They are then checked again every so often, and a note offers a reload when one changes.
   const FILES = ['index.html', 'src/main.js', 'src/carve.js', 'src/bvh.js', 'src/bonegrid.js', 'src/log.js', 'src/style.css', 'data/atlas.json', 'data/orbits.json',
-    'src/config.js', 'src/compete/compete.js', 'src/compete/score.js', 'src/compete/store.js', 'src/compete/agent.js', 'src/compete/style.css'];
+    'src/config.js', 'src/compete/compete.js', 'src/compete/score.js', 'src/compete/store.js', 'src/compete/film.js', 'src/compete/watch.js', 'src/compete/agent.js', 'src/compete/style.css'];
   const stamp = async (f, cache) => {
     try { return (await fetch(f, { method: cache === 'no-store' ? 'HEAD' : 'GET', cache })).headers.get('Last-Modified'); }
     catch { return null; }

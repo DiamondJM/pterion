@@ -6,8 +6,8 @@ body:not([data-screen=splash]) #splash, body:not([data-screen=compete]) #lobby, 
 
 #backdrop { overflow: hidden; background: #160f0c; }
 #backdrop img {
-  position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover;
-  filter: blur(14px) saturate(1.15); animation: drift 48s ease-in-out infinite alternate;
+  position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; object-position: 76% 50%;
+  filter: blur(8px) saturate(1.15); animation: drift 48s ease-in-out infinite alternate;
 }
 #backdrop::after {
   content: ''; position: absolute; inset: 0;
@@ -72,6 +72,17 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .board-head h2 { margin: 0; font-size: 17px; font-weight: 620; }
 .board-head .seg button { padding: 5px 12px; }
+#board-top { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 8px; }
+#board-top:empty { display: none; }
+#board-top > * { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: baseline; color: inherit; text-decoration: none; font-size: 13px; }
+#board-top span { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+#board-top b { font-weight: 620; font-variant-numeric: tabular-nums; }
+.shot { grid-column: 1 / -1; aspect-ratio: 3 / 2; margin-bottom: 4px; border-radius: 8px; overflow: hidden; background: rgba(10, 12, 15, .7); border: 1px solid var(--line); }
+.shot span { display: grid; place-items: center; height: 100%; color: var(--dim); font-size: 12px; }
+.shot canvas { display: block; width: 100%; height: 100%; }
+#board-top a:hover .shot, #board-top a:focus-visible .shot { border-color: var(--accent, #f2a93b); }
+#board td a { color: var(--accent, #f2a93b); text-decoration: none; }
+#board td a:hover { text-decoration: underline; }
 #board-rows { overflow-x: auto; }
 #board table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 #board th { padding: 6px 10px 6px 0; text-align: left; font-size: 12px; font-weight: 500; color: var(--dim); border-bottom: 1px solid var(--line); }
@@ -121,6 +132,19 @@ body.competing #info:has(#info-body[hidden]) .undo-row { margin-top: 0; padding-
   .hud-top { gap: 8px; }
   #hud-health { flex: 1 1 70px; width: auto; }
   body.competing #info { top: auto; bottom: 56px; left: 8px; width: 240px; }
+}
+
+/* ---------- watching a run ---------- */
+#player { display: none; left: 50%; bottom: 60px; transform: translateX(-50%); width: min(640px, calc(100% - 24px)); padding: 9px 12px; align-items: center; gap: 10px; z-index: 6; }
+body.watching #player { display: flex; }
+body.watching #hud-finish, body.watching #hud-leave, body.watching #info { display: none !important; }
+body.watching #hud-op { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#player input { flex: 1 1 80px; min-width: 60px; }
+#player-n { font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  #player { flex-wrap: wrap; }
+  #player input { flex-basis: 55%; }
+  body.watching #hud-op { display: block; max-width: none; flex-basis: 100%; }
 }
 
 /* ---------- the verdict ---------- */

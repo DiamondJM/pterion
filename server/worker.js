@@ -1,6 +1,7 @@
 // The score service: a Cloudflare Worker with a D1 database (schema.sql), bound as DB.
 //
 //   GET  /runs?surgery=pterional&player=both&rules=1   { runs: [...] }, best first, at most 100
+//   GET  /runs/<id>                                    { run, evidence }: one run with its recording
 //   POST /runs                                         one run, as src/compete/store.js sends it
 //
 // The browser works out the score, so a run is only as honest as whoever sent it. The service
@@ -13,6 +14,8 @@ const OUTCOMES = ['completed', 'critical'];
 const ORIGINS = ['https://pterion.online', 'https://www.pterion.online'];
 const PER_HOUR = 30;              // runs from one address
 const MAX_BODY = 1_900_000;       // bytes; D1 takes at most 2 MB in a row
+
+const COLUMNS = 'id, at, rules, surgery, player, username, model, outcome, score, health, seconds';
 
 const reply = (value, status, headers) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 class Refusal extends Error {}
@@ -38,11 +41,20 @@ async function list(url, env) {
   const player = one(q.get('player') || 'both', 'player', ['both', ...PLAYERS]);
   const rules = number(Number(q.get('rules')), 'rules', 1, 1000);
   const { results } = await env.DB.prepare(
-    `SELECT id, at, rules, surgery, player, username, model, outcome, score, health, seconds FROM runs
+    `SELECT ${COLUMNS} FROM runs
      WHERE surgery = ?1 AND rules = ?2 AND hidden = 0 AND (?3 = 'both' OR player = ?3)
      ORDER BY score DESC, outcome <> 'completed', seconds LIMIT 100`,
   ).bind(surgery, rules, player).all();
   return { runs: results };
+}
+
+async function single(id, env) {
+  const { results } = await env.DB.prepare(
+    `SELECT ${COLUMNS}, data FROM runs JOIN evidence ON run = id WHERE id = ?1 AND hidden = 0`,
+  ).bind(id).all();
+  if (!results.length) return null;
+  const { data, ...run } = results[0];
+  return { run, evidence: data };
 }
 
 async function add(request, env) {
@@ -89,8 +101,14 @@ export default {
       'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin',
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (url.pathname !== '/runs') return reply({ error: 'not found' }, 404, cors);
+    const id = (/^\/runs\/([0-9a-f-]{36})$/.exec(url.pathname) || [])[1];
+    if (url.pathname !== '/runs' && !id) return reply({ error: 'not found' }, 404, cors);
     try {
+      if (id) {
+        if (request.method !== 'GET') return reply({ error: 'GET' }, 405, cors);
+        const found = await single(id, env);
+        return found ? reply(found, 200, { ...cors, 'Cache-Control': 'public, max-age=3600' }) : reply({ error: 'not found' }, 404, cors);
+      }
       if (request.method === 'GET') return reply(await list(url, env), 200, { ...cors, 'Cache-Control': 'no-store' });
       if (request.method === 'POST') { const { status, value } = await add(request, env); return reply(value, status, cors); }
       return reply({ error: 'GET or POST' }, 405, cors);

@@ -13,10 +13,39 @@ export const shared = !!SCORES;
 function kept() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
 }
-export function keep(run) {
+export async function keep(run, evidence) {
   const row = { id: crypto.randomUUID(), at: new Date().toISOString(), ...run };
+  try { await shelf('readwrite', (s) => s.put(evidence, row.id)); row.film = true; } catch (err) { console.warn('The recording could not be kept', err); }
   try { localStorage.setItem(KEY, JSON.stringify([...kept(), row].slice(-500))); } catch (err) { console.warn('The run could not be kept', err); }
   return row;
+}
+
+/** The recordings of runs kept in this browser, by run id. */
+function shelf(mode, act) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('pterion-compete', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('evidence');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('evidence', mode), ask = act(tx.objectStore('evidence'));
+      tx.oncomplete = () => { open.result.close(); resolve(ask.result); };
+      tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+
+/** One run with its evidence, which holds the recording (see film.js). */
+export async function load(id) {
+  if (!shared) {
+    const run = kept().find((r) => r.id === id);
+    const evidence = run && await shelf('readonly', (s) => s.get(id));
+    if (!evidence) throw new Error('it is not kept in this browser');
+    return { run, evidence };
+  }
+  const res = await fetch(`${SCORES}/runs/${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(res.status === 404 ? 'there is no such run' : `the leaderboard answered ${res.status}`);
+  const { run, evidence } = await res.json();
+  return { run, evidence: await unpack(evidence) };
 }
 
 const order = (a, b) => b.score - a.score || (a.outcome !== 'completed') - (b.outcome !== 'completed') || a.seconds - b.seconds;
@@ -28,7 +57,7 @@ export async function leaderboard(surgery, player = 'both') {
   }
   const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES })}`);
   if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
-  return (await res.json()).runs;
+  return (await res.json()).runs.map((r) => ({ ...r, film: true }));
 }
 
 /**
@@ -36,7 +65,7 @@ export async function leaderboard(surgery, player = 'both') {
  * it, so that a score can be checked or worked out again later. Returns the row as stored.
  */
 export async function submit(run, evidence) {
-  if (!shared) return keep(run);
+  if (!shared) return keep(run, evidence);
   const res = await fetch(`${SCORES}/runs`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...run, evidence: await pack(evidence) }),
@@ -49,6 +78,21 @@ export async function submit(run, evidence) {
 async function pack(value) {
   const zipped = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'));
   return base64(new Uint8Array(await new Response(zipped).arrayBuffer()));
+}
+const MOST = 64e6; // bytes a recording may unpack to: it comes from someone else
+async function unpack(text) {
+  const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MOST) { reader.cancel(); throw new Error('the recording is too large'); }
+    parts.push(value);
+  }
+  return JSON.parse(await new Blob(parts).text());
 }
 export function base64(bytes) {
   let s = '';

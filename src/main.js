@@ -487,7 +487,7 @@ gizmo.addEventListener('dragging-changed', (e) => {
   if (!e.value) foldPlaneIntoSliders();
 });
 
-new ResizeObserver(() => {
+function fitView() {
   const w = stage.clientWidth, h = stage.clientHeight;
   if (!w || !h) return;
   renderer.setSize(w, h, false);
@@ -500,7 +500,8 @@ new ResizeObserver(() => {
   camera.updateProjectionMatrix();
   controls.handleResize();
   requestRender();
-}).observe(stage);
+}
+new ResizeObserver(fitView).observe(stage);
 
 // ---------------------------------------------------------------- loading
 
@@ -749,6 +750,7 @@ function saveCuts() {
   if (state.compete) return; // a run's cuts are its own; the ones from training stay as they were saved
   clearTimeout(cutsTimer);
   cutsTimer = setTimeout(async () => {
+    if (state.compete) return; // a run began in the meantime and cleared them
     try {
       const snap = carve.snapshot();
       const store = await cutsStore('readwrite');
@@ -1730,7 +1732,7 @@ function finishStroke(drag) {
   const op = carve.end();
   pushCarveUndo(op, logStroke(drag, op, freed));
   syncCarve();
-  if (hooks.stroke) hooks.stroke();
+  if (hooks.stroke) hooks.stroke(op);
   return freed;
 }
 
@@ -1763,6 +1765,64 @@ function beginCompete(show = []) {
   syncCarve();
   refreshVisibility();
   log.clear();
+}
+
+/**
+ * A picture of the head as it would be with other cuts in it, leaving everything as it was.
+ * `cut(carve)` makes the cuts; `show` is as in beginCompete, `hide` is layers to leave out.
+ * Returns a canvas.
+ */
+function photograph({ show = [], hide = [], place, cut }, w, h) {
+  const kept = {
+    on: parts.map((p) => p.on), layers: { ...state.layers }, section: state.section.on, opacity: $('#bone-opacity').value,
+    selected: state.selected, compete: state.compete, cut: carve.snapshot(), events: log.events.slice(),
+    pos: camera.position.clone(), up: camera.up.clone(), target: controls.target.clone(), ratio: renderer.getPixelRatio(),
+  };
+  const opacity = (v) => { $('#bone-opacity').value = v; $('#bone-opacity').dispatchEvent(new Event('input')); };
+  const picture = document.createElement('canvas');
+  picture.width = w; picture.height = h;
+  state.compete = true; // nothing done here is to be saved
+  try {
+    setSelected(null);
+    setHovered(null);
+    if (kept.section) setSection(false);
+    opacity(1);
+    for (const p of parts) p.on = startsOn(p) || show.includes(p.name) || show.includes(`group:${p.group}`);
+    for (const k of Object.keys(state.layers)) state.layers[k] = !hide.includes(k);
+    refreshVisibility();
+    carve.clear(renderer);
+    cut(carve);
+    syncCarve();
+    place();
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    window.atlas.renderNow();
+    picture.getContext('2d').drawImage(canvas, 0, 0, w, h);
+  } finally {
+    renderer.setPixelRatio(kept.ratio);
+    parts.forEach((p, i) => { p.on = kept.on[i]; });
+    Object.assign(state.layers, kept.layers);
+    refreshVisibility();
+    carve.clear(renderer);
+    if (kept.cut) carve.restore(renderer, kept.cut);
+    opacity(kept.opacity);
+    syncCarve();
+    state.compete = false;
+    if (kept.section) setSection(true);
+    state.compete = kept.compete;
+    setSelected(kept.selected);
+    controls.target.copy(kept.target);
+    camera.position.copy(kept.pos);
+    camera.up.copy(kept.up);
+    camera.lookAt(kept.target);
+    fitView();
+    log.clear();
+    log.events.push(...kept.events);
+    if (log.onchange) log.onchange();
+  }
+  return picture;
 }
 
 function pushCarveUndo(op, event = null) {
@@ -2433,7 +2493,7 @@ ready.catch((err) => {
 // Handy when poking at the scene from the browser console.
 window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
-  ready, hooks, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
+  ready, hooks, photograph, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
   log, get grid() { return grid; }, throughAt, entryNear,
   renderNow() { if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },
   burrTarget, boneRunAt, softBarrier, toolRunAt,

@@ -6,7 +6,8 @@ SQLite database (`schema.sql`, Cloudflare D1). Until it is set up, and `SCORES` 
 
 ## Set it up
 
-Needs a Cloudflare account; the free plan is enough to begin with. Nothing to install: it can
+Needs a Cloudflare account. The free plan is enough to begin with: 100,000 requests a day and a
+500 MB database (December 2026). Nothing to install: it can
 all be done on dash.cloudflare.com. The names of the menus may have moved since this was written.
 
 1. **Database.** Storage & databases, D1, create a database called `pterion`. Open its console,
@@ -30,7 +31,7 @@ to `ORIGINS` in `worker.js`.
 | Table | What |
 | --- | --- |
 | `runs` | one row per finished run: surgery, human or agent, username, model, score, health, seconds, outcome, date |
-| `evidence` | the tool log and the bone that was removed, for each run |
+| `evidence` | the tool log and the bone each stroke removed, for each run: what a replay is played from |
 | `recent` | a hash of the address of whoever handed in a run, for one hour, to limit floods (30 an hour) |
 
 A username is free text and belongs to nobody: two people can use the same one. When there are
@@ -40,8 +41,9 @@ rows stay as they are.
 ## Scores are taken on trust
 
 The browser works out the score and sends it. The service refuses impossible values, but
-someone who knows how can send a made-up score. The evidence is there so that a doubtful one can
-be checked, and taken off the board in the D1 console:
+someone who knows how can send a made-up score. Anyone can watch a run, and the replay works the
+score out again and says if it is not the one handed in. A doubtful one can be taken off the
+board in the D1 console:
 
     UPDATE runs SET hidden = 1 WHERE id = '...';
 
