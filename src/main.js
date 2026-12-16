@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CarveVolume, injectCarve, wallMaterial, wallUniforms } from './carve.js';
+import { CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms } from './carve.js';
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { log } from './log.js';
@@ -87,11 +87,12 @@ let groups = [];
 let defaultOff = new Set();
 const modelBox = new THREE.Box3();
 let carve = null; // bone removed by the craniotome and burr (see carve.js)
+let torn = null;  // dura opened by the burr, on the same grid
 let grid = null;  // where the bone is, cell by cell (see bonegrid.js)
 let boneKey = ''; // the bones the grid was last built for
 let loaded = false;
 let barriers = []; // displayed dura, brain and ventricle parts: what stops a bone tool (see reachable)
-const hooks = { contact: null, stroke: null }; // what a scored run listens to (see src/compete/compete.js)
+const hooks = { contact: null, stroke: null, retract: null }; // what a scored run listens to (see src/compete/compete.js)
 let barrierShown = false; // whether any of them is dura or brain
 
 // ---------------------------------------------------------------- materials
@@ -217,6 +218,7 @@ function boneShader(shader) {
   injectMask(shader, this.userData.maskId || 0);
 }
 function carveShader(shader) { injectCarve(shader); }
+function duraShader(shader) { injectTorn(shader); injectMask(shader, this.userData.maskId || 0); }
 function litShader(shader) { injectCarve(shader); injectMask(shader, this.userData.maskId || 0); }
 for (const key of Object.keys(mats)) {
   if (THREADLIKE.has(key)) continue;
@@ -226,7 +228,10 @@ for (const key of Object.keys(mats)) {
 for (const key of ['bone', 'tooth']) {
   for (const m of Object.values(mats[key])) m.onBeforeCompile = key === 'bone' ? boneShader : litShader;
 }
-// Shadows have to respect removed bone too, or a craniotomy would let no light in.
+for (const m of Object.values(mats.dura)) m.onBeforeCompile = duraShader;
+// Shadows have to respect removed bone too, or a craniotomy would let no light in. The same for dura.
+const duraDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+duraDepthMat.onBeforeCompile = (shader) => injectTorn(shader);
 const boneDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 boneDepthMat.onBeforeCompile = carveShader;
 
@@ -322,7 +327,7 @@ for (const [key, order, color] of [
       stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
     }),
   );
-  cap.material.onBeforeCompile = key === 'bone' ? litShader : plainShader;
+  cap.material.onBeforeCompile = key === 'bone' ? litShader : key === 'dura' ? duraShader : plainShader;
   if (THREADLIKE.has(key)) cap.layers.set(VESSEL_LAYER);
   cap.receiveShadow = true;
   cap.renderOrder = order + 0.5;
@@ -393,6 +398,8 @@ function makeHighlight(order, color, maskId) {
   cap.material.color.set(color);
   cap.material.userData.maskId = maskId;
   cap.material.onBeforeCompile = litShader;
+  const boneCap = cap.material, duraCap = boneCap.clone();
+  duraCap.onBeforeCompile = duraShader;
   cap.receiveShadow = true;
   cap.onAfterRender = (r) => r.clearStencil();
   const line = new THREE.Mesh(new THREE.BufferGeometry(), hlLineMat);
@@ -402,7 +409,7 @@ function makeHighlight(order, color, maskId) {
   for (const m of [back, front, cap, line]) { m.visible = false; m.frustumCulled = false; m.raycast = () => {}; }
   scene.add(back, front, line);
   planeObj.add(cap);
-  return { back, front, cap, line, part: null };
+  return { back, front, cap, line, boneCap, duraCap, part: null };
 }
 const highlight = {
   selected: makeHighlight(4, 0xe9a23b, MASK.selected),
@@ -558,6 +565,7 @@ function addPart(meta, id, name, positions, indices) {
     mesh.add(s);
     return s;
   });
+  if (capKey === 'dura') mesh.customDepthMaterial = duraDepthMat;
   let carveMeshes = [];
   if (capKey === 'bone') {
     mesh.customDepthMaterial = boneDepthMat;
@@ -617,6 +625,7 @@ async function load() {
   const skull = new THREE.Box3();
   for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
   carve = new CarveVolume(skull);
+  torn = new CarveVolume(skull, { uniforms: Object.values(tornUniforms), solid: false });
   grid = new BoneGrid(carve);
   await loadOrbits();
   await loadCuts();
@@ -731,7 +740,7 @@ function removeParts(list) {
 // Bone cuts are kept in the browser (IndexedDB) so they are still there after a reload. Only
 // the cuts are kept: not the undo history, the view, or which structures are shown.
 // (the database keeps the app's first name, so cuts saved before the rename are still found)
-const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts';
+const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts', TORN_KEY = 'dura';
 function cutsStore(mode) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(CUTS_DB, 1);
@@ -752,21 +761,23 @@ function saveCuts() {
   cutsTimer = setTimeout(async () => {
     if (state.compete) return; // a run began in the meantime and cleared them
     try {
-      const snap = carve.snapshot();
+      const snaps = [[CUTS_KEY, carve.snapshot()], [TORN_KEY, torn.snapshot()]];
       const store = await cutsStore('readwrite');
-      if (snap) store.put(snap, CUTS_KEY); else store.delete(CUTS_KEY);
+      for (const [key, snap] of snaps) if (snap) store.put(snap, key); else store.delete(key);
     } catch (err) { console.warn('Cuts could not be saved', err); }
   }, 200);
 }
 async function loadCuts() {
   try {
     const store = await cutsStore('readonly');
-    const saved = await new Promise((resolve, reject) => {
-      const get = store.get(CUTS_KEY);
+    const read = (key) => new Promise((resolve, reject) => {
+      const get = store.get(key);
       get.onsuccess = () => resolve(get.result);
       get.onerror = () => reject(get.error);
     });
-    if (saved) carve.restore(renderer, saved);
+    const [cuts, holes] = await Promise.all([read(CUTS_KEY), read(TORN_KEY)]);
+    if (cuts) carve.restore(renderer, cuts);
+    if (holes) torn.restore(renderer, holes);
   } catch (err) { console.warn('Saved cuts could not be read', err); }
 }
 
@@ -778,7 +789,8 @@ function undoRemove() {
     for (const p of last) p.on = true;
     log.add('undo', { what: 'structures' });
   } else {
-    carve.undo(renderer, last.carve);
+    if (last.carve) carve.undo(renderer, last.carve);
+    if (last.torn) torn.undo(renderer, last.torn);
     if (last.event) last.event.undone = true;
     log.add('undo', { what: 'bone' });
     syncCarve();
@@ -793,14 +805,15 @@ function restoreAll() {
   for (const p of parts) p.on = startsOn(p);
   state.undo.length = 0;
   $('#btn-undo').disabled = true;
-  if (carve) { carve.clear(renderer); syncCarve(); saveCuts(); bonePutBack('all'); }
+  if (carve) { carve.clear(renderer); torn.clear(renderer); syncCarve(); saveCuts(); bonePutBack('all'); }
   refreshVisibility();
 }
 
-/** Put back all bone taken with the craniotome and burr. */
+/** Put back all bone taken with the craniotome and burr, and close the dura. */
 function restoreBone() {
   if (state.compete) return;
   carve.clear(renderer);
+  torn.clear(renderer);
   state.undo = state.undo.filter(Array.isArray);
   $('#btn-undo').disabled = !state.undo.length;
   syncCarve();
@@ -849,6 +862,7 @@ function pickAt(clientX, clientY) {
     const part = h.object.userData.part;
     if (isClipped(part) && clipPlane.distanceToPoint(h.point) < 0) continue; // cut away
     if (part.capKey === 'bone' && carve.removedAt(h.point)) continue; // drilled or lifted out
+    if (part.kind === 'dura' && torn.removedAt(h.point)) continue;    // opened
     if (ghostSkull && part.kind === 'bone') { bone = bone || part; continue; } // reach through a faded skull
     return part;
   }
@@ -1355,7 +1369,7 @@ function cutSegments(part) {
   const n = clipPlane.normal, c = clipPlane.constant;
   const dist = new Float32Array(pos.length / 3);
   for (let v = 0, i = 0; v < dist.length; v++, i += 3) dist[v] = n.x * pos[i] + n.y * pos[i + 1] + n.z * pos[i + 2] + c;
-  const out = [];
+  const out = [], gone = part.kind === 'dura' ? torn : carve;
   const pt = [0, 0, 0, 0, 0, 0];
   for (let t = 0; t < idx.length; t += 3) {
     let k = 0;
@@ -1368,7 +1382,7 @@ function cutSegments(part) {
       k++;
     }
     if (k < 2) continue;
-    if (carve.active && carve.sample((pt[0] + pt[3]) / 2, (pt[1] + pt[4]) / 2, (pt[2] + pt[5]) / 2) > 0.5) continue;
+    if (gone.active && gone.sample((pt[0] + pt[3]) / 2, (pt[1] + pt[4]) / 2, (pt[2] + pt[5]) / 2) > 0.5) continue;
     out.push(pt[0], pt[1], pt[2], pt[3], pt[4], pt[5]);
   }
   return out;
@@ -1379,6 +1393,7 @@ function setHighlight(h, part) {
   h.back.visible = h.front.visible = h.cap.visible = h.line.visible = show;
   if (!show) return;
   h.back.geometry = h.front.geometry = part.mesh.geometry;
+  h.cap.material = part.kind === 'dura' ? h.duraCap : h.boneCap;
   const seg = cutSegments(part);
   const count = seg.length / 6;
   const position = new Float32Array(count * 12), other = new Float32Array(count * 12);
@@ -1511,10 +1526,10 @@ function softBarrier(tMax) {
 }
 function crosses(list, tMax) {
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
-  const accept = state.section.on
-    ? (t) => clipPlane.distanceToPoint(vBar.copy(d).multiplyScalar(t).add(o)) >= 0 // not on the cut-away side
-    : null;
+  const there = (t) => !state.section.on || clipPlane.distanceToPoint(vBar.copy(d).multiplyScalar(t).add(o)) >= 0; // not on the cut-away side
+  const closed = (t) => !torn.removedAt(vBar.copy(d).multiplyScalar(t).add(o)) && there(t); // nor where the dura has been opened
   for (const p of list) {
+    const accept = p.kind === 'dura' && torn.active ? closed : state.section.on ? there : null;
     const g = p.mesh.geometry, sph = g.boundingSphere;
     const along = vBar.copy(sph.center).sub(o).dot(d);
     if (along - sph.radius > tMax || along + sph.radius < 0) continue;
@@ -1560,7 +1575,7 @@ function syncToolUI() {
   const hint = $('#tool-hint');
   hint.hidden = state.tool === 'pointer';
   hint.textContent = state.tool === 'burr'
-    ? 'Press and drag on bone to drill it away; hold still to go deeper. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone. Drag with two fingers to turn the head.'
+    ? 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone. Drag with two fingers to turn the head.'
     : state.advanced
       ? 'Start at a burr hole at least 1 cm wide, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round. Drag with two fingers to turn the head.'
       : 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone. Drag with two fingers to turn the head.';
@@ -1622,11 +1637,12 @@ stage.addEventListener('pointerdown', (e) => {
   controls.enabled = false;
   toolDrag = {
     tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
-    kerf, lifted: false, blocked: false, cutting: false, began: performance.now(), contacts: new Map(),
+    kerf, lifted: false, blocked: false, cutting: false, began: performance.now(), contacts: new Map(), giving: [], torn: 0,
   };
   pointer.x = e.clientX; pointer.y = e.clientY;
   if (state.tool === 'burr') {
     carve.begin();
+    torn.begin();
     toolDrag.cutting = true;
     burrAt(e.clientX, e.clientY);
     // Holding still keeps grinding: each tick takes the newly exposed surface down further.
@@ -1728,11 +1744,12 @@ function liftLoose() {
  * loose, then record the stroke. Returns the volume of bone that came loose, mm3.
  */
 function finishStroke(drag) {
+  duraGives(drag, true);
   const freed = liftLoose();
-  const op = carve.end();
-  pushCarveUndo(op, logStroke(drag, op, freed));
+  const op = carve.end(), holes = torn.end();
+  pushCarveUndo(op, logStroke(drag, op, freed), holes);
   syncCarve();
-  if (hooks.stroke) hooks.stroke(op);
+  if (hooks.stroke) hooks.stroke(op, holes);
   return freed;
 }
 
@@ -1762,6 +1779,7 @@ function beginCompete(show = []) {
   state.undo.length = 0;
   $('#btn-undo').disabled = true;
   carve.clear(renderer);
+  torn.clear(renderer);
   syncCarve();
   refreshVisibility();
   log.clear();
@@ -1825,9 +1843,9 @@ function photograph({ show = [], hide = [], place, cut }, w, h) {
   return picture;
 }
 
-function pushCarveUndo(op, event = null) {
-  if (!op || state.compete) return; // bone taken in a run stays taken
-  state.undo.push({ carve: op, event });
+function pushCarveUndo(op, event = null, holes = null) {
+  if ((!op && !holes) || state.compete) return; // bone taken in a run stays taken
+  state.undo.push({ carve: op, torn: holes, event });
   $('#btn-undo').disabled = false;
   saveCuts();
 }
@@ -1835,19 +1853,139 @@ function pushCarveUndo(op, event = null) {
 // ---- what a stroke did, for the log (see log.js)
 
 let softParts = null;
+const bvhOf = (p) => p.bvh || (p.bvh = new MeshBVH(p.mesh.geometry.attributes.position.array, p.mesh.geometry.index.array));
+
+// The dura is in the way of what lies under it. Taking the last of the bone off it does it no
+// harm: the ball rides with half its radius sunk in (see burrTarget), so it comes through that
+// far, and the dura gives a little. A ball pressed in further than that opens it, through its
+// whole thickness, over the width of the ball. It gives way DURA_HOLD after that, and until then,
+// and wherever it is still whole, nothing beneath it can be touched: first the dura goes, then
+// what it covered.
+const duraStands = (r) => Math.min(0.5 * r + 0.5, 0.9 * r); // mm
+const DURA_HOLD = 400;  // ms
+const DURA_THICK = 4;   // mm: the most that is looked through for the other face of the dura
+// In the wall of the dura or outside it, so it does not shield them: the venous sinuses and the meningeal vessels.
+const unshielded = (p) => p.group === 'Dural venous sinuses' || /mening/i.test(p.name);
+// Inside the dura by anatomy. Some of the vessels on the brain's surface come through the dura's in
+// this data, by up to a few millimetres, so for these the dura right over the spot counts too.
+const INSIDE = new Set(['Circle of Willis', 'Anterior cerebral artery', 'Middle cerebral artery', 'Posterior cerebral artery', 'Vertebrobasilar system', 'Cortical veins', 'Deep cerebral veins']);
+const inside = (p) => p.kind === 'brain' || p.kind === 'ventricle' || INSIDE.has(p.group);
+const DURA_OVER = 4; // mm
 /**
- * Note against the stroke every soft structure within r of c, displayed or not. The
- * craniotome's footplate runs between bone and dura, so for it the dura does not count.
+ * Dura that counts as being there. In training, dura that is switched off has been held back and
+ * is out of it altogether. In a run it is still there, but where it has been held back to
+ * reach the deep bone (hooks.retract) the burr does not open it (see heldBack).
  */
-function touch(drag, c, r, footplate = false) {
+const duraHere = () => softParts.filter((p) => p.kind === 'dura' && (state.compete || p.mesh.visible));
+
+const vSee = new THREE.Vector3(), vPole = new THREE.Vector3(), vHole = new THREE.Vector3();
+/** True if dura that has not been opened lies between two points. */
+function covered(dura, a, x, y, z) {
+  const d = vSee.set(x, y, z).sub(a), len = d.length();
+  if (len < 0.05) return false;
+  d.multiplyScalar(1 / len);
+  const { x: dx, y: dy, z: dz } = d;
+  const whole = torn.active ? (t) => torn.sample(a.x + dx * t, a.y + dy * t, a.z + dz * t) <= 0.5 : null;
+  return dura.some((p) => bvhOf(p).anyHit(a.x, a.y, a.z, dx, dy, dz, len - 0.02, whole));
+}
+
+/** True if the dura nearest to a spot, the vault's, has not been opened there. */
+function lidOn(dura, x, y, z) {
+  const p = dura.find((q) => q.name === 'Dura mater of the cranial vault');
+  return !!p && bvhOf(p).nearest(x, y, z, DURA_OVER) < DURA_OVER && !(torn.active && torn.sample(...p.bvh.at) > 0.5);
+}
+
+/** In a run: whether hidden dura counts as held back, because the stroke is in bone that is reached that way. */
+function heldBack() {
+  const bones = hooks.retract;
+  if (!bones || !bones.length) return false;
+  const took = carve.op && carve.op.box ? grid.removed(carve.op) : {};
+  const all = Object.values(took).reduce((a, v) => a + v, 0);
+  return bones.reduce((a, n) => a + (took[n] || 0), 0) >= all / 2;
+}
+
+/** The burr is in the dura at a point of `p`, found by its bvh: that much of it will give way. */
+function duraStrained(drag, p, c, r) {
+  const { bvh } = p, g = p.mesh.geometry, pos = g.attributes.position.array, idx = g.index.array, t3 = bvh.hit * 3;
+  const at = new THREE.Vector3(...bvh.at);
+  const corner = (k) => new THREE.Vector3().fromArray(pos, idx[t3 + k] * 3);
+  const a = corner(0), n = corner(1).sub(a).cross(corner(2).sub(a)).normalize();
+  // Right through, to the far face on whichever side that is, and as wide as the ball is there.
+  const off = vSee.copy(at).sub(c).dot(n);
+  const foot = new THREE.Vector3().copy(c).addScaledVector(n, off);
+  const through = (s) => {
+    const far = bvh.crossings(at.x, at.y, at.z, s * n.x, s * n.y, s * n.z, DURA_THICK).find((t) => t > 0.05);
+    return new THREE.Vector3().copy(foot).addScaledVector(n, s * (far === undefined ? 1.2 : far + 0.8));
+  };
+  const wide = Math.max(0.9, Math.sqrt(Math.max(0, r * r - off * off)));
+  drag.giving.push({ from: through(-1), to: through(1), r: wide, due: performance.now() + DURA_HOLD });
+}
+/** Whether a point is in dura that is about to give way. */
+function giving(drag, x, y, z) {
+  return drag.giving.some(({ from, to, r }) => {
+    const d = vHole.copy(to).sub(from), len = d.length();
+    d.multiplyScalar(1 / len);
+    const px = x - from.x, py = y - from.y, pz = z - from.z, t = px * d.x + py * d.y + pz * d.z;
+    return t > 0 && t < len && px * px + py * py + pz * pz - t * t < r * r;
+  });
+}
+
+/** Open the dura where its time has come (or wherever the burr has been in it, at the end of a stroke). */
+function duraGives(drag, all = false) {
+  if (!drag.giving || !drag.giving.length) return;
+  const now = performance.now(), due = drag.giving.filter((h) => all || h.due <= now);
+  if (!due.length) return;
+  drag.giving = drag.giving.filter((h) => !due.includes(h));
+  for (const { from, to, r } of due) {
+    // How much goes, from the triangles whose middles go. The dura has two faces: half of that.
+    const q = [0, 1, 2].map((k) => Math.min(from.getComponent(k), to.getComponent(k)) - r - 1)
+      .concat([0, 1, 2].map((k) => Math.max(from.getComponent(k), to.getComponent(k)) + r + 1));
+    const whole = [];
+    for (const p of softParts) {
+      if (p.kind !== 'dura') continue;
+      const pos = p.mesh.geometry.attributes.position.array, idx = p.mesh.geometry.index.array;
+      bvhOf(p).inBox(q, (t) => {
+        const [a, b, c] = [0, 1, 2].map((k) => new THREE.Vector3().fromArray(pos, idx[3 * t + k] * 3));
+        const mid = new THREE.Vector3().add(a).add(b).add(c).multiplyScalar(1 / 3);
+        if (!torn.removedAt(mid)) whole.push([mid, b.sub(a).cross(c.sub(a)).length() / 2]);
+      });
+    }
+    torn.disc(renderer, from, to, r);
+    for (const [mid, area] of whole) if (torn.removedAt(mid)) drag.torn += area / 2;
+  }
+  hlDirty = true;
+  requestRender();
+  if (hooks.contact) hooks.contact(drag);
+}
+
+/**
+ * Note against the stroke every soft structure within r of c, displayed or not, that the dura
+ * does not cover. The craniotome's footplate runs between bone and dura, so for it the dura
+ * itself does not count. `dir` is the way the tool points.
+ */
+function touch(drag, c, r, dir, footplate = false) {
   if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  const dura = duraHere();
+  // A ball that has sunk past the dura before it gave way has not got at what is below it yet. And
+  // where the dura lies hard against the bone, or in it, the footplate is outside it all the same.
+  const under = covered(dura, vPole.copy(dir).multiplyScalar(footplate ? -FOOT_BACK : -r).add(c), c.x, c.y, c.z);
+  const inView = (x, y, z) => !covered(dura, c, x, y, z);
+  const bare = (x, y, z) => !lidOn(dura, x, y, z) && inView(x, y, z);
+  const whole = (x, y, z) => !(torn.active && torn.sample(x, y, z) > 0.5) && !giving(drag, x, y, z);
   for (const p of softParts) {
-    if (footplate && p.kind === 'dura') continue;
+    const isDura = p.kind === 'dura';
+    if (isDura && (footplate || !dura.includes(p))) continue;
+    const shielded = !isDura && !unshielded(p), reached = inside(p) ? bare : inView;
+    if (shielded && under) continue;
     const g = p.mesh.geometry, s = g.boundingSphere, reach = s.radius + r;
     if (s.center.distanceToSquared(c) > reach * reach) continue;
-    if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
-    const dist = p.bvh.nearest(c.x, c.y, c.z, r);
+    let dist = bvhOf(p).nearest(c.x, c.y, c.z, r);
     if (dist >= r) continue;
+    if (isDura ? !whole(...p.bvh.at) : shielded && !reached(...p.bvh.at)) {
+      dist = p.bvh.nearest(c.x, c.y, c.z, r, isDura ? whole : reached);
+      if (dist >= r) continue;
+    }
+    if (isDura && r - dist > duraStands(r) && (p.mesh.visible || !heldBack())) duraStrained(drag, p, c, r);
     let hit = drag.contacts.get(p);
     if (!hit) drag.contacts.set(p, hit = { depth: 0, samples: 0, shown: false });
     hit.depth = Math.max(hit.depth, r - dist);
@@ -1868,6 +2006,7 @@ function logStroke(drag, op, freed = 0) {
   if (drag.tool === 'burr') e.size = state.burrRadius * 2;
   e.removed = removed;
   e.contacts = contacts;
+  if (drag.torn) e.torn = Math.round(drag.torn * 10) / 10; // mm2 of dura opened
   if (freed) e.freed = freed;
   if (drag.blocked) e.blocked = true; // the craniotome met bone too thick for it
   return log.add('stroke', e);
@@ -1942,6 +2081,7 @@ function burrTarget(clientX, clientY, drag) {
 /** Grind at the cursor. */
 function burrAt(clientX, clientY) {
   const drag = toolDrag, r = state.burrRadius;
+  duraGives(drag);
   let hit = burrTarget(clientX, clientY, drag);
   showBurrRing(hit && { tIn: hit.t });
   if (!hit) { drag.last = null; drag.push = 0; return; }
@@ -1959,12 +2099,12 @@ function burrAt(clientX, clientY) {
     if (gap < 4 * r) { // fill in between samples so a fast drag leaves a groove, not dots
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
         carve.sphere(renderer, vRun.lerpVectors(last, c, k / n), r);
-        touch(drag, vRun, r);
+        touch(drag, vRun, r, vRayD);
       }
     }
   }
   carve.sphere(renderer, c, r);
-  touch(drag, c, r);
+  touch(drag, c, r, vRayD);
   drag.last = c;
   if (!carveClear.visible) syncCarve();
   requestRender();
@@ -1977,6 +2117,7 @@ function drawLasso() {
 
 const CRANIOTOME_DEPTH = 10; // mm of bone, along the line of sight
 const FOOT = 1;              // mm: half the thickness of the footplate that runs under the bone ahead of the blade
+const FOOT_BACK = 4;         // mm back from it that is sure to be in the bone or outside it
 
 /** Remove the bone under a loop of screen points [clientX, clientY]. Returns true if any went. */
 function craniotomy(pts, drag = { tool: 'craniotome', began: performance.now(), contacts: new Map() }) {
@@ -1988,7 +2129,8 @@ function craniotomy(pts, drag = { tool: 'craniotome', began: performance.now(), 
   for (let i = 0, stride = Math.max(1, Math.floor(pts.length / 60)); i < pts.length; i += stride) {
     const run = toolRunAt(pts[i][0], pts[i][1]);
     if (!run || run.tOut - run.tIn > CRANIOTOME_DEPTH - 2) continue;
-    feet.push(new THREE.Vector3().copy(raycaster.ray.direction).multiplyScalar(run.tOut + FOOT).add(raycaster.ray.origin));
+    const dir = raycaster.ray.direction.clone();
+    feet.push([new THREE.Vector3().copy(dir).multiplyScalar(run.tOut + FOOT).add(raycaster.ray.origin), dir]);
   }
   const r = canvas.getBoundingClientRect();
   camera.updateMatrixWorld();
@@ -2012,7 +2154,7 @@ function craniotomy(pts, drag = { tool: 'craniotome', began: performance.now(), 
   carve.prism(renderer, camera, loop, depthAt);
   const freed = liftLoose();
   const op = carve.end();
-  if (op) for (const f of feet) touch(drag, f, FOOT, true);
+  if (op) for (const [at, dir] of feet) touch(drag, at, FOOT, dir, true);
   pushCarveUndo(op, op && logStroke(drag, op, freed));
   syncCarve();
   return !!op;
@@ -2245,7 +2387,7 @@ function kerfAt(clientX, clientY) {
   } else {
     carve.capsule(renderer, a, b, KERF / 2);
   }
-  touch(drag, vKerfA.copy(d).multiplyScalar(run.tOut + FOOT).add(o), FOOT, true);
+  touch(drag, vKerfA.copy(d).multiplyScalar(run.tOut + FOOT).add(o), FOOT, d, true);
   drag.last = { a, b };
   drag.depth = run.tIn;
   if (!carveClear.visible) syncCarve();
@@ -2392,6 +2534,7 @@ function syncLogUI() {
   const classes = ['dura', 'brain', 'vessels', 'nerves'].filter((k) => s[k].strokes)
     .map((k) => `${k} ${s[k].strokes} (${s[k].deepest.toFixed(1)} mm)`);
   $('#log-out').textContent = `Last stroke: ${volumeText(took)} of bone`
+    + (last.torn ? `; opened ${Math.round(last.torn)} mm² of dura` : '')
     + (last.freed >= 50 ? `, ${volumeText(last.freed)} came free` : '') // crumbs go unmentioned
     + (last.blocked ? ', stopped by thick bone' : '')
     + (seen.length ? `; reached ${seen.join(', ')}.` : '; nothing touched.')
@@ -2494,7 +2637,10 @@ ready.catch((err) => {
 window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
   ready, hooks, photograph, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
+  get torn() { return torn; },
   log, get grid() { return grid; }, throughAt, entryNear,
+  /** What a burr of radius r at `at`, pointing along `dir`, would touch as things stand. */
+  touching(at, r, dir) { const d = { contacts: new Map(), giving: [], torn: 0 }; touch(d, at, r, dir); return d.contacts; },
   renderNow() { if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },
   burrTarget, boneRunAt, softBarrier, toolRunAt,
   get flying() { return !!anim; },

@@ -13,6 +13,7 @@ export class MeshBVH {
   constructor(pos, idx) {
     const n = idx.length / 3;
     this.pos = pos;
+    this.stack = new Int32Array(256);
     this.idx = idx;
     const tri = this.tri = new Uint32Array(n);
     const cen = new Float32Array(n * 3);
@@ -113,6 +114,17 @@ export class MeshBVH {
     return false;
   }
 
+  /** Calls back with the number of every triangle in a leaf that meets the box [x0, y0, z0, x1, y1, z1]. */
+  inBox(q, each) {
+    const { tri, box, first, count } = this, stack = [0];
+    while (stack.length) {
+      const node = stack.pop(), b = node * 6;
+      if (box[b] > q[3] || box[b + 1] > q[4] || box[b + 2] > q[5] || box[b + 3] < q[0] || box[b + 4] < q[1] || box[b + 5] < q[2]) continue;
+      if (!count[node]) { stack.push(first[node], first[node] + 1); continue; }
+      for (let i = first[node], e = i + count[node]; i < e; i++) each(tri[i]);
+    }
+  }
+
   /**
    * Every crossing of the ray with the mesh, as sorted distances. Used to tell which stretches
    * of a line lie inside a closed mesh (between an odd crossing and the next).
@@ -123,11 +135,15 @@ export class MeshBVH {
     return out.sort((a, b) => a - b);
   }
 
-  /** Distance from a point to the nearest part of the mesh, or Infinity if that is `r` or more. */
-  nearest(cx, cy, cz, r) {
+  /**
+   * Distance from a point to the nearest part of the mesh, or Infinity if that is `r` or more.
+   * With `accept(x, y, z)`, the nearest part it is true of, to within half a triangle's side.
+   * The point found is left in `this.at`, and its triangle in `this.hit`.
+   */
+  nearest(cx, cy, cz, r, accept) {
     const { pos, idx, tri, box, first, count } = this;
     let best = r * r;
-    const stack = STACK;
+    const stack = this.stack; // its own, because accept may ask other meshes things
     let top = 0;
     stack[top++] = 0;
     while (top) {
@@ -140,32 +156,46 @@ export class MeshBVH {
       if (c === 0) { stack[top++] = first[node]; stack[top++] = first[node] + 1; continue; }
       for (let i = first[node], e = i + c; i < e; i++) {
         const t3 = tri[i] * 3;
-        const d2 = triDist2(cx, cy, cz, pos, idx[t3] * 3, idx[t3 + 1] * 3, idx[t3 + 2] * 3);
-        if (d2 < best) best = d2;
+        const i0 = idx[t3] * 3, i1 = idx[t3 + 1] * 3, i2 = idx[t3 + 2] * 3;
+        const d2 = triDist2(cx, cy, cz, pos, i0, i1, i2);
+        if (!(d2 < best)) continue;
+        const x = cx - FOOT[0], y = cy - FOOT[1], z = cz - FOOT[2];
+        if (!accept || accept(x, y, z)) { best = d2; this.hit = tri[i]; this.at = [x, y, z]; continue; }
+        // The nearest point will not do, but another part of the triangle may: try its corners and sides.
+        for (const [a, b] of [[i0, i0], [i1, i1], [i2, i2], [i0, i1], [i1, i2], [i2, i0]]) {
+          const px = (pos[a] + pos[b]) / 2, py = (pos[a + 1] + pos[b + 1]) / 2, pz = (pos[a + 2] + pos[b + 2]) / 2;
+          const e2 = (px - cx) ** 2 + (py - cy) ** 2 + (pz - cz) ** 2;
+          if (e2 < best && accept(px, py, pz)) { best = e2; this.hit = tri[i]; this.at = [px, py, pz]; }
+        }
       }
     }
     return best < r * r ? Math.sqrt(best) : Infinity;
   }
 }
 
-/** Squared distance from a point to triangle abc (offsets into pos), by the region of the triangle nearest to it. */
+const FOOT = [0, 0, 0];
+const far2 = (x, y, z) => { FOOT[0] = x; FOOT[1] = y; FOOT[2] = z; return x * x + y * y + z * z; };
+/**
+ * Squared distance from a point to triangle abc (offsets into pos), by the region of the triangle
+ * nearest to it. The way from that nearest place to the point is left in FOOT.
+ */
 function triDist2(px, py, pz, pos, a, b, c) {
   const ax = pos[a], ay = pos[a + 1], az = pos[a + 2];
   const abx = pos[b] - ax, aby = pos[b + 1] - ay, abz = pos[b + 2] - az;
   const acx = pos[c] - ax, acy = pos[c + 1] - ay, acz = pos[c + 2] - az;
   const apx = px - ax, apy = py - ay, apz = pz - az;
   const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
-  if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz;            // corner a
+  if (d1 <= 0 && d2 <= 0) return far2(apx, apy, apz);            // corner a
   const bpx = apx - abx, bpy = apy - aby, bpz = apz - abz;
   const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz;            // corner b
+  if (d3 >= 0 && d4 <= d3) return far2(bpx, bpy, bpz);            // corner b
   let v, w;
   const vc = d1 * d4 - d3 * d2;
   if (vc <= 0 && d1 >= 0 && d3 <= 0) { v = d1 / (d1 - d3); w = 0; }             // edge ab
   else {
     const cpx = apx - acx, cpy = apy - acy, cpz = apz - acz;
     const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
-    if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz;          // corner c
+    if (d6 >= 0 && d5 <= d6) return far2(cpx, cpy, cpz);          // corner c
     const vb = d5 * d2 - d1 * d6;
     if (vb <= 0 && d2 >= 0 && d6 <= 0) { v = 0; w = d2 / (d2 - d6); }           // edge ac
     else {
@@ -179,7 +209,7 @@ function triDist2(px, py, pz, pos, a, b, c) {
     }
   }
   const rx = apx - v * abx - w * acx, ry = apy - v * aby - w * acy, rz = apz - v * abz - w * acz;
-  return rx * rx + ry * ry + rz * rz;
+  return far2(rx, ry, rz);
 }
 
 const STACK = new Int32Array(256);

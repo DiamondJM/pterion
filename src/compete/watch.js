@@ -63,14 +63,16 @@ function stand() {
 /** Show the head after the first `k` strokes. */
 function go(k) {
   k = Math.max(0, Math.min(w.steps.length, k));
-  const { carve, renderer } = atlas;
-  if (k < w.k || k === 0) { carve.clear(renderer); w.k = 0; }
-  apply(carve, renderer, w.steps.slice(w.k, k).map((s) => s.cut));
+  const { carve, torn, renderer } = atlas;
+  if (k < w.k || k === 0) { carve.clear(renderer); torn.clear(renderer); w.k = 0; }
+  const now = w.steps.slice(w.k, k);
+  apply(carve, renderer, now.map((s) => s.cut));
+  apply(torn, renderer, now.map((s) => s.dura));
   w.k = k;
   atlas.syncCarve();
   if (w.follow) stand();
   const last = k === w.steps.length, n = k ? w.steps[k - 1].n : 0;
-  const harm = damage(w.op, w.strokes.slice(0, n)), stray = strayBone(w.op, carve, atlas.grid);
+  const harm = damage(w.op, w.strokes.slice(0, n), w.run.rules), stray = strayBone(w.op, carve, atlas.grid);
   const at = last ? w.run.seconds : k ? w.steps[k - 1].t : 0;
   let said = '';
   if (last) {

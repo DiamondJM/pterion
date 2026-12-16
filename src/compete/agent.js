@@ -59,6 +59,7 @@ function brief(e) {
   if (e.size) out.burr_mm = e.size;
   out.bone_mm3 = e.removed;
   if (e.freed) out.came_free_mm3 = e.freed;
+  if (e.torn) out.dura_opened_mm2 = e.torn;
   if (e.blocked) out.stopped_by_thick_bone = true;
   out.touched = e.contacts.map((c) => ({ name: c.name, kind: c.kind, depth_mm: c.depth, displayed: c.shown }));
   return out;

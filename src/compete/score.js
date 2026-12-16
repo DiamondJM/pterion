@@ -8,12 +8,14 @@
 // safety. Time is taken off at the end, far more of it than in the arena. If any of it changes, raise RULES: a leaderboard only
 // compares runs scored under the same rules.
 
-export const RULES = 2;       // 2: time costs from the start, and more (2026-12-15)
+// 2: time costs from the start, and more (2026-12-15). 3: dura opens, and covers what is under it until then (2026-12-16)
+export const RULES = 3;
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
 const SAFETY = 40;            // points for doing no harm; the health bar is this, as a percentage
 const EARNED_AT = 45;         // bony work at which all of the safety counts: an untouched skull scores nothing
 const GRAZE = 1;              // mm a burr coming through the inner table may reach for nothing
+const DURA_HOLE = 2, DURA_PER_CM2 = 2; // for opening the dura at all, and for how much of it
 const CRITICAL_BURR = 1;      // mm of burr in the carotid, vertebral or basilar artery that ends the run
 const CRITICAL_FOOT = 0.5;    // the same for the craniotome's footplate, which is 1 mm thick either way
 const STRAY_FREE = 1.5, STRAY_PER_CM3 = 2, STRAY_CAP = 20;
@@ -71,11 +73,13 @@ function linesOf(cells, d, nx, ny) {
 
 /**
  * What the tools have harmed. `strokes` are the log's stroke events (and, while one is under
- * way, a stand-in for it): { tool, removed, contacts: [{ name, kind, group, depth, shown }] }.
+ * way, a stand-in for it): { tool, removed, torn, contacts: [{ name, kind, group, depth, shown }] }.
+ * What lay under dura that was still whole is not among the contacts (see touch in main.js).
  * Returns { lost, items, critical }: points lost under each heading, what they were lost for
- * (worst first), and the great artery that was opened, if one was.
+ * (worst first), and the great artery that was opened, if one was. Runs from before rule 3 are
+ * charged for dura as they were then: by how deep the burr went.
  */
-export function damage(op, strokes) {
+export function damage(op, strokes, rules = RULES) {
   const dura = { deep: 0, sum: 0, strokes: 0 };
   const seen = new Map(); // structure -> how it was reached
   let critical = null;
@@ -120,7 +124,9 @@ export function damage(op, strokes) {
     lost[heading] += points;
     items.push({ heading, name, depth: deep, points });
   };
-  charge('dura', 1.5 * Math.max(0, dura.deep - 1) + 0.3 * Math.max(0, dura.sum - dura.strokes), 'Dura', dura.deep);
+  const cm2 = strokes.reduce((a, e) => a + (Number(e.torn) || 0), 0) / 100;
+  if (rules >= 3) charge('dura', cm2 > 0 ? DURA_HOLE + DURA_PER_CM2 * cm2 : 0, `Dura opened, ${cm2 < 0.1 ? 'under 0.1' : cm2.toFixed(1)} cm²`);
+  else charge('dura', 1.5 * Math.max(0, dura.deep - 1) + 0.3 * Math.max(0, dura.sum - dura.strokes), 'Dura', dura.deep);
   for (const h of seen.values()) {
     if (h.how === 'brain' || h.how === 'stem') {
       charge('brain', (h.how === 'stem' ? 2 : 1) * (h.burr ? 3 * h.deep + 0.5 * h.sum : 0.75 * h.deep + 0.1 * h.sum), h.name, h.deep);
@@ -197,7 +203,7 @@ function opened(op, carve) {
 const round = (v, n = 1) => Math.round(v * 10 ** n) / 10 ** n;
 
 /** Score a run. `outcome` is 'completed' or 'critical'; only a completed run scores. */
-export function evaluate(op, { carve, grid, strokes, seconds, outcome }) {
+export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = RULES }) {
   if (carve.nx !== op.grid.size[0] || carve.ny !== op.grid.size[1] || carve.nz !== op.grid.size[2]) {
     throw new Error('The scoring data was made for another version of the atlas: run tools/build_compete.py');
   }
@@ -212,7 +218,7 @@ export function evaluate(op, { carve, grid, strokes, seconds, outcome }) {
   const flapCm3 = Math.max(0, ...strokes.map((e) => e.freed || 0)) / 1000;
   const flap = op.flap.points * Math.min(1, flapCm3 / op.flap.full_cm3) * Math.min(1, 2 * fromZones / zonePoints);
   const bony = fromZones + flap;
-  const harm = damage(op, strokes), stray = strayBone(op, carve, grid);
+  const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid);
   const health = healthOf(harm, stray);
   const safety = SAFETY * health / 100 * Math.min(1, bony / EARNED_AT);
   const time = TIME_PER_MIN * seconds / 60;

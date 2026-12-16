@@ -1,6 +1,7 @@
 // A run as it can be played back: for each stroke, the cells of the bone grid it changed and
 // where the surgeon was looking from. It is bone, not pictures, so a run of a hundred strokes is
 // small, whoever watches can turn the head, and nothing can be shown that is not this head.
+// Dura that was opened is kept the same way.
 //
 // A stroke's cells are runs along x: the first cell's number (4 bytes, low first), how many
 // there are (1 byte), and their new values.
@@ -66,7 +67,7 @@ export function read(evidence, carve) {
     || !f.grid.min.every((v, i) => Math.abs(v - carve.min.getComponent(i)) < 1e-3)) throw new Error('it was recorded on another version of the atlas');
   const strokes = (Array.isArray(evidence.events) ? evidence.events : []).filter((e) => e && e.type === 'stroke' && Array.isArray(e.contacts));
   const steps = f.steps.slice(0, 5000).map((s) => ({
-    t: Math.max(0, Number(s.t) || 0), n: Number(s.n) || 0, cut: decode(String(s.cut || '')),
+    t: Math.max(0, Number(s.t) || 0), n: Number(s.n) || 0, cut: decode(String(s.cut || '')), dura: decode(String(s.dura || '')),
     layers: Array.isArray(s.layers) ? s.layers : null,
     view: Array.isArray(s.view) && s.view.length === 9 && s.view.every((v) => Number.isFinite(v) && Math.abs(v) < 5000) ? s.view : null,
   }));

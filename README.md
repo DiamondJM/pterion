@@ -93,6 +93,15 @@ Holding the burr still takes it steadily deeper. It stops when it breaks through
 hole or over dura it works on the rim if the ball touches it. The smallest burrs are about the
 size of the 0.8 mm grid the cuts are stored in, so they always take at least 0.9 mm at a touch.
 
+The burr can open the dura. Taking the last of the bone off it does it no harm: the ball rides with
+half its radius sunk into what it cuts, so it always comes through a little, and the dura gives.
+Pressed in more than half a millimetre further than that (`duraStands` in `src/main.js`: 2 mm for
+a 6 mm burr, 3 mm for a 10 mm one), it opens the dura right through, as wide as the ball is there,
+0.4 seconds later or when the stroke ends. Bare dura with no bone beside it is never drilled,
+however long the burr is held over it. The holes are kept in a second voxel volume and are undone,
+saved and put back with the bone. Dura whose layer is off has been held back and is not opened. The
+craniotome does not open dura.
+
 If the files change while the page is open (after an update), a note at the bottom offers a
 reload.
 
@@ -148,7 +157,12 @@ Every stroke of a bone tool is recorded: the tool, how long it took, the bone re
 bone), any bone that came free, whether thick bone stopped the craniotome (`blocked`), and every soft structure the tool touched, with how far into
 the tool it reached (mm, at most the tool's radius). The burr is tested as its ball; the
 craniotome as a footplate 2 mm thick running just under the inner table, for which the dura
-does not count. Structures that are not displayed are tested too and marked `shown: false`, so a
+does not count. Dura covers what is under it: a structure is touched only if nothing but open space
+or opened dura lies between it and the tool, and for the brain and the vessels on it the dura
+right over the spot has to be open as well, because some of those vessels come through the dura's
+surface in this data (`touch`). The venous sinuses and meningeal vessels are in or outside the
+dura and are not covered. `torn` is how much dura the stroke opened, in mm². In training, dura that
+is not displayed covers nothing. Structures that are not displayed are tested too and marked `shown: false`, so a
 vessel can be scored without being visible. That includes scalp vessels and nerves outside the
 skull, which a burr on the outer table will touch; filter them by name or `group` when scoring.
 Strokes refused in advanced mode, undos, restores and changes to what is displayed are recorded
@@ -187,6 +201,8 @@ lateral. Each has its own leaderboard, for humans, agents or both.
 - 60 points are for the bony work and 40 for doing no harm. The 40 are the health bar. At zero
   the run goes on, for the bony work alone. Time costs 5 points a minute
   from the first second.
+- Drilling bone off the dura costs nothing. Opening the dura costs 2 points and 2 more for each
+  square centimetre, at most 8, and only where it is open can what it covered be harmed.
 - A tool 1 mm into an internal carotid, a vertebral or the basilar artery ends the run with
   "Critical bleeding encountered" and no score.
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
@@ -254,7 +270,8 @@ Things to know about the data:
 - Brain, ventricles and nerves are modelled on both sides in the dataset and are not mirrored.
   The left half of the tentorium is a mirror of the right; the dataset has no left half.
 - The dura is three pieces: the lining of the cranial vault, the falx and the tentorium. The
-  dataset has no arachnoid or pia, and no skull-base dura.
+  dataset has no arachnoid or pia, and no skull-base dura. Nor is there any below the foramen
+  magnum, so the cord and medulla at C1 are bare to the tools.
 - The gyri are solid blocks that include their own white matter, so on a cut the cortex is not
   a thin ribbon, and there are gaps between neighbouring pieces where you see the surface
   behind the cut.

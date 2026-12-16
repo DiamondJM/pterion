@@ -7,12 +7,13 @@
 // Events, oldest first. `t` is seconds since the page loaded.
 //   stroke      tool, size (burr, mm), advanced, ms, removed { bone: mm3 }, contacts [...],
 //               freed (mm3 of bone that came loose, advanced mode), blocked (the advanced
-//               craniotome met bone too thick for it), undone (set later by an undo)
+//               craniotome met bone too thick for it), torn (mm2 of dura opened), undone (set later by an undo)
 //   refused     tool, reason: a stroke the tool would not start
 //   undo        what: 'bone' or 'structures'
 //   restore     what: 'bone' or 'all'
 //   visibility  shown [...names], hidden [...names]
 //   mode        advanced: true or false
+// Structures under dura that is whole are not touched, so they are not listed.
 // A contact is { name, kind, group, depth, samples, shown }: depth is the most the tool
 // overlapped the structure, in mm (never more than the tool's radius), samples how many
 // positions of the tool touched it, shown whether the structure was displayed at the time.

@@ -259,7 +259,8 @@ export async function start({ surgery, player, username, model = null }) {
   history.pushState(null, '', location.search + RUNNING);
   $('#hud-finish').disabled = $('#hud-leave').disabled = false;
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
-  atlas.hooks.stroke = (op_) => { record(op_); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
+  atlas.hooks.retract = op.retract;
+  atlas.hooks.stroke = (op_, holes) => { record(op_, holes); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
   weigh();
   tick();
   clearInterval(run.timer);
@@ -267,11 +268,11 @@ export async function start({ surgery, player, username, model = null }) {
   return run;
 }
 
-/** Keep a stroke for the replay (see film.js): the bone it took, and what the surgeon was looking at. */
-function record(cut) {
-  const { camera, controls, state, carve } = atlas, round = (v) => Math.round(v * 1000) / 1000;
+/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, and what the surgeon was looking at. */
+function record(cut, holes) {
+  const { camera, controls, state, carve, torn } = atlas, round = (v) => Math.round(v * 1000) / 1000;
   run.film.push({
-    t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(carve, cut),
+    t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(carve, cut), ...(holes ? { dura: encode(torn, holes) } : {}),
     view: [...camera.position.toArray(), ...camera.up.toArray(), ...controls.target.toArray()].map(round),
     layers: LAYERS.filter((l) => state.layers[l]),
   });
@@ -297,14 +298,14 @@ function watch() {
   waiting = setTimeout(() => { waiting = 0; if (active()) weigh(); }, 60);
 }
 
-const known = (h) => (h.heading === 'stray' ? 'stray' : h.name); // stray bone's name carries its volume
+const known = (h) => (h.heading === 'stray' || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
 
 /** Add up the harm done so far, show it, and end the run if it is too much. */
 function weigh() {
   const all = strokes();
   if (run.drag) {
     all.push({
-      tool: run.drag.tool, removed: {},
+      tool: run.drag.tool, removed: {}, torn: run.drag.torn,
       contacts: [...run.drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown })),
     });
   }
@@ -393,7 +394,7 @@ export function end(outcome) {
   r.done = new Promise((resolve) => { setTimeout(resolve, 0); }).then(async () => {
     atlas.hooks.stroke = record;
     atlas.endStroke();
-    atlas.hooks.stroke = null;
+    atlas.hooks.stroke = atlas.hooks.retract = null;
     atlas.setTool('pointer');
     const all = strokes();
     // The last moments of a stroke can do more harm than was weighed while it was on.

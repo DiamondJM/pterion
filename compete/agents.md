@@ -92,7 +92,11 @@ A run has at most 600 actions. 100 to 150 is plenty.
 stops when it breaks through into a space; press again to go on with the bone behind. A burr
 held still sinks until the middle of the ball is level with the inner surface of the bone, so a
 10 mm burr held too long goes 5 mm into what lies beneath. Use short presses near dura, and
-smaller burrs near anything that matters. Dura and brain that are shown and lie in front of bone
+smaller burrs near anything that matters. The dura stands up to a burr that comes through the
+last of the bone, to half the burr's radius and half a millimetre more (3 mm for a 10 mm burr,
+2 mm for a 6 mm one). Further in, it opens over the width of the ball, 0.4 seconds later or when
+you let go, and `dura_opened_mm2` in the report says how much went. Brain and the vessels on it
+cannot be harmed through dura that is whole, only where it is open. Dura and brain that are shown and lie in front of bone
 stop the burr; hide the layer to reach the bone behind, as if it were retracted.
 
 **Craniotome.** It cuts a line 2.4 mm wide right through the bone along the path you drag.
@@ -121,7 +125,7 @@ does not end the run, but then only the bony work still counts.
 
 | Harm | Points of the 40 |
 | --- | --- |
-| Dura, by the burr | first millimetre free, then 1.5 a millimetre and more for repeated contact; at most 8 |
+| Dura, opened by the burr | 2 for opening it at all, and 2 a square centimetre; at most 8. Touching it costs nothing |
 | Brain | 3 a millimetre and more for repeated contact; double for the brainstem and spinal cord; at most 30 |
 | Large vessels, dural sinuses, cranial nerves | 3 for touching one, and 4 a millimetre |
 | Small vessels | first millimetre free, then 1.5 a millimetre |
@@ -129,9 +133,11 @@ does not end the run, but then only the bony work still counts.
 | Bone taken outside the field | the first 1.5 cm³ is free, then 2 a cm³; at most 20 |
 
 Structures count whether they are shown or hidden. The one exception: dura that you have hidden
-is taken as retracted while you drill the sphenoid or, in an orbitozygomatic, the zygoma.
-The craniotome's footplate runs between bone and dura, so it does not harm the vessels beneath
-the dura that it passes over. It does harm a dural sinus or an artery outside the dura.
+is taken as retracted while you drill the sphenoid or, in an orbitozygomatic, the zygoma: the
+burr does not open it there, and it still covers what is under it. The far lateral has no dura
+over the vertebral artery outside the skull, or over the cord and medulla at C1: both are bare.
+The craniotome's footplate runs between bone and dura, so it harms neither the dura nor, where
+the dura is whole, what is beneath it. It does harm a dural sinus or an artery outside the dura.
 
 **Critical bleeding.** Put the burr 1 mm into an internal carotid, a vertebral or the basilar
 artery, or the footplate half a millimetre into one outside the dura, and the run ends there

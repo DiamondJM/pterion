@@ -42,9 +42,41 @@ export function injectCarve(shader) {
       '#include <clipping_planes_fragment>\nif (uCarveOn > 0.5 && carveAt(vCarvePos) > 0.5) discard;');
 }
 
+// Dura that a burr has opened is kept the same way, in a second volume on the same grid.
+export const tornUniforms = {
+  uTornTex: { value: null },
+  uTornMin: { value: new THREE.Vector3() },
+  uTornInv: { value: new THREE.Vector3(1, 1, 1) },
+  uTornOn: { value: 0 },
+};
+
+/** Make a built-in material drop fragments of dura that is gone, and redden the edge that is left. */
+export function injectTorn(shader) {
+  Object.assign(shader.uniforms, tornUniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vTornPos;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvTornPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>
+varying vec3 vTornPos;
+uniform highp sampler3D uTornTex;
+uniform vec3 uTornMin;
+uniform vec3 uTornInv;
+uniform float uTornOn;`)
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+float torn = uTornOn > 0.5 ? texture(uTornTex, (vTornPos - uTornMin) * uTornInv).r : 0.0;
+if (torn > 0.5) discard;`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.05, 0.06), 0.75 * smoothstep(0.02, 0.4, torn));`);
+}
+
 export class CarveVolume {
-  /** @param {THREE.Box3} box region of the model the tools may work in */
-  constructor(box) {
+  /**
+   * @param {THREE.Box3} box region of the model the tools may work in
+   * @param uniforms the shader values this volume feeds: [texture, min, inverse size, on]
+   * @param solid whether it also holds how much of each cell is bone (see solidUniforms)
+   */
+  constructor(box, { uniforms = Object.values(carveUniforms), solid = true } = {}) {
     this.min = box.min.clone().addScalar(-3);
     const size = box.max.clone().addScalar(3).sub(this.min);
     this.nx = Math.ceil(size.x / VOXEL);
@@ -57,20 +89,24 @@ export class CarveVolume {
     this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
     this.texture.unpackAlignment = 1;
     this.texture.needsUpdate = true;
-    this.solid = new THREE.Data3DTexture(new Uint8Array(this.data.length), this.nx, this.ny, this.nz);
-    this.solid.format = THREE.RedFormat;
-    this.solid.type = THREE.UnsignedByteType;
-    this.solid.minFilter = this.solid.magFilter = THREE.LinearFilter;
-    this.solid.unpackAlignment = 1;
-    this.solid.needsUpdate = true;
-    solidUniforms.uSolidTex.value = this.solid;
+    if (solid) {
+      this.solid = new THREE.Data3DTexture(new Uint8Array(this.data.length), this.nx, this.ny, this.nz);
+      this.solid.format = THREE.RedFormat;
+      this.solid.type = THREE.UnsignedByteType;
+      this.solid.minFilter = this.solid.magFilter = THREE.LinearFilter;
+      this.solid.unpackAlignment = 1;
+      this.solid.needsUpdate = true;
+      solidUniforms.uSolidTex.value = this.solid;
+    }
     this.active = false;          // anything removed at all
     this.bounds = new THREE.Box3(); // world box around everything removed so far
     this.op = null;               // undo record being filled
 
-    carveUniforms.uCarveTex.value = this.texture;
-    carveUniforms.uCarveMin.value.copy(this.min);
-    carveUniforms.uCarveInv.value.set(1 / (this.nx * VOXEL), 1 / (this.ny * VOXEL), 1 / (this.nz * VOXEL));
+    const [tex, min, inv, on] = uniforms;
+    this.on = on;
+    tex.value = this.texture;
+    min.value.copy(this.min);
+    inv.value.set(1 / (this.nx * VOXEL), 1 / (this.ny * VOXEL), 1 / (this.nz * VOXEL));
   }
 
   /** Removed fraction 0..1 at a point in viewer space, with the same filtering as the GPU. */
@@ -194,7 +230,7 @@ export class CarveVolume {
     this.data.fill(0);
     this.active = false;
     this.bounds.makeEmpty();
-    carveUniforms.uCarveOn.value = 0;
+    this.on.value = 0;
     this.texture.needsUpdate = true;
     renderer.initTexture(this.texture);
   }
@@ -243,7 +279,7 @@ export class CarveVolume {
 
   markChanged(b) {
     this.active = true;
-    carveUniforms.uCarveOn.value = 1;
+    this.on.value = 1;
     const m = this.min;
     this.bounds.expandByPoint(new THREE.Vector3(m.x + b.x0 * VOXEL, m.y + b.y0 * VOXEL, m.z + b.z0 * VOXEL));
     this.bounds.expandByPoint(new THREE.Vector3(m.x + (b.x1 + 1) * VOXEL, m.y + (b.y1 + 1) * VOXEL, m.z + (b.z1 + 1) * VOXEL));
@@ -299,6 +335,36 @@ export class CarveVolume {
           t = t < 0 ? 0 : t > 1 ? 1 : t;
           const qx = px - t * ex, qy = py - t * ey, qz = pz - t * ez;
           const v = 127.5 + (r - Math.sqrt(qx * qx + qy * qy + qz * qz)) * k;
+          if (v > d[i]) d[i] = v > 255 ? 255 : v;
+        }
+      }
+    }
+    this.markChanged(box);
+    this.upload(renderer, box);
+    return box;
+  }
+
+  /** Remove a disc: what lies within `r` of the line from a to b and between its two ends. Returns the changed index box. */
+  disc(renderer, a, b, r) {
+    const pad = r + 2 * VOXEL;
+    const box = this.indexBox(
+      Math.min(a.x, b.x) - pad, Math.min(a.y, b.y) - pad, Math.min(a.z, b.z) - pad,
+      Math.max(a.x, b.x) + pad, Math.max(a.y, b.y) + pad, Math.max(a.z, b.z) + pad,
+    );
+    if (!box) return null;
+    this.remember(box);
+    const len = a.distanceTo(b) || 1, ex = (b.x - a.x) / len, ey = (b.y - a.y) / len, ez = (b.z - a.z) / len;
+    const d = this.data, k = 127.5 / VOXEL;
+    for (let z = box.z0; z <= box.z1; z++) {
+      const pz = this.min.z + (z + 0.5) * VOXEL - a.z;
+      for (let y = box.y0; y <= box.y1; y++) {
+        const py = this.min.y + (y + 0.5) * VOXEL - a.y;
+        let i = box.x0 + y * this.nx + z * this.nx * this.ny;
+        for (let x = box.x0; x <= box.x1; x++, i++) {
+          const px = this.min.x + (x + 0.5) * VOXEL - a.x;
+          const t = px * ex + py * ey + pz * ez;
+          const out = Math.sqrt(Math.max(0, px * px + py * py + pz * pz - t * t));
+          const v = 127.5 + Math.min(r - out, t, len - t) * k;
           if (v > d[i]) d[i] = v > 255 ? 255 : v;
         }
       }
