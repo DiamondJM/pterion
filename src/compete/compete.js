@@ -126,7 +126,7 @@ async function board() {
   const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Health', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
-    const name = r.player === 'agent' ? [r.model, el('small', '', `agent, entered by ${r.username}`)] : [r.username, whose === 'both' ? el('small', '', 'human') : null];
+    const name = r.player === 'agent' ? [agentName(r), el('small', '', `agent of ${r.username}`)] : [r.username, whose === 'both' ? el('small', '', 'human') : null];
     let shot = null;
     if (k < 3 && !over && r.film) {
       shot = watchLink(r, pictures.get(r.id) || null);
@@ -147,6 +147,9 @@ async function board() {
   rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
   photographs(best);
 }
+
+/** An agent's model and effort level. They are stored as one text (see start in agent.js). */
+const agentName = (r) => (/ · .*effort/.test(r.model) ? r.model : `${r.model} · effort not stated`);
 
 const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
 
@@ -172,30 +175,65 @@ function seg(sel, pick) {
   $(sel).addEventListener('click', (e) => { if (e.target.dataset.v) pick(e.target.dataset.v); });
 }
 seg('#board-who', (v) => { who = v; board(); });
+const HINTS = {
+  human: 'Any name will do; it is not tied to an account. The run is recorded, so others can watch it from the leaderboard. The clock starts as soon as the head is ready.',
+  agent: 'Give your agent the file, or the prompt. It explains the operation, the controls and the scoring, and the agent does the rest in a browser it can drive. The leaderboard shows its model, its effort level and that it is your agent.',
+};
+let as = 'human';
 function enterAs(v) {
+  as = v;
   for (const b of $('#enter-as').children) b.classList.toggle('on', b.dataset.v === v);
   $('#enter-human').hidden = v !== 'human';
   $('#enter-agent').hidden = v !== 'agent';
+  $('#enter-hint').textContent = HINTS[v];
 }
 seg('#enter-as', enterAs);
+enterAs('human');
 
 try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
-$('#enter-human').addEventListener('submit', async (e) => {
+/** The username typed in, kept for next time; empty, with the cursor put there, if there is none. */
+function username() {
+  const name = $('#username').value.trim();
+  if (!name) { $('#username').focus(); return ''; }
+  try { localStorage.setItem('pterion-username', name); } catch { /* private window */ }
+  return name;
+}
+$('#enter-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const username = $('#username').value.trim(), b = $('#start');
-  if (!username) return $('#username').focus();
-  try { localStorage.setItem('pterion-username', username); } catch { /* private window */ }
+  const name = username(), b = $('#start');
+  if (!name) return;
+  if (as === 'agent') { manual(name); return; }
   b.disabled = true;
   b.textContent = 'Getting the head ready';
-  try { await start({ surgery: chosen, player: 'human', username }); } catch (err) {
+  try { await start({ surgery: chosen, player: 'human', username: name }); } catch (err) {
     $('#op-about').textContent = `The run could not start: ${err.message}`;
   }
   b.disabled = false;
   b.textContent = 'Start operating';
 });
+
+const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
+const task = (name) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)} (that is the username to give)`;
+const EFFORT = 'State your model and the effort level you are running at. If you cannot tell your effort level, ask me before you start.';
+/** Download the agents' manual with this operation and username written at the top. */
+async function manual(name) {
+  const b = $('#get-manual'), said = b.textContent;
+  try {
+    const res = await fetch('compete/agents.md', { cache: 'no-cache' });
+    if (!res.ok) throw new Error(res.status);
+    const text = `> **Your task:** ${task(name)}. ${EFFORT}\n\n${await res.text()}`;
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'text/markdown' })), download: 'agents.md' });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch {
+    b.textContent = 'Could not be downloaded';
+    setTimeout(() => { b.textContent = said; }, 2500);
+  }
+}
 $('#copy-prompt').addEventListener('click', async (e) => {
-  const at = new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
-  const text = `Read ${at} and follow it to perform a right ${TITLES[chosen].toLowerCase()} approach in Pterion's competition (surgery: "${chosen}"). Ask me for a username before you start.`;
+  const name = username();
+  if (!name) return;
+  const text = `Read ${manualAt()} and follow it to perform ${task(name)} in Pterion's competition. ${EFFORT}`;
   try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { window.prompt('Copy this prompt', text); }
   setTimeout(() => { e.target.textContent = 'Copy a prompt instead'; }, 2000);
 });
@@ -228,7 +266,7 @@ async function replay(id) {
     await atlas.ready;
     if (mineNow !== asked || location.hash !== `#compete/watch/${id}`) return; // left again while it loaded
     chosen = r.surgery;
-    stage(op, r.model ? `${r.model}, ${r.username}` : r.username);
+    stage(op, r.player === 'agent' ? `${agentName(r)}, agent of ${r.username}` : r.username);
     document.body.classList.add('watching');
     player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, said }) => {
       $('#hud-clock').textContent = clock(s);
@@ -248,7 +286,7 @@ async function replay(id) {
 }
 $('#player-close').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 
-/** Begin a run. `player` is 'human' or 'agent'; an agent also gives its model. */
+/** Begin a run. `player` is 'human' or 'agent'; an agent also gives its model, with its effort level. */
 export async function start({ surgery, player, username, model = null }) {
   if (active()) throw new Error('A run is already on.');
   const op = await operation(surgery);

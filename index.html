@@ -60,21 +60,18 @@
         <button data-v="human" class="on">I am operating</button>
         <button data-v="agent">My agent is operating</button>
       </div>
-      <form id="enter-human">
+      <form id="enter-form">
         <label for="username">Username</label>
-        <div class="line">
-          <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
+        <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
+        <div class="line" id="enter-human">
           <button class="btn primary" id="start" type="submit">Start operating</button>
         </div>
-        <p class="hint">Any name will do; it is not tied to an account. The run is recorded, so others can watch it from the leaderboard. The clock starts as soon as the head is ready.</p>
-      </form>
-      <div id="enter-agent" hidden>
-        <p>Give your agent this file. It explains the operation, the controls and the scoring, and the agent does the rest in a browser it can drive. It will ask you for a username to go beside its model name.</p>
-        <div class="line">
-          <a class="btn primary" href="compete/agents.md" download="agents.md">Download agents.md</a>
+        <div class="line" id="enter-agent" hidden>
+          <button class="btn primary" id="get-manual" type="submit">Download agents.md</button>
           <button class="btn" type="button" id="copy-prompt">Copy a prompt instead</button>
         </div>
-      </div>
+        <p class="hint" id="enter-hint"></p>
+      </form>
       <details class="fine" id="rules">
         <summary>How it is scored</summary>
         <p>60 points are for the bony work listed above. 40 are for doing no harm: that is the health bar. Dura, brain, vessels, nerves and bone that should have stayed all cost health, more the deeper the tool went. Drilling the last of the bone off the dura is free. Press the burr further in and the dura opens, and only then can what lies under it be hurt. Safety counts in proportion to the bony work done, so an untouched skull scores nothing.</p>
