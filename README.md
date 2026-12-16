@@ -18,7 +18,7 @@ then open http://localhost:8137. Everything is local; no internet connection is 
 | Action | How |
 | --- | --- |
 | Rotate / pan / zoom | Drag / right-drag / scroll or pinch |
-| Select a structure | Click it, or click its name in the list |
+| Select a structure | Click it, or click its name in the list; click again to deselect |
 | Remove the selection | Remove button, Delete or H |
 | Bring it back | Undo remove (Z), its checkbox in the list, or Restore all |
 | Vessels on or off | V, or the Vessels switch |
