@@ -10,6 +10,7 @@ import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, damage, strayBone, health
 import { leaderboard, submit, keep, load, shared } from './store.js';
 import { encode, apply, read } from './film.js';
 import * as player from './watch.js';
+import { turnTo } from './turn.js';
 
 const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
@@ -70,7 +71,7 @@ function route() {
     show('compete');
     return lobby();
   }
-  if (!/[?&]attempt=/.test(location.search)) show('splash'); // the arena has the bare simulator
+  if (!/[?&]attempt=/.test(location.search)) { show('splash'); turnTo('profile'); } // the arena has the bare simulator
 }
 function show(screen) {
   document.body.dataset.screen = screen;
@@ -94,6 +95,7 @@ async function lobby() {
   const id = chosen;
   for (const b of $('#ops').children) b.setAttribute('aria-selected', b.dataset.id === id);
   $('#op-about').textContent = ABOUT[id];
+  turnTo(id);
   board();
   try {
     const op = await operation(id);
@@ -111,7 +113,6 @@ async function board() {
   for (const b of $('#board-who').children) b.classList.toggle('on', b.dataset.v === who);
   foot.hidden = shared;
   foot.textContent = 'The shared leaderboard is not open yet. These are the runs made in this browser.';
-  $('#board-top').replaceChildren();
   let runs;
   try { runs = await leaderboard(id, whose); } catch (err) {
     if (id === chosen && whose === who) rows.replaceChildren(el('p', 'empty', 'The leaderboard could not be reached. Check your connection and choose the operation again.'));
@@ -122,13 +123,21 @@ async function board() {
     rows.replaceChildren(el('p', 'empty', `No ${whose === 'human' ? 'human' : whose === 'agent' ? 'agent' : ''} runs yet. The first one takes the top of the board.`.replace('  ', ' ')));
     return;
   }
-  podium(runs.filter((r) => r.outcome === 'completed').slice(0, 3));
-  const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Health', 'Time', ''].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
+  const best = [];
+  const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Health', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const name = r.player === 'agent' ? [r.model, el('small', '', `agent, entered by ${r.username}`)] : [r.username, whose === 'both' ? el('small', '', 'human') : null];
+    let shot = null;
+    if (k < 3 && !over && r.film) {
+      shot = watchLink(r, pictures.get(r.id) || null);
+      shot.className = 'shot';
+      shot.setAttribute('aria-label', `Watch number ${k + 1}`);
+      best.push([r, shot]);
+    }
     const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''}`,
       el('td', 'num', over ? '' : String(k + 1)),
+      el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
       over ? el('td', 'num fate', 'Critical bleed') : el('td', 'num score', r.score.toFixed(1)),
       el('td', 'num', over ? '' : `${Math.round(r.health)}%`),
@@ -137,33 +146,26 @@ async function board() {
     return tr;
   });
   rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
+  photographs(best);
 }
 
 const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
 
-/** Pictures of the best three, as each left the head. They are drawn here from the recordings. */
+/** Small pictures of the best three, as each left the head, drawn here from the recordings. */
 const pictures = new Map();
-function podium(best) {
-  const cards = best.map((r, k) => {
-    const img = el('div', 'shot', r.film ? pictures.get(r.id) || null : el('span', '', 'Not recorded'));
-    const a = (r.film ? watchLink(r) : el('div'));
-    a.append(img, el('span', '', `${k + 1}  ${r.model || r.username}`), el('b', '', r.score.toFixed(1)));
-    if (r.film) a.setAttribute('aria-label', `Watch ${r.model || r.username}, number ${k + 1}, ${r.score.toFixed(1)} points`);
-    return [r, img, a];
-  });
-  $('#board-top').replaceChildren(...cards.map((c) => c[2]));
-  cards.reduce((before, [r, img]) => before.then(async () => {
-    if (!r.film || pictures.has(r.id)) return;
+function photographs(rows) {
+  rows.reduce((before, [r, frame]) => before.then(async () => {
+    if (pictures.has(r.id)) return;
     const [op, { evidence }] = await Promise.all([operation(r.surgery), load(r.id), atlas.ready]);
     await new Promise((resolve) => { setTimeout(resolve, 30); }); // let the page breathe between pictures
-    if (!img.isConnected || document.body.dataset.screen !== 'compete') return;
+    if (!frame.isConnected || document.body.dataset.screen !== 'compete') return;
     const { steps } = read(evidence, atlas.carve);
     const picture = atlas.photograph({
       show: [...op.show, ...SURFACE], hide: ['dura'], place: () => look(PICTURES[op.id]),
       cut: (carve) => apply(carve, atlas.renderer, steps.map((s) => s.cut)),
-    }, 720, 480);
+    }, 288, 192);
     pictures.set(r.id, picture);
-    img.append(picture);
+    frame.append(picture);
   }).catch((err) => { console.warn(`No picture of run ${r.id}`, err); }), Promise.resolve());
 }
 
