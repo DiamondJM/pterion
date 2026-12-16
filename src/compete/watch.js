@@ -1,7 +1,7 @@
 // Playing a finished run back on the head, stroke by stroke, with the clock and the health bar as
 // they stood. The camera goes where the surgeon's was until whoever is watching turns the head.
 
-import { damage, strayBone, healthOf, evaluate } from './score.js';
+import { damage, strayBone, healthOf, evaluate, RULES } from './score.js';
 import { apply, read } from './film.js';
 
 const $ = (s) => document.querySelector(s);
@@ -76,6 +76,7 @@ function go(k) {
   if (last) {
     const r = evaluate(w.op, { carve, grid: atlas.grid, strokes: w.strokes, seconds: w.run.seconds, outcome: w.run.outcome });
     said = w.run.outcome === 'critical' ? (harm.critical ? `Critical bleeding: ${harm.critical.name}` : '')
+      : w.run.rules !== RULES ? `Score ${w.run.score.toFixed(1)}, under earlier rules`
       : Math.abs(r.score - w.run.score) > ELSEWHERE ? `This recording works out to ${r.score.toFixed(1)}, not the ${w.run.score.toFixed(1)} handed in.`
         : `Score ${w.run.score.toFixed(1)}`;
   }

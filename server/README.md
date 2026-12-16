@@ -21,7 +21,7 @@ all be done on dash.cloudflare.com. The names of the menus may have moved since 
    `DB`, database `pterion`.
 4. **Salt.** In the same settings, under Variables and secrets, add a secret called `SALT` with
    any long random text. It keeps the hashed addresses in `recent` from being worked back.
-5. **Try it.** Open `https://pterion-scores.<account's subdomain>.workers.dev/runs?surgery=pterional&rules=1`.
+5. **Try it.** Open `https://pterion-scores.<account's subdomain>.workers.dev/runs?surgery=pterional&rules=2`.
    A new address takes a few minutes to answer. The subdomain is on the Workers & Pages page.
    It should say `{"runs":[]}`.
 6. **Point the site at it.** Put that address, up to `.dev`, in `SCORES` in `src/config.js`, and

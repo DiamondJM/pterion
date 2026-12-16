@@ -114,7 +114,7 @@ def pterional(H):
     near = outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 8
     allowed = vault & near & (H.x < -12)
     guards = [dict(id='orbit', title='Orbital wall opened', per_mm2=1 / 12, cap=20, mask=H.cells(H.L['orbit_wall']))]
-    return dict(title='Pterional', side='right', flap=dict(points=8, full_cm3=6.0), par_minutes=15,
+    return dict(title='Pterional', side='right', flap=dict(points=8, full_cm3=6.0),
                 view=dict(az=78, el=12, target=[-30, 0, 30], dist=470), show=[],
                 retract=['Sphenoid bone'], zones=zones, masks=masks, allowed=allowed, guards=guards)
 
@@ -143,7 +143,7 @@ def orbitozygomatic(H):
         zones.append(q); masks.append(m)
     allowed = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone', 'Right zygomatic bone')
     near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(rim | walls | body | arch, 8)
-    return dict(title='Orbitozygomatic', side='right', flap=dict(points=6, full_cm3=6.0), par_minutes=25,
+    return dict(title='Orbitozygomatic', side='right', flap=dict(points=6, full_cm3=6.0),
                 view=dict(az=58, el=10, target=[-30, 0, 35], dist=470), show=[],
                 retract=['Sphenoid bone', 'Right zygomatic bone'], zones=zones, masks=masks, allowed=allowed & near & (x < -12), guards=[])
 
@@ -217,7 +217,7 @@ def far_lateral(H):
     allowed = ((occ & (up < 42) & (x < 10) & (z < op[2] + 26)) | (H.c1 & (x < 6) & (z < mass + 4))
                | (H.bone('Right temporal bone') & (z < -12) & (y < 5)) | condyle)
     guards = [dict(id='instability', title='Condyle taken past its middle', per_cm3=10, cap=15, mask=half)]
-    return dict(title='Far lateral', side='right', flap=dict(points=8, full_cm3=5.0), par_minutes=20,
+    return dict(title='Far lateral', side='right', flap=dict(points=8, full_cm3=5.0),
                 view=dict(az=150, el=-28, target=[-15, -30, -25], dist=420),
                 show=['group:Cervical spine', 'group:Spinal cord', 'Right vertebral artery, extracranial part (V1-V3)',
                       'Left vertebral artery, extracranial part (V1-V3)'],

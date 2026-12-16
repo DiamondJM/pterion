@@ -140,14 +140,18 @@ with no score.
 **Safety in proportion.** The 40 counts in full once you have 45 points of bony work, and in
 proportion below that. An untouched head scores nothing.
 
-**Time.** Each surgery has a par. Every minute past it costs 0.4 of a point, up to 10. At 60
-minutes the run is handed in as it stands. Hand in what you have rather than run on for little.
+**Time.** Every minute costs 5 points, counted by the second from the moment the run starts,
+and your thinking between calls counts too. There is no limit to it except that a score cannot go
+below zero: 12 minutes cost all the bony work, 20 cost everything. Plan the whole operation
+before you call `start`, and make each call do as much as it safely can. Hand in as soon as what
+is left to gain is worth less than the minutes it would take. At 60 minutes the run is handed in
+as it stands.
 
 ## The surgeries
 
 All three are on the **right** side.
 
-### `pterional`, par 15 minutes
+### `pterional`
 
 A frontotemporal craniotomy. It is not a round hole centred on the pterion: the pterion, where
 the frontal, parietal, temporal and sphenoid bones meet, lies in its upper back part, and most
@@ -176,7 +180,7 @@ Keep the orbit closed. Opening its wall costs up to 20 points, 1 for each 12 mmÂ
 of the pterion, go forward only as far as there is temporal lobe behind the bone; further forward
 is the lateral wall of the orbit.
 
-### `orbitozygomatic`, par 25 minutes
+### `orbitozygomatic`
 
 The pterional opening, and with it the bone around the orbit and the zygoma, which opens the
 angle upward from below. Here the orbital bone is meant to come out. What lies in the orbit is
@@ -193,7 +197,7 @@ still not to be touched.
 
 One piece or two both count: the largest piece is the flap.
 
-### `far-lateral`, par 20 minutes
+### `far-lateral`
 
 A suboccipital opening carried down through the foramen magnum and out to the condyle, with half
 of the arch of C1 removed. The cervical spine is shown for this one. The run opens looking from

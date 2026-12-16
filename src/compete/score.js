@@ -5,10 +5,10 @@
 // cells of the bone grid are gone, against the zones tools/build_compete.py worked out.
 //
 // The points follow the arena's evaluator (arena/evaluate.py): 60 for the bony work, 40 for
-// safety, time taken off at the end. If any of it changes, raise RULES: a leaderboard only
+// safety. Time is taken off at the end, far more of it than in the arena. If any of it changes, raise RULES: a leaderboard only
 // compares runs scored under the same rules.
 
-export const RULES = 1;
+export const RULES = 2;       // 2: time costs from the start, and more (2026-12-15)
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
 const SAFETY = 40;            // points for doing no harm; the health bar is this, as a percentage
@@ -18,7 +18,7 @@ const CRITICAL_BURR = 1;      // mm of burr in the carotid, vertebral or basilar
 const CRITICAL_FOOT = 0.5;    // the same for the craniotome's footplate, which is 1 mm thick either way
 const STRAY_FREE = 1.5, STRAY_PER_CM3 = 2, STRAY_CAP = 20;
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
-const TIME_PER_MIN = 0.4, TIME_CAP = 10;
+const TIME_PER_MIN = 5;       // from the first second, with no limit but the score itself
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
 const OPEN = 0.9;             // share of a line of sight's bone that has to be gone for it to count as open
 const ELOQUENT = /medulla|pons|midbrain|brainstem|spinal cord/i;
@@ -215,7 +215,7 @@ export function evaluate(op, { carve, grid, strokes, seconds, outcome }) {
   const harm = damage(op, strokes), stray = strayBone(op, carve, grid);
   const health = healthOf(harm, stray);
   const safety = SAFETY * health / 100 * Math.min(1, bony / EARNED_AT);
-  const time = Math.min(TIME_CAP, TIME_PER_MIN * Math.max(0, seconds / 60 - op.par_minutes));
+  const time = TIME_PER_MIN * seconds / 60;
   const total = outcome === 'completed' ? Math.max(0, bony + safety - time) : 0;
   return {
     rules: RULES, surgery: op.id, outcome, score: round(total), health: round(health, 0), seconds: Math.round(seconds),

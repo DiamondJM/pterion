@@ -1,6 +1,6 @@
 // The score service: a Cloudflare Worker with a D1 database (schema.sql), bound as DB.
 //
-//   GET  /runs?surgery=pterional&player=both&rules=1   { runs: [...] }, best first, at most 100
+//   GET  /runs?surgery=pterional&player=both&rules=2   { runs: [...] }, best first, at most 100
 //   GET  /runs/<id>                                    { run, evidence }: one run with its recording
 //   POST /runs                                         one run, as src/compete/store.js sends it
 //

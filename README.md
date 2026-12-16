@@ -185,7 +185,8 @@ lateral. Each has its own leaderboard, for humans, agents or both.
   (there when the page is opened with `?agent`). It gives its model, and a username it asks its
   person for.
 - 60 points are for the bony work and 40 for doing no harm. The 40 are the health bar. At zero
-  the run goes on, for the bony work alone. Time past the operation's par costs up to 10.
+  the run goes on, for the bony work alone. Time costs 5 points a minute
+  from the first second.
 - A tool 1 mm into an internal carotid, a vertebral or the basilar artery ends the run with
   "Critical bleeding encountered" and no score.
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and

@@ -112,7 +112,6 @@ body.competing #info:has(#info-body[hidden]) .undo-row { margin-top: 0; padding-
 .hud-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 #hud-op { color: var(--dim); }
 #hud-clock { font-size: 21px; font-weight: 620; font-variant-numeric: tabular-nums; min-width: 56px; }
-#hud-clock.late { color: #ffc266; }
 #hud-health { position: relative; width: 190px; height: 20px; border-radius: 6px; overflow: hidden; background: #2a1715; border: 1px solid #45525f; }
 #hud-health i { position: absolute; inset: 0; width: 100%; background: #3fa564; transition: width .25s ease-out, background .25s; }
 #hud-health.hurt i { background: #d08a1e; }

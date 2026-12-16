@@ -102,7 +102,6 @@ async function lobby() {
     if (id !== chosen) return;
     const goals = [...op.zones.map((z) => [z.title, z.points]), ['Bone flap in one piece', op.flap.points]];
     $('#op-goals').replaceChildren(...goals.map(([t, p]) => el('li', '', t, el('span', '', `${p} points`))));
-    $('#op-par').textContent = op.par_minutes;
   } catch (err) {
     $('#op-goals').replaceChildren(el('li', '', `This operation could not be loaded (${err.message}). Try reloading the page.`));
   }
@@ -233,7 +232,6 @@ async function replay(id) {
     document.body.classList.add('watching');
     player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, said }) => {
       $('#hud-clock').textContent = clock(s);
-      $('#hud-clock').classList.toggle('late', s > op.par_minutes * 60);
       gauge(health);
       pills();
       $('#hud-note').textContent = said;
@@ -348,7 +346,6 @@ function tick() {
   if (!active()) return;
   const s = seconds();
   $('#hud-clock').textContent = clock(s);
-  $('#hud-clock').classList.toggle('late', s > run.op.par_minutes * 60);
   pills();
   if (s >= TIME_LIMIT) end('completed');
 }
