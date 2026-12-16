@@ -16,9 +16,11 @@ export const carveUniforms = {
 };
 /**
  * How much of each cell is bone, cut or not (255 = all of it), on the same grid as the cuts, and
- * the share that counts as inside: a little over half, or the cut face stands proud of the bone.
+ * the shares that count as inside. A little over half for the bone behind a cut face, or the face
+ * stands proud; half at the face itself; less in the first wall pass, so that bone thinner than
+ * a cell, such as the roof of the orbit, still counts. Much lower and faces appear in empty space.
  */
-export const solidUniforms = { uSolidTex: { value: null }, uSolidMin: { value: 0.55 } };
+export const solidUniforms = { uSolidTex: { value: null }, uSolidMin: { value: 0.55 }, uThinMin: { value: 0.4 }, uEdgeMin: { value: 0.5 } };
 
 export const CARVE_PARS = /* glsl */`
 uniform highp sampler3D uCarveTex;
@@ -475,7 +477,9 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // Discarding fragments leaves the bone looking like a hollow shell at the edge of a hole. The
 // walls of the hole are drawn by a second pass over the bone's back faces: where the stencil
 // count says the view ray enters solid bone through a removed region, the shader walks from
-// the back face toward the eye until it reaches the removed region and shades that point.
+// the back face toward the eye until it reaches the removed region and shades that point. The
+// count takes in every bone on the ray, so it can be non-zero because of another one: the walk
+// gives up if it leaves the bone first.
 //
 // That count is zero where bone is left standing between two cuts: the ray goes in through one
 // hole and out through another, so neither face of the bone is there to be counted, and on its
@@ -533,11 +537,9 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
       uniform vec4 uClip;
       uniform float uClipOn, uTexel, uTintAmount, uMaskOn, uMaskId;
       varying vec3 vWorld;
-      #ifdef BETWEEN
       uniform highp sampler3D uSolidTex;
-      uniform float uSolidMin;
+      uniform float uSolidMin, uThinMin, uEdgeMin;
       float solidAt(vec3 p) { return texture(uSolidTex, (p - uCarveMin) * uCarveInv).r; }
-      #endif
       float wHash(vec3 p) {
         p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0;
         return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
@@ -592,6 +594,9 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
           vec3 q = vWorld + dir * t;
           if (uClipOn > 0.5 && dot(uClip.xyz, q) + uClip.w < 0.0) break;
           if (carveAt(q) > 0.5) { found = true; break; }
+          // Out of the bone before reaching anything cut: the removed region also takes in empty
+          // space (the orbit, say), and its boundary there is not a cut face.
+          if (solidAt(q) < uThinMin) break;
         }
         #endif
         if (!found) discard;
@@ -602,9 +607,12 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         }
         vec3 p = vWorld + dir * (0.5 * (lo + hi));
         float e = uTexel;
+        // The point found must be in bone, with more just behind it. Where the removed region ends
+        // in the air a hair short of an intact surface, only the second of these would hold.
         #ifdef BETWEEN
-        // The point found must have bone just behind it.
-        if (solidAt(p - dir * 0.3) < uSolidMin) discard;
+        if (solidAt(p) < uEdgeMin || solidAt(p - dir * 0.3) < uSolidMin) discard;
+        #else
+        if (solidAt(p) < uThinMin || solidAt(p - dir * 0.3) < uThinMin) discard;
         #endif
         vec3 n = normalize(vec3(
           carveAt(p + vec3(e, 0, 0)) - carveAt(p - vec3(e, 0, 0)),
