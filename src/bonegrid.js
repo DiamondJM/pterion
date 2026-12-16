@@ -30,6 +30,8 @@ const ROOM_LIMIT = 200000;
 // A crossing that lands exactly on an edge between two triangles can be counted twice or not
 // at all, so the lines are nudged off the cell centres, and nudged again if the count is odd.
 const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
+/** Where in a cell, across y and z, the lines go that measure how much of it is bone (see showSolid). */
+const SUB = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
 
 export class BoneGrid {
   constructor(carve) {
@@ -57,10 +59,57 @@ export class BoneGrid {
   showSolid() {
     if (this.shown) return;
     this.shown = true;
-    this.fill();
-    const to = this.carve.solid.image.data, own = this.owner;
-    for (let i = 0; i < own.length; i++) to[i] = own[i] ? 255 : 0;
-    this.carve.solid.needsUpdate = true;
+    const c = this.carve, to = c.solid.image.data;
+    to.fill(0);
+    for (const p of this.bones) {
+      if (!p.share) p.share = this.shareOf(p);
+      const { cells, amount } = p.share;
+      for (let k = 0; k < cells.length; k++) to[cells[k]] = Math.min(255, to[cells[k]] + amount[k]);
+    }
+    c.solid.needsUpdate = true;
+  }
+
+  /**
+   * How much of each cell one bone fills (255 = all of it), for the cells it touches. Not a yes
+   * or no: with the texture's filtering, the half-way level then follows the real surface instead
+   * of the blocks of the grid. Along x the share is exact; across y and z it is taken from a few
+   * lines through the cell. Kept with the bone, so showing and hiding bones does not repeat it.
+   */
+  shareOf(p) {
+    const c = this.carve, g = p.mesh.geometry, bb = g.boundingBox;
+    if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+    const cell = (v, m) => Math.floor((v - m) / VOXEL);
+    const x0 = Math.max(1, cell(bb.min.x, c.min.x)), x1 = Math.min(c.nx - 2, cell(bb.max.x, c.min.x));
+    const y0 = Math.max(1, cell(bb.min.y, c.min.y)), y1 = Math.min(c.ny - 2, cell(bb.max.y, c.min.y));
+    const z0 = Math.max(1, cell(bb.min.z, c.min.z)), z1 = Math.min(c.nz - 2, cell(bb.max.z, c.min.z));
+    const row = new Float32Array(Math.max(0, x1 - x0 + 1)), cells = [], amount = [];
+    const part = 255 / SUB.length, ox = c.min.x - 1;
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        row.fill(0);
+        for (const [sy, sz] of SUB) {
+          const ts = this.inside(p, ox, c.min.y + (y + 0.5 + sy) * VOXEL, c.min.z + (z + 0.5 + sz) * VOXEL);
+          for (let k = 0; k < ts.length; k += 2) {
+            // in cells from the edge of the volume
+            const f0 = Math.max(x0, (ts[k] - 1) / VOXEL), f1 = Math.min(x1 + 1, (ts[k + 1] - 1) / VOXEL);
+            for (let i = Math.floor(f0); i < f1; i++) row[i - x0] += part * (Math.min(i + 1, f1) - Math.max(i, f0));
+          }
+        }
+        const at = x0 + y * c.nx + z * c.nx * c.ny;
+        for (let i = 0; i < row.length; i++) if (row[i] >= 0.5) { cells.push(at + i); amount.push(Math.min(255, Math.round(row[i]))); }
+      }
+    }
+    return { cells: Int32Array.from(cells), amount: Uint8Array.from(amount) };
+  }
+
+  /** Where a line along x from ox enters and leaves a bone, in pairs; empty if that cannot be told. */
+  inside(p, ox, y, z) {
+    for (const [jy, jz] of NUDGE) {
+      const raw = p.bvh.crossings(ox, y + jy, z + jz, 1, 0, 0);
+      const ts = raw.filter((t, k) => k === 0 || t - raw[k - 1] > 1e-4);
+      if (ts.length % 2 === 0) return ts;
+    }
+    return []; // leave a pinhole here rather than risk a false streak of bone
   }
 
   /** Work out one column of cells, if it has not been done. */
@@ -77,13 +126,7 @@ export class BoneGrid {
       const p = this.bones[b], g = p.mesh.geometry, bb = g.boundingBox;
       if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
       if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
-      let ts = null;
-      for (const [jy, jz] of NUDGE) {
-        const raw = p.bvh.crossings(ox, cy + jy, cz + jz, 1, 0, 0);
-        ts = raw.filter((t, k) => k === 0 || t - raw[k - 1] > 1e-4);
-        if (ts.length % 2 === 0) break;
-      }
-      if (ts.length % 2) continue; // still odd: leave a pinhole here rather than risk a false streak of bone
+      const ts = this.inside(p, ox, cy, cz);
       for (let k = 0; k < ts.length; k += 2) {
         const f0 = (ox + ts[k] - c.min.x) / VOXEL - 0.5, f1 = (ox + ts[k + 1] - c.min.x) / VOXEL - 0.5;
         let i0 = Math.ceil(f0), i1 = Math.floor(f1);

@@ -14,8 +14,11 @@ export const carveUniforms = {
   uCarveInv: { value: new THREE.Vector3(1, 1, 1) },   // 1 / size of the volume in mm
   uCarveOn: { value: 0 },
 };
-/** Which cells are bone, cut or not (255 = bone), on the same grid as the cuts. */
-export const solidUniforms = { uSolidTex: { value: null } };
+/**
+ * How much of each cell is bone, cut or not (255 = all of it), on the same grid as the cuts, and
+ * the share that counts as inside: a little over half, or the cut face stands proud of the bone.
+ */
+export const solidUniforms = { uSolidTex: { value: null }, uSolidMin: { value: 0.55 } };
 
 export const CARVE_PARS = /* glsl */`
 uniform highp sampler3D uCarveTex;
@@ -480,7 +483,8 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // (`between`) covers that. It needs no count: it walks every back face, whether that has been
 // cut away or not, and takes the cut surface nearest the eye that has bone behind it, looking
 // up where bone is in a second volume (solidUniforms). That volume is only as fine as the
-// grid, so the first pass, which follows the real surface, still draws all that it can.
+// grid and misses bone much thinner than a cell, so the first pass, which follows the real
+// surface, still draws all that it can.
 
 // Shared by every wall material, so one update reaches them all.
 export const wallUniforms = {
@@ -531,6 +535,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
       varying vec3 vWorld;
       #ifdef BETWEEN
       uniform highp sampler3D uSolidTex;
+      uniform float uSolidMin;
       float solidAt(vec3 p) { return texture(uSolidTex, (p - uCarveMin) * uCarveInv).r; }
       #endif
       float wHash(vec3 p) {
@@ -573,7 +578,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
           if (t > t1) break;
           vec3 q = vWorld + dir * t;
           if (uClipOn > 0.5 && dot(uClip.xyz, q) + uClip.w < 0.0) break;
-          bool inBone = solidAt(q) > 0.5, cut = carveAt(q) > 0.5;
+          bool inBone = solidAt(q) > uSolidMin, cut = carveAt(q) > 0.5;
           if (bone && cut) { wall = t; found = true; }
           bone = inBone && !cut;
           air = inBone ? 0.0 : air + stepLen;
@@ -598,9 +603,8 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         vec3 p = vWorld + dir * (0.5 * (lo + hi));
         float e = uTexel;
         #ifdef BETWEEN
-        // The grid is blockier than the bone. Keep well inside it, or the wall would stand proud
-        // of the bone's surface in a ragged fringe along the edge of every hole.
-        if (solidAt(p - dir * 0.4) < 0.75 || solidAt(p) < 0.7) discard;
+        // The point found must have bone just behind it.
+        if (solidAt(p - dir * 0.3) < uSolidMin) discard;
         #endif
         vec3 n = normalize(vec3(
           carveAt(p + vec3(e, 0, 0)) - carveAt(p - vec3(e, 0, 0)),

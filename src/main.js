@@ -873,7 +873,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (pointer.onGizmo || Math.hypot(e.clientX - pointer.downX, e.clientY - pointer.downY) > 5) return;
   const part = pickAt(e.clientX, e.clientY);
   if (part && state.clickRemoves) removeParts([part]);
-  else setSelected(part, { reveal: true });
+  else setSelected(part === state.selected ? null : part, { reveal: true }); // a second click lets go, as in the list
 });
 
 function updateHover() {
