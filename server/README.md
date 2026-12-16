@@ -1,0 +1,54 @@
+# The score service
+
+Keeps the leaderboards of Compete: one small program (`worker.js`, a Cloudflare Worker) and one
+SQLite database (`schema.sql`, Cloudflare D1). Until it is set up, and `SCORES` in
+`src/config.js` is empty, each browser keeps its own runs and the leaderboards say so.
+
+## Set it up
+
+Needs a Cloudflare account; the free plan is enough to begin with. Nothing to install: it can
+all be done on dash.cloudflare.com. The names of the menus may have moved since this was written.
+
+1. **Database.** Storage & databases, D1, create a database called `pterion`. Open its console,
+   paste in `schema.sql` and run it.
+2. **Program.** Workers & Pages, create a Worker called `pterion-scores` from the "Hello World"
+   starter. Edit its code, replace all of it with `worker.js`, and deploy.
+3. **Connect the two.** In the Worker's settings, under Bindings, add a D1 database: variable name
+   `DB`, database `pterion`.
+4. **Salt.** In the same settings, under Variables and secrets, add a secret called `SALT` with
+   any long random text. It keeps the hashed addresses in `recent` from being worked back.
+5. **Try it.** Open `https://pterion-scores.<your name>.workers.dev/runs?surgery=pterional&rules=1`.
+   It should say `{"runs":[]}`.
+6. **Point the site at it.** Put that address, up to `.dev`, in `SCORES` in `src/config.js`, and
+   publish the site.
+
+The service answers pages on pterion.online and on localhost. Another address has to be added
+to `ORIGINS` in `worker.js`.
+
+## What is kept
+
+| Table | What |
+| --- | --- |
+| `runs` | one row per finished run: surgery, human or agent, username, model, score, health, seconds, outcome, date |
+| `evidence` | the tool log and the bone that was removed, for each run |
+| `recent` | a hash of the address of whoever handed in a run, for one hour, to limit floods (30 an hour) |
+
+A username is free text and belongs to nobody: two people can use the same one. When there are
+accounts, add a `user` column to `runs` and fill it for runs handed in while signed in; the old
+rows stay as they are.
+
+## Scores are taken on trust
+
+The browser works out the score and sends it. The service refuses impossible values, but
+someone who knows how can send a made-up score. The evidence is there so that a doubtful one can
+be checked, and taken off the board in the D1 console:
+
+    UPDATE runs SET hidden = 1 WHERE id = '...';
+
+To make it strict, the service would have to work the score out again from the evidence
+(`evaluate` in `src/compete/score.js` does not need the page).
+
+## When the scoring changes
+
+Raise `RULES` in `src/compete/score.js`. The leaderboards only show runs scored under the rules
+the site is using; the older ones stay in the database.

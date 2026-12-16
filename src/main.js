@@ -73,6 +73,8 @@ const state = {
   clickRemoves: false,
   tool: 'pointer', // 'pointer' | 'craniotome' | 'burr'
   burrRadius: 3,
+  compete: false,  // a scored run is on: no undo of bone, no cross-section, every bone on show, cuts not saved
+  locked: false,   // the bone tools are switched off (a run has ended)
   advanced: false, // craniotome starts at a hole, a cut or a bone edge and cuts a line; the flap lifts out once cut free
   section: {
     on: false, preset: 'axial', flip: -1, t: 0, a: 0, b: 0,
@@ -89,6 +91,7 @@ let grid = null;  // where the bone is, cell by cell (see bonegrid.js)
 let boneKey = ''; // the bones the grid was last built for
 let loaded = false;
 let barriers = []; // displayed dura, brain and ventricle parts: what stops a bone tool (see reachable)
+const hooks = { contact: null, stroke: null }; // what a scored run listens to (see src/compete/compete.js)
 let barrierShown = false; // whether any of them is dura or brain
 
 // ---------------------------------------------------------------- materials
@@ -706,6 +709,7 @@ function setSelected(p, { reveal = false } = {}) {
   if (p) {
     $('#info-kind').textContent = p.group;
     $('#info-name').textContent = p.name;
+    $('#btn-remove').hidden = state.compete && p.kind === 'bone'; // see removeParts
     if (reveal && p.row) {
       p.row.closest('.group').classList.add('open');
       p.row.scrollIntoView({ block: 'nearest' });
@@ -714,7 +718,7 @@ function setSelected(p, { reveal = false } = {}) {
 }
 
 function removeParts(list) {
-  const changed = list.filter((p) => p.on);
+  const changed = list.filter((p) => p.on && !(state.compete && p.kind === 'bone')); // in a run, bone goes only by the tools
   if (!changed.length) return;
   for (const p of changed) p.on = false;
   state.undo.push(changed);
@@ -742,6 +746,7 @@ function cutsStore(mode) {
 let cutsTimer = 0;
 /** Save the cuts shortly after they change (or forget them, if there are none left). */
 function saveCuts() {
+  if (state.compete) return; // a run's cuts are its own; the ones from training stay as they were saved
   clearTimeout(cutsTimer);
   cutsTimer = setTimeout(async () => {
     try {
@@ -782,6 +787,7 @@ function undoRemove() {
 }
 
 function restoreAll() {
+  if (state.compete) return;
   for (const p of parts) p.on = startsOn(p);
   state.undo.length = 0;
   $('#btn-undo').disabled = true;
@@ -791,6 +797,7 @@ function restoreAll() {
 
 /** Put back all bone taken with the craniotome and burr. */
 function restoreBone() {
+  if (state.compete) return;
   carve.clear(renderer);
   state.undo = state.undo.filter(Array.isArray);
   $('#btn-undo').disabled = !state.undo.length;
@@ -1027,6 +1034,7 @@ function syncBoneShadows() {
 }
 
 function setLayers(patch) {
+  if (state.compete) patch.bone = true;
   Object.assign(state.layers, patch);
   syncLayerUI();
   if (state.selected && !layerOn(state.selected)) setSelected(null);
@@ -1197,6 +1205,7 @@ function syncSectionUI() {
 }
 
 function setSection(on) {
+  if (on && state.compete) return;
   state.section.on = on;
   syncSectionUI();
   applySectionMode();
@@ -1533,6 +1542,7 @@ function toolRunAt(clientX, clientY) {
 }
 
 function setTool(tool) {
+  if (state.locked) tool = 'pointer';
   state.tool = tool;
   setHovered(null);
   tooltip.hidden = true;
@@ -1556,7 +1566,7 @@ function syncToolUI() {
 }
 
 function setAdvanced(on) {
-  if (state.advanced === !!on) return;
+  if (state.advanced === !!on || state.compete) return;
   state.advanced = !!on;
   log.add('mode', { advanced: state.advanced });
   syncToolUI();
@@ -1593,7 +1603,7 @@ function showBurrRing(run) {
 }
 
 stage.addEventListener('pointerdown', (e) => {
-  if (state.tool === 'pointer' || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey) return;
+  if (state.tool === 'pointer' || state.locked || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey) return;
   if (state.section.on && e.altKey) return;          // Alt-drag still turns the cut plane
   if (gizmo.enabled && gizmo.axis !== null) return;  // on a ring
   if (!state.layers.bone) return;
@@ -1720,11 +1730,43 @@ function finishStroke(drag) {
   const op = carve.end();
   pushCarveUndo(op, logStroke(drag, op, freed));
   syncCarve();
+  if (hooks.stroke) hooks.stroke();
   return freed;
 }
 
+/** Let go of the tool in the middle of a stroke, as if the button had come up. */
+function endStroke() {
+  if (toolDrag) onToolEnd({ type: 'pointerup' });
+}
+
+/**
+ * Set the head up for a scored run: all bone back, the starting set of structures and `show`
+ * (names, or 'group:NAME') on display, advanced craniotome, an empty log. Cuts saved from
+ * training are left in the browser's storage; a reload brings them back.
+ */
+function beginCompete(show = []) {
+  state.compete = state.locked = false;
+  endStroke();
+  setSection(false);
+  setTool('pointer');
+  setSelected(null);
+  $('#bone-opacity').value = 1;
+  $('#bone-opacity').dispatchEvent(new Event('input'));
+  state.clickRemoves = $('#click-removes').checked = false;
+  setAdvanced(true);
+  state.compete = true;
+  for (const p of parts) p.on = startsOn(p) || show.includes(p.name) || show.includes(`group:${p.group}`);
+  for (const k of Object.keys(state.layers)) state.layers[k] = true;
+  state.undo.length = 0;
+  $('#btn-undo').disabled = true;
+  carve.clear(renderer);
+  syncCarve();
+  refreshVisibility();
+  log.clear();
+}
+
 function pushCarveUndo(op, event = null) {
-  if (!op) return;
+  if (!op || state.compete) return; // bone taken in a run stays taken
   state.undo.push({ carve: op, event });
   $('#btn-undo').disabled = false;
   saveCuts();
@@ -1752,6 +1794,7 @@ function touch(drag, c, r, footplate = false) {
     hit.samples++;
     hit.shown = hit.shown || p.mesh.visible;
   }
+  if (hooks.contact && drag.contacts.size) hooks.contact(drag);
 }
 
 function logStroke(drag, op, freed = 0) {
@@ -2311,7 +2354,7 @@ $('#sidebar-toggle').addEventListener('click', () => $('#app').classList.toggle(
 if (window.innerWidth < 900) $('#app').classList.add('no-sidebar');
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input[type=search], textarea')) return;
+  if (e.target.matches('input:not([type=checkbox]):not([type=range]), textarea') || document.body.dataset.screen !== 'app') return;
   const s = state.section;
   switch (e.key) {
     case 'Delete': case 'Backspace': case 'h': case 'H':
@@ -2380,7 +2423,8 @@ syncSectionUI();
 syncToolUI();
 controls.update();
 requestAnimationFrame(frame);
-load().catch((err) => {
+const ready = load();
+ready.catch((err) => {
   console.error(err);
   const hint = location.protocol === 'file:' ? ' Serve this folder over http, for example: python3 -m http.server' : ' Try reloading the page.';
   $('#loading-text').textContent = `Could not load the anatomy data (${err.message}).${hint}`;
@@ -2389,7 +2433,7 @@ load().catch((err) => {
 // Handy when poking at the scene from the browser console.
 window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
-  setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
+  ready, hooks, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
   log, get grid() { return grid; }, throughAt, entryNear,
   renderNow() { if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },
   burrTarget, boneRunAt, softBarrier, toolRunAt,

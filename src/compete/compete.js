@@ -1,0 +1,368 @@
+// Compete: the entry page's second door. A lobby (which operation, who is operating, the
+// leaderboards), a run on the ordinary simulator with a clock and a health bar, and a verdict.
+//
+// The simulator does not know about any of this beyond a few switches (beginCompete, hooks and
+// state.locked in src/main.js). A run is watched through the tool log: after every contact and
+// every stroke the harm done so far is added up again (score.js), which moves the health bar and
+// ends the run if a great artery has been opened.
+
+import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, damage, strayBone, healthOf, evaluate } from './score.js';
+import { leaderboard, submit, keep, shared, base64 } from './store.js';
+
+const $ = (s) => document.querySelector(s);
+const atlas = window.atlas;
+const ABOUT = {
+  'pterional': 'A right frontotemporal craniotomy: one flap, in front of and below the pterion rather than centred on it, with the sphenoid ridge drilled flat and the orbit left closed.',
+  'orbitozygomatic': 'The right pterional opening, and with it the orbital rim, the front of the orbital roof and lateral wall, and the zygoma with its arch.',
+  'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
+};
+const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };
+const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
+
+let chosen = OPERATIONS[0];   // the operation picked in the lobby
+let who = 'both';             // whose runs the leaderboard shows
+let run = null;               // the run in progress, or the last one
+let mine = null;              // id of the run just handed in, to point it out on the leaderboard
+
+const operations = {};
+const operation = (id) => operations[id] || (operations[id] = loadOperation(id).catch((err) => { delete operations[id]; throw err; }));
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const active = () => !!run && !run.ended;
+
+/** An element with text and children; names and usernames only ever go in as text. */
+function el(tag, cls, ...kids) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...kids.filter((k) => k !== null && k !== undefined));
+  return e;
+}
+
+// ---------------------------------------------------------------- which screen is up
+
+const RUNNING = '#compete/run';
+function route() {
+  const hash = location.hash;
+  if (active() && hash !== RUNNING) {
+    // Back, or a swipe on the trackpad: not a reason to lose a run. Leave does that.
+    history.pushState(null, '', RUNNING);
+    return note('A run is on. Use Leave to give it up.');
+  }
+  if (hash.startsWith('#train')) {
+    // The cuts and the view from training come back with a fresh page.
+    if (run) location.reload();
+    return show('app');
+  }
+  if (hash.startsWith('#compete') || (!hash && /[?&]agent\b/.test(location.search))) {
+    const id = hash.split('/')[1];
+    if (OPERATIONS.includes(id)) chosen = id;
+    show('compete');
+    return lobby();
+  }
+  if (!/[?&]attempt=/.test(location.search)) show('splash'); // the arena has the bare simulator
+}
+function show(screen) {
+  document.body.dataset.screen = screen;
+  $('#app').inert = screen !== 'app'; // what is behind the other screens is out of reach of the keyboard too
+  if (screen !== 'app') { document.body.classList.remove('competing'); $('#verdict').hidden = true; }
+}
+window.addEventListener('hashchange', route);
+window.addEventListener('beforeunload', (e) => { if (active()) e.preventDefault(); });
+
+// ---------------------------------------------------------------- the lobby
+
+for (const id of OPERATIONS) {
+  const b = el('button', '', TITLES[id], el('small', '', 'Right side'));
+  b.dataset.id = id;
+  b.setAttribute('role', 'tab');
+  b.onclick = () => { history.replaceState(null, '', `${location.search}#compete/${id}`); chosen = id; lobby(); };
+  $('#ops').append(b);
+}
+
+async function lobby() {
+  const id = chosen;
+  for (const b of $('#ops').children) b.setAttribute('aria-selected', b.dataset.id === id);
+  $('#op-about').textContent = ABOUT[id];
+  board();
+  try {
+    const op = await operation(id);
+    if (id !== chosen) return;
+    const goals = [...op.zones.map((z) => [z.title, z.points]), ['Bone flap in one piece', op.flap.points]];
+    $('#op-goals').replaceChildren(...goals.map(([t, p]) => el('li', '', t, el('span', '', `${p} points`))));
+    $('#op-par').textContent = op.par_minutes;
+  } catch (err) {
+    $('#op-goals').replaceChildren(el('li', '', `This operation could not be loaded (${err.message}). Try reloading the page.`));
+  }
+}
+
+async function board() {
+  const id = chosen, whose = who, rows = $('#board-rows'), foot = $('#board-note');
+  for (const b of $('#board-who').children) b.classList.toggle('on', b.dataset.v === who);
+  foot.hidden = shared;
+  foot.textContent = 'The shared leaderboard is not open yet. These are the runs made in this browser.';
+  let runs;
+  try { runs = await leaderboard(id, whose); } catch (err) {
+    if (id === chosen && whose === who) rows.replaceChildren(el('p', 'empty', 'The leaderboard could not be reached. Check your connection and choose the operation again.'));
+    return;
+  }
+  if (id !== chosen || whose !== who) return;
+  if (!runs.length) {
+    rows.replaceChildren(el('p', 'empty', `No ${whose === 'human' ? 'human' : whose === 'agent' ? 'agent' : ''} runs yet. The first one takes the top of the board.`.replace('  ', ' ')));
+    return;
+  }
+  const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Health', 'Time'].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
+  const body = runs.map((r, k) => {
+    const over = r.outcome !== 'completed';
+    const name = r.player === 'agent' ? [r.model, el('small', '', `agent, entered by ${r.username}`)] : [r.username, whose === 'both' ? el('small', '', 'human') : null];
+    const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''}`,
+      el('td', 'num', over ? '' : String(k + 1)),
+      el('td', 'who', ...name.filter(Boolean)),
+      over ? el('td', 'num fate', 'Critical bleed') : el('td', 'num score', r.score.toFixed(1)),
+      el('td', 'num', over ? '' : `${Math.round(r.health)}%`),
+      el('td', 'num', clock(r.seconds)));
+    return tr;
+  });
+  rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
+}
+
+function seg(sel, pick) {
+  $(sel).addEventListener('click', (e) => { if (e.target.dataset.v) pick(e.target.dataset.v); });
+}
+seg('#board-who', (v) => { who = v; board(); });
+function enterAs(v) {
+  for (const b of $('#enter-as').children) b.classList.toggle('on', b.dataset.v === v);
+  $('#enter-human').hidden = v !== 'human';
+  $('#enter-agent').hidden = v !== 'agent';
+}
+seg('#enter-as', enterAs);
+
+try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
+$('#enter-human').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = $('#username').value.trim(), b = $('#start');
+  if (!username) return $('#username').focus();
+  try { localStorage.setItem('pterion-username', username); } catch { /* private window */ }
+  b.disabled = true;
+  b.textContent = 'Getting the head ready';
+  try { await start({ surgery: chosen, player: 'human', username }); } catch (err) {
+    $('#op-about').textContent = `The run could not start: ${err.message}`;
+  }
+  b.disabled = false;
+  b.textContent = 'Start operating';
+});
+$('#copy-prompt').addEventListener('click', async (e) => {
+  const at = new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
+  const text = `Read ${at} and follow it to perform a right ${TITLES[chosen].toLowerCase()} approach in Pterion's competition (surgery: "${chosen}"). Ask me for a username before you start.`;
+  try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { window.prompt('Copy this prompt', text); }
+  setTimeout(() => { e.target.textContent = 'Copy a prompt instead'; }, 2000);
+});
+
+// ---------------------------------------------------------------- a run
+
+/** Begin a run. `player` is 'human' or 'agent'; an agent also gives its model. */
+export async function start({ surgery, player, username, model = null }) {
+  if (active()) throw new Error('A run is already on.');
+  const op = await operation(surgery);
+  await atlas.ready;
+  chosen = surgery;
+  atlas.beginCompete(op.show);
+  look(op.view);
+  run = { op, player, username, model, t0: performance.now(), ended: false, health: 100, harm: null, stray: { lost: {}, items: [] }, known: {}, done: null };
+  history.pushState(null, '', location.search + RUNNING);
+  show('app');
+  document.body.classList.add('competing');
+  $('#app').classList.add('no-sidebar');
+  $('#hud').hidden = false;
+  $('#verdict').hidden = true;
+  $('#hud-finish').disabled = $('#hud-leave').disabled = false;
+  $('#hud-op').textContent = op.title;
+  note('');
+  atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
+  atlas.hooks.stroke = () => { run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
+  weigh();
+  tick();
+  clearInterval(run.timer);
+  run.timer = setInterval(tick, 250);
+  return run;
+}
+
+/** Put the camera by bearing: az 90 is the patient's right side, 0 the front, 180 the back; el is up. */
+function look({ az, el: up, target, dist }) {
+  const a = az * Math.PI / 180, e = up * Math.PI / 180;
+  atlas.controls.target.set(...target);
+  atlas.camera.position.set(target[0] - Math.sin(a) * Math.cos(e) * dist, target[1] + Math.sin(e) * dist, target[2] + Math.cos(a) * Math.cos(e) * dist);
+  atlas.camera.up.set(0, 1, 0);
+  atlas.camera.lookAt(atlas.controls.target);
+  atlas.controls.update();
+}
+
+const strokes = () => atlas.log.events.filter((e) => e.type === 'stroke');
+export const seconds = () => (run ? (run.ended || performance.now()) - run.t0 : 0) / 1000;
+
+/** During a stroke: add the harm up again, but not more often than the eye can follow. */
+let waiting = 0;
+function watch() {
+  if (waiting || !active()) return;
+  waiting = setTimeout(() => { waiting = 0; if (active()) weigh(); }, 60);
+}
+
+const known = (h) => (h.heading === 'stray' ? 'stray' : h.name); // stray bone's name carries its volume
+
+/** Add up the harm done so far, show it, and end the run if it is too much. */
+function weigh() {
+  const all = strokes();
+  if (run.drag) {
+    all.push({
+      tool: run.drag.tool, removed: {},
+      contacts: [...run.drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown })),
+    });
+  }
+  const harm = run.harm = damage(run.op, all);
+  const health = Math.min(run.health, healthOf(harm, run.stray));
+  const bar = $('#hud-health');
+  const items = [...harm.items, ...run.stray.items];
+  if (health < run.health - 0.5) {
+    bar.classList.remove('hit'); void bar.offsetWidth; bar.classList.add('hit');
+    // Name what was hurt just now, not the worst so far.
+    const grew = (h) => h.points - (run.known[known(h)] || 0);
+    const top = items.reduce((a, h) => (!a || grew(h) > grew(a) ? h : a), null);
+    if (health <= 0) note('No health left. Only the bony work counts now.');
+    else if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name);
+  }
+  run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
+  run.health = health;
+  bar.firstElementChild.style.width = `${health}%`;
+  bar.lastElementChild.textContent = Math.ceil(health);
+  bar.setAttribute('aria-valuenow', Math.ceil(health));
+  bar.classList.toggle('hurt', health < 75 && health >= 40);
+  bar.classList.toggle('bad', health < 40);
+  if (harm.critical) end('critical');
+}
+
+let noteTimer = 0;
+function note(text) {
+  clearTimeout(noteTimer);
+  $('#hud-note').textContent = text;
+  if (text) noteTimer = setTimeout(() => { $('#hud-note').textContent = ''; }, 5000);
+}
+
+function tick() {
+  if (!active()) return;
+  const s = seconds();
+  $('#hud-clock').textContent = clock(s);
+  $('#hud-clock').classList.toggle('late', s > run.op.par_minutes * 60);
+  for (const b of $('#hud-layers').querySelectorAll('button')) b.classList.toggle('on', atlas.state.layers[b.dataset.v]);
+  if (s >= TIME_LIMIT) end('completed');
+}
+$('#hud-layers').addEventListener('click', (e) => {
+  if (!LAYERS.includes(e.target.dataset.v)) return;
+  $(`#layer-${e.target.dataset.v}`).click();
+  tick();
+});
+
+/** A button that has to be pressed twice. */
+function twice(sel, ask, act) {
+  const b = $(sel), text = b.textContent;
+  let timer = 0;
+  const calm = () => { clearTimeout(timer); timer = 0; b.textContent = text; };
+  b.addEventListener('click', () => {
+    if (timer) { calm(); act(); return; }
+    b.textContent = ask;
+    timer = setTimeout(calm, 3000);
+  });
+}
+twice('#hud-finish', 'Hand in now?', () => end('completed'));
+twice('#hud-leave', 'Give this run up?', () => {
+  stop();
+  location.hash = `#compete/${chosen}`;
+});
+
+function stop() {
+  run.ended = performance.now();
+  clearInterval(run.timer);
+  atlas.state.locked = true;
+  atlas.hooks.contact = atlas.hooks.stroke = null;
+  $('#hud-finish').disabled = $('#hud-leave').disabled = true;
+}
+
+/** End the run, score it, put it on the leaderboard and give the verdict. Resolves to the result. */
+export function end(outcome) {
+  if (!run) return Promise.reject(new Error('There is no run.'));
+  if (run.done) return run.done;
+  stop();
+  const r = run;
+  // This may have been called from inside a stroke: let that finish, then take the tool away.
+  r.done = new Promise((resolve) => { setTimeout(resolve, 0); }).then(async () => {
+    atlas.endStroke();
+    atlas.setTool('pointer');
+    const all = strokes();
+    // The last moments of a stroke can do more harm than was weighed while it was on.
+    if (outcome === 'completed' && damage(r.op, all).critical) outcome = 'critical';
+    const result = evaluate(r.op, { carve: atlas.carve, grid: atlas.grid, strokes: all, seconds: (r.ended - r.t0) / 1000, outcome });
+    r.result = result;
+    verdict(result);
+    const row = {
+      surgery: result.surgery, rules: RULES, player: r.player, username: r.username, model: r.model,
+      score: result.score, health: result.health, seconds: result.seconds, outcome,
+    };
+    const snap = atlas.carve.snapshot();
+    const evidence = { result, events: atlas.log.events, carve: snap && { ...snap, data: base64(snap.data) } };
+    const said = $('#verdict-saved');
+    try {
+      mine = (await submit(row, evidence)).id;
+      said.textContent = shared ? 'On the leaderboard.' : 'Kept in this browser. The shared leaderboard is not open yet.';
+    } catch (err) {
+      mine = keep(row).id;
+      said.textContent = `This run did not reach the leaderboard (${err.message}).`;
+    }
+    return { ...result, saved: said.textContent };
+  });
+  return r.done;
+}
+
+function verdict(v) {
+  const box = $('#verdict');
+  box.classList.toggle('bleed', v.outcome === 'critical');
+  $('#verdict-title').textContent = v.outcome === 'critical' ? 'Critical bleeding encountered'
+    : `${run.op.title} approach, handed in`;
+  $('#verdict-text').textContent = v.outcome === 'critical'
+    ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here.`
+    : '';
+  const facts = [];
+  if (v.outcome === 'completed') {
+    facts.push(el('b', '', v.score.toFixed(1)), el('span', '', `Bony work ${v.bony} of 60`), el('span', '', `Safety ${v.safety} of 40`));
+    if (v.time_lost) facts.push(el('span', '', `Time −${v.time_lost}`));
+  }
+  facts.push(el('span', '', clock(v.seconds)));
+  $('#verdict-score').replaceChildren(...facts);
+  const line = (a, b) => el('div', '', el('span', '', a), el('span', '', b));
+  const work = el('div', '', el('h3', '', 'Bony work'),
+    ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`));
+  const harm = el('div', '', el('h3', '', 'Harm'),
+    ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('None', '')]));
+  $('#verdict-detail').replaceChildren(work, harm);
+  $('#verdict-saved').textContent = 'Sending the result.';
+  box.hidden = false;
+  $('#verdict-again').focus();
+}
+$('#verdict-look').addEventListener('click', () => { $('#verdict').hidden = true; note('The run is over. Leave takes you back.'); $('#hud-leave').disabled = false; });
+$('#verdict-board').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
+$('#verdict-again').addEventListener('click', () => {
+  const { op, player, username, model } = run;
+  start({ surgery: op.id, player, username, model }).catch((err) => note(err.message));
+});
+
+/** What an agent is told after each action (see agent.js). */
+export function standing() {
+  if (!run) return {};
+  return {
+    surgery: run.op.id, seconds_used: Math.round(seconds()), health: Math.ceil(run.health),
+    harm: run.harm ? [...run.harm.items, ...run.stray.items].slice(0, 8).map((h) => ({ name: h.name, depth_mm: h.depth && Math.round(h.depth * 10) / 10, points: Math.round(h.points * 10) / 10 })) : [],
+    over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : 'the run has ended') : undefined,
+  };
+}
+
+if (/[?&]agent\b/.test(location.search)) {
+  enterAs('agent');
+  import('./agent.js').then((m) => m.install({ start, end, standing, active, look }));
+}
+route();

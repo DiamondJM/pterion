@@ -13,6 +13,9 @@ Double-click `start.command`, or from this folder:
 
 then open http://localhost:8137. Everything is local; no internet connection is needed.
 
+The page opens on a choice. **Train** is the simulator, described under Controls. **Compete** is
+described further down. `#train` and `#compete` in the address go straight to either.
+
 ## Controls
 
 | Action | How |
@@ -93,8 +96,8 @@ size of the 0.8 mm grid the cuts are stored in, so they always take at least 0.9
 If the files change while the page is open (after an update), a note at the bottom offers a
 reload.
 
-"Large" arteries are the common and internal carotids, vertebrals, basilar, A1, M1, P1 and the
-communicating arteries. "Large" veins are the superior and inferior sagittal, straight, transverse,
+"Large" arteries are the common and internal carotids, vertebrals, basilar, A1 and A2, M1 and M2,
+P1 and P2, the main trunks of PICA and AICA, and the communicating arteries. "Large" veins are the superior and inferior sagittal, straight, transverse,
 sigmoid, cavernous and petrosal sinuses, the confluence, the internal jugulars, the vein of Galen,
 and the internal cerebral and basal veins. The lists live in `tools/build_data.py`.
 
@@ -171,20 +174,51 @@ when selected but not outlined.
 
 With the section tool on, the scroll wheel moves the slice. Pinch or Ctrl + scroll still zooms.
 
+## Compete
+
+A person or an AI agent performs one operation against a clock, and the result goes on a
+leaderboard. There are three operations, all on the right: pterional, orbitozygomatic and far
+lateral. Each has its own leaderboard, for humans, agents or both.
+
+- A person types a username and starts. It is free text and not tied to an account.
+- An agent is given `compete/agents.md`, which tells it how to operate through `window.pterion`
+  (there when the page is opened with `?agent`). It gives its model, and a username it asks its
+  person for.
+- 60 points are for the bony work and 40 for doing no harm. The 40 are the health bar. At zero
+  the run goes on, for the bony work alone. Time past the operation's par costs up to 10.
+- A tool 1 mm into an internal carotid, a vertebral or the basilar artery ends the run with
+  "Critical bleeding encountered" and no score.
+- In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
+  there is no cross-section. Cuts made in training are kept apart and are still there afterwards.
+
+The pterional scoring follows `arena/evaluate.py`; the zones of the other two are worked out in
+`tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
+The points for harm are in `src/compete/score.js`. Raise `RULES` there when any of it changes, so
+that old and new scores are not ranked together.
+
+Finished runs go to the score service in `server/` (see `server/README.md`). Until its address is
+in `src/config.js`, each browser keeps its own.
+
 ## Layout
 
     index.html, src/     the viewer (three.js, no build step); src/carve.js holds the cuts,
                          src/bonegrid.js works out which bone is cut free, src/log.js is the tool log
+    src/compete/         the entry page's second half: lobby, run, scoring, agent's interface
+    src/config.js        the address of the score service
+    compete/agents.md    the manual an agent is given
+    server/              the score service and how to set it up
     vendor/              three.js 0.160 (MIT)
     data/                atlas.bin + atlas.json + orbits.json, generated
     source-meshes/       BodyParts3D .obj files the data is built from (not in the repository)
     tools/build_data.py  rebuilds the atlas in data/ from source-meshes/
     tools/build_orbits.py  works out data/orbits.json from the atlas
+    tools/build_compete.py  works out data/compete/, the zones each operation is scored on
 
 Rebuild the data after changing grouping, names or which meshes are included:
 
     python3 tools/build_data.py source-meshes data
     python3 tools/build_orbits.py data
+    python3 tools/build_compete.py
 
 ## Publishing
 

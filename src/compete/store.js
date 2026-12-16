@@ -1,0 +1,57 @@
+// Where finished runs go and where the leaderboards come from.
+//
+// A run is { id, surgery, rules, player: 'human' | 'agent', username, model, score, health,
+// seconds, outcome, at }. With a score service set in src/config.js they are shared by everyone;
+// without one, or when it cannot be reached, they are kept in this browser.
+
+import { SCORES } from '../config.js';
+import { RULES } from './score.js';
+
+const KEY = 'pterion-runs';
+export const shared = !!SCORES;
+
+function kept() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+}
+export function keep(run) {
+  const row = { id: crypto.randomUUID(), at: new Date().toISOString(), ...run };
+  try { localStorage.setItem(KEY, JSON.stringify([...kept(), row].slice(-500))); } catch (err) { console.warn('The run could not be kept', err); }
+  return row;
+}
+
+const order = (a, b) => b.score - a.score || (a.outcome !== 'completed') - (b.outcome !== 'completed') || a.seconds - b.seconds;
+
+/** The runs of one operation, best first. `player` is 'human', 'agent' or 'both'. */
+export async function leaderboard(surgery, player = 'both') {
+  if (!shared) {
+    return kept().filter((r) => r.surgery === surgery && r.rules === RULES && (player === 'both' || r.player === player)).sort(order).slice(0, 100);
+  }
+  const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES })}`);
+  if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
+  return (await res.json()).runs;
+}
+
+/**
+ * Put a run on the leaderboard. `evidence` (the tool log and the bone that was removed) goes with
+ * it, so that a score can be checked or worked out again later. Returns the row as stored.
+ */
+export async function submit(run, evidence) {
+  if (!shared) return keep(run);
+  const res = await fetch(`${SCORES}/runs`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...run, evidence: await pack(evidence) }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `The leaderboard answered ${res.status}`);
+  return res.json();
+}
+
+/** JSON, gzipped, as base64. */
+async function pack(value) {
+  const zipped = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'));
+  return base64(new Uint8Array(await new Response(zipped).arrayBuffer()));
+}
+export function base64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(s);
+}

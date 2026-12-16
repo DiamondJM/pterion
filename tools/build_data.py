@@ -108,8 +108,20 @@ MAJOR_VEIN = re.compile(
     r'internal cerebral vein|^right basal vein', re.I)
 
 
-def is_major(kind, name):
-    return bool((MAJOR_ARTERY if kind == 'artery' else MAJOR_VEIN).search(name))
+# The next stretch of each main trunk is shown from the start as well. These go by mesh, because
+# the dataset gives all thirteen pieces of the PICA the same name: the two listed are the trunk
+# from the vertebral artery and the trunk that carries on from it, found by which ends meet.
+MAJOR_BRANCHES = {
+    'FJ1699',                      # A2 and on: pericallosal artery
+    'FJ1660', 'FJ5135', 'FJ1718',  # M2: the two insular parts and the inferior trunk
+    'FJ1714', 'FJ5161',            # P2
+    'FJ1656',                      # AICA
+    'FJ1715', 'FJ1711',            # PICA
+}
+
+
+def is_major(kind, name, fj=None):
+    return fj in MAJOR_BRANCHES or bool((MAJOR_ARTERY if kind == 'artery' else MAJOR_VEIN).search(name))
 
 
 # Trunks cut in two where they enter the skull, so the neck portion gets its own entry.
@@ -1392,7 +1404,7 @@ def main():
                 z0, low_name, high_name = SPLIT[fj]
                 (lv, lf), (hv, hf), bad = split_plane(verts, faces, 2, z0)
                 print('  split %s at z=%g: %d + %d triangles%s' % (fj, z0, len(lf), len(hf), ', UNCAPPED' if bad else ''))
-                major = is_major(kind, name)
+                major = is_major(kind, name, fj)
                 parts.append(dict(fj=fj + '-neck', name=low_name, kind=kind, group='Neck arteries',
                                   mirror=mirror, major=major, verts=lv, faces=lf))
                 parts.append(dict(fj=fj + '-head', name=high_name, kind=kind, group=group,
@@ -1401,7 +1413,7 @@ def main():
             if fj not in NECK and fj not in MERGE_MIRROR and group not in NECK_GROUP.values():
                 head, neck, bad = split_neck(verts, faces)
                 if neck:
-                    major = is_major(kind, name)
+                    major = is_major(kind, name, fj)
                     if head is None:
                         print('  neck  %-8s %s' % (fj, name))
                         group = NECK_GROUP[kind]
@@ -1417,7 +1429,7 @@ def main():
                 verts = verts + [(-x, y, z) for (x, y, z) in verts]
                 faces = faces + [(a + nv, c + nv, b + nv) for (a, b, c) in faces]
         parts.append(dict(fj=fj, name=name, kind=kind, group=group, mirror=mirror,
-                          major=kind != 'bone' and is_major(kind, name),
+                          major=kind != 'bone' and is_major(kind, name, fj),
                           verts=verts, faces=faces))
 
     parts += cns_parts(raw)
