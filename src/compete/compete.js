@@ -7,7 +7,7 @@
 // ends the run if a great artery has been opened.
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, damage, strayBone, healthOf, evaluate } from './score.js';
-import { leaderboard, submit, keep, load, shared } from './store.js';
+import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
 import { encode, apply, read, Recorder } from './film.js';
 import * as player from './watch.js';
 import { turnTo } from './turn.js';
@@ -111,7 +111,7 @@ async function board() {
   const id = chosen, whose = who, rows = $('#board-rows'), foot = $('#board-note');
   for (const b of $('#board-who').children) b.classList.toggle('on', b.dataset.v === who);
   foot.hidden = shared;
-  foot.textContent = 'The shared leaderboard is not open yet. These are the runs made in this browser.';
+  foot.textContent = `${unshared} These are the runs made in this browser.`;
   let runs;
   try { runs = await leaderboard(id, whose); } catch (err) {
     if (id === chosen && whose === who) rows.replaceChildren(el('p', 'empty', 'The leaderboard could not be reached. Check your connection and choose the operation again.'));
@@ -558,7 +558,7 @@ export function end(outcome) {
     const said = $('#verdict-saved');
     try {
       mine = (await submit(row, evidence)).id;
-      said.textContent = shared ? 'On the leaderboard.' : 'Kept in this browser. The shared leaderboard is not open yet.';
+      said.textContent = shared ? 'On the leaderboard.' : `Kept in this browser. ${unshared}`;
     } catch (err) {
       mine = (await keep(row, evidence)).id;
       said.textContent = `This run did not reach the leaderboard (${err.message}).`;
