@@ -2920,16 +2920,11 @@ $('#sec-more-toggle')?.addEventListener('click', (e) => {
 function setLogOpen(open) {
   const pop = $('#log-popover'), btn = $('#log-toggle');
   if (!pop || !btn) return;
-  if (open) {
-    const help = $('#tool-help');
-    if (help) help.open = false;
-  }
   pop.hidden = !open;
   btn.setAttribute('aria-expanded', String(open));
 }
 $('#log-toggle')?.addEventListener('click', () => setLogOpen($('#log-popover').hidden));
 $('#log-close')?.addEventListener('click', () => setLogOpen(false));
-$('#tool-help')?.addEventListener('toggle', (e) => { if (e.currentTarget.open) setLogOpen(false); });
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;

@@ -538,10 +538,7 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
 .stage-card .btn:hover:not(:disabled) { background: var(--stage-btn-hover); border-color: var(--stage-muted); }
 .stage-card .btn.primary { background: var(--stage-accent); border-color: var(--stage-accent); color: var(--stage-accent-ink); }
 .stage-card .btn.is-active {
-  background: var(--stage-ink); border-color: var(--stage-ink); color: var(--stage-bg); font-weight: 600;
-}
-.stage-card .btn.is-active::before {
-  content: '✓ '; color: var(--stage-accent); font-weight: 700;
+  background: var(--stage-ink); border-color: var(--stage-ink); color: var(--stage-bg);
 }
 .stage-card .btn.is-active:hover:not(:disabled) {
   background: #ffffff; border-color: #ffffff; color: var(--stage-bg);
@@ -566,13 +563,15 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
 }
 .info-name { font-size: 14.5px; font-weight: 600; margin-top: 2px; line-height: 1.25; color: var(--stage-ink); }
 
-/* Collapsible bottom tool guide (modeled after hodge.computer .explore-guide) */
+/* Collapsible top tool guide (modeled after hodge.computer .explore-guide, extending downward) */
 .tool-guide {
-  position: absolute; left: 104px; right: 16px; bottom: 16px; width: auto; max-width: none; z-index: 5;
+  position: absolute; top: 12px; left: 16px; right: 16px; width: auto; max-width: none; z-index: 5;
   background: var(--stage-hud-bg); border: 1px solid var(--stage-hud-border); border-radius: var(--radius);
   color: var(--stage-ink); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   box-shadow: var(--shadow-card);
 }
+.tool-guide[open] { z-index: 7; max-height: calc(100% - 24px); overflow-y: auto; }
+#stage:has(#tool-help:not([hidden])) #info { top: 52px; }
 .tool-guide summary {
   list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 7px 12px; cursor: pointer; user-select: none; color: var(--stage-muted);
@@ -607,7 +606,6 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
   right: 16px; bottom: 16px; width: min(360px, calc(100% - 32px)); padding: 10px 12px; z-index: 8;
   max-height: 45dvh; overflow-y: auto;
 }
-#stage:has(#tool-help:not([hidden])) #log-popover { bottom: 56px; }
 .log-head { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--stage-rule); }
 .log-head .eyebrow { color: var(--stage-muted); }
 .log-links { display: flex; align-items: center; gap: 10px; }
@@ -834,10 +832,10 @@ details.fine .field { margin-top: 7px; }
 
   #orient { width: 56px; height: 56px; left: 10px; bottom: 10px; }
   #info { top: 8px; left: 8px; width: calc(100% - 16px); padding: 8px 10px; }
-  .tool-guide { left: 74px; right: 10px; bottom: 10px; }
-  .tool-guide[open] { left: 8px; right: 8px; bottom: 8px; z-index: 7; max-height: 55dvh; overflow-y: auto; }
-  #log-popover,
-  #stage:has(#tool-help:not([hidden])) #log-popover {
+  #stage:has(#tool-help:not([hidden])) #info { top: 46px; }
+  .tool-guide { top: 8px; left: 8px; right: 8px; }
+  .tool-guide[open] { max-height: 55dvh; }
+  #log-popover {
     left: 0; right: 0; bottom: 0; width: 100%; max-width: none;
     border-left: 0; border-right: 0; border-bottom: 0; border-radius: 0;
     padding: 10px 12px; z-index: 8;

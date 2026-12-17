@@ -339,7 +339,7 @@ body.competing #sidebar-toggle, body.competing #sec-toggle, body.competing #topb
 body.competing #update-note, body.competing #info-empty, body.competing #btn-isolate,
 body.competing #click-removes-wrap, body.competing #carve-reset, body.competing #log-toggle,
 body.competing #log-popover, body.competing #tool-advanced-row,
-body.watching #tool-help { display: none !important; }
+body.competing #tool-help { display: none !important; }
 body.competing #btn-undo:disabled { display: none; }
 
 #hud {
