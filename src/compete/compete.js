@@ -9,9 +9,9 @@
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
+import { account, githubLink } from './account.js';
 import { encode, apply, read, Recorder } from './film.js';
 import * as player from './watch.js';
-import { turnTo } from './turn.js';
 
 const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
@@ -27,6 +27,12 @@ const PICTURES = {
   'orbitozygomatic': { az: 62, el: 8, target: [-40, 0, 34], dist: 230 },
   'far-lateral': { az: 150, el: -24, target: [-14, -38, -30], dist: 220 },
 };
+// Framed 2x-Retina WebGL preview angles for the lobby's specimen window (aspect 2:1).
+const PREVIEW_VIEWS = {
+  'pterional': { az: 78, el: 10, target: [-18, -6, 16], dist: 420 },
+  'orbitozygomatic': { az: 56, el: 10, target: [-18, -6, 20], dist: 420 },
+  'far-lateral': { az: 150, el: -22, target: [-12, -22, -20], dist: 390 },
+};
 const SURFACE = ['group:Cortical veins', 'group:Middle cerebral artery'];
 const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
@@ -34,6 +40,10 @@ let chosen = OPERATIONS[0];   // the operation picked in the lobby
 let who = 'both';             // whose runs the leaderboard shows
 let run = null;               // the run in progress, or the last one
 let mine = null;              // id of the run just handed in, to point it out on the leaderboard
+let mintedToken = null;       // { id, token, surgery, expiresAt } kept in memory only, never localStorage
+
+// TODO(backend-cutover): drop r.username fallback once the legacy leaderboard is wiped.
+const githubLoginOf = (r) => (r && (r.github_login || r.username)) || '';
 
 const operations = {};
 const operation = (id) => operations[id] || (operations[id] = loadOperation(id).catch((err) => { delete operations[id]; throw err; }));
@@ -73,9 +83,9 @@ function route() {
     return lobby();
   }
   show('splash');
-  turnTo('profile');
 }
 function show(screen) {
+  if (screen !== 'compete') cancelPreview();
   document.body.dataset.screen = screen;
   $('#app').inert = screen !== 'app'; // what is behind the other screens is out of reach of the keyboard too
   if (screen !== 'app') { document.body.classList.remove('competing', 'watching'); $('#verdict').hidden = true; }
@@ -97,7 +107,11 @@ async function lobby() {
   const id = chosen;
   for (const b of $('#ops').children) b.setAttribute('aria-selected', b.dataset.id === id);
   $('#op-about').textContent = ABOUT[id];
-  turnTo(id);
+  const badge = $('#approach-badge');
+  if (badge) badge.textContent = `RIGHT ${TITLES[id].toUpperCase()}`;
+  if (mintedToken && mintedToken.surgery !== id) mintedToken = null;
+  renderAuthUI();
+  showApproachPreview(id);
   board();
   try {
     const op = await operation(id);
@@ -128,9 +142,17 @@ async function board() {
   const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Safety', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
+    const login = githubLoginOf(r);
+    const humanLabel = r.github_name && r.github_name !== login ? `${r.github_name} (@${login})` : `@${login}`;
     const name = r.player === 'agent'
-      ? [el('strong', '', agentName(r)), el('small', '', `agent of ${r.username}`)]
-      : [el('strong', '', r.username), whose === 'both' ? el('small', '', 'human') : null];
+      ? [
+        el('strong', '', agentName(r)),
+        el('small', 'who-sub', 'agent of ', githubLink(login, { avatar: r.avatar_url || true, avatarSize: 16, className: 'gh-link gh-inline' })),
+      ]
+      : [
+        githubLink(login, { label: humanLabel, avatar: r.avatar_url || true, avatarSize: 20, className: 'gh-link gh-primary' }),
+        whose === 'both' ? el('small', 'who-sub', 'human') : null,
+      ];
     let shot = null;
     if (k < 3 && !over && r.film) {
       shot = watchLink(r, pictures.get(r.id) || null);
@@ -165,12 +187,225 @@ const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#
 
 /** Small pictures of the best three, as each left the head, drawn here from the recordings. */
 const pictures = new Map();
+const idleYield = (ms = 80) => new Promise((resolve) => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: ms + 250 });
+  else setTimeout(resolve, ms);
+});
+
+const PREVIEW_W = 960, PREVIEW_H = 480;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const cutCache = new Map(); // op.id -> { box, data } precomputed fleck-free carve sub-volume
+let previewToken = 0, previewRaf = 0, previewSession = null, previewPose = null, previewOp = null;
+let previewSettled = Promise.resolve(), resolvePreviewSettled = null;
+
+function stopPreviewLoop() {
+  if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = 0; }
+  if (resolvePreviewSettled) { const r = resolvePreviewSettled; resolvePreviewSettled = null; r(); }
+}
+
+function cancelPreview() {
+  previewToken++;
+  stopPreviewLoop();
+  if (previewSession) { previewSession.close(); previewSession = null; }
+}
+
+/**
+ * Carve an operation's target bone zones cleanly into `carve` and cache the compact `{ box, data }`
+ * sub-volume per operation so subsequent approach switches upload in ~0.5 ms with zero jank.
+ * Dilates 2 voxels into adjacent air / grazing outer-and-inner surface cells (label === 0 and
+ * not dense keep-bone) so surface mesh triangles never drop below the 0.5 trilinear discard
+ * threshold, while stopping crisply at intact perimeter bone (label === 1 / >= 100 / dense solid).
+ */
+function cutApproach(carve, renderer, op) {
+  const cached = cutCache.get(op.id);
+  if (cached) {
+    carve.writeBox(cached.box, cached.data);
+    carve.markChanged(cached.box);
+    carve.upload(renderer, cached.box);
+    return;
+  }
+  atlas.grid.showSolid();
+  const label = op.label, solid = carve.solid.image.data, d = carve.data;
+  const nx = carve.nx, ny = carve.ny, nz = carve.nz, sl = nx * ny;
+  let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
+  for (const zone of op.zones) {
+    const cells = zone.at;
+    for (let k = 0; k < cells.length; k++) {
+      const i = cells[k];
+      d[i] = 255;
+      const z = (i / sl) | 0, rem = i - z * sl, y = (rem / nx) | 0, x = rem - y * nx;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+  }
+  if (x0 > x1) return;
+  const b = {
+    x0: Math.max(1, x0 - 3), y0: Math.max(1, y0 - 3), z0: Math.max(1, z0 - 3),
+    x1: Math.min(nx - 2, x1 + 3), y1: Math.min(ny - 2, y1 + 3), z1: Math.min(nz - 2, z1 + 3),
+  };
+  // Close 1-voxel interior suture pinholes surrounded on opposing sides by removed bone.
+  const closeIdx = [];
+  for (let z = b.z0; z <= b.z1; z++) {
+    for (let y = b.y0; y <= b.y1; y++) {
+      let i = b.x0 + y * nx + z * sl;
+      for (let x = b.x0; x <= b.x1; x++, i++) {
+        if (d[i] === 255 || label[i] >= 100) continue;
+        if ((d[i - 1] === 255 && d[i + 1] === 255)
+          || (d[i - nx] === 255 && d[i + nx] === 255)
+          || (d[i - sl] === 255 && d[i + sl] === 255)) {
+          closeIdx.push(i);
+        }
+      }
+    }
+  }
+  for (let k = 0; k < closeIdx.length; k++) d[closeIdx[k]] = 255;
+
+  // Expand 26-connected into adjacent air / grazing surface cells so outer & inner table
+  // mesh faces stay strictly above the 0.5 discard isosurface (eliminates bone flecks).
+  const dilateAir = (maxSolid) => {
+    const add = [];
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        let i = b.x0 + y * nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++) {
+          if (d[i] === 255 || label[i] !== 0 || solid[i] >= maxSolid) continue;
+          let hit = false;
+          for (let dz = -1; dz <= 1 && !hit; dz++) {
+            for (let dy = -1; dy <= 1 && !hit; dy++) {
+              const row = i + dz * sl + dy * nx;
+              if (d[row - 1] === 255 || d[row] === 255 || d[row + 1] === 255) hit = true;
+            }
+          }
+          if (hit) add.push(i);
+        }
+      }
+    }
+    for (let k = 0; k < add.length; k++) d[add[k]] = 255;
+  };
+  dilateAir(192);
+  dilateAir(64);
+
+  cutCache.set(op.id, { box: b, data: carve.copyBox(b) });
+  carve.markChanged(b);
+  carve.upload(renderer, b);
+}
+
+const sceneOf = (op) => ({
+  show: [...op.show, ...SURFACE],
+  hide: ['dura'],
+  cut: (carve) => cutApproach(carve, atlas.renderer, op),
+});
+
+const lerp = (a, b, t) => a + (b - a) * t;
+function blendPose(a, b, e) {
+  const pull = Math.min(42, Math.abs(b.az - a.az) * 0.4) * Math.sin(Math.PI * e);
+  return {
+    az: lerp(a.az, b.az, e),
+    el: lerp(a.el, b.el, e),
+    target: [lerp(a.target[0], b.target[0], e), lerp(a.target[1], b.target[1], e), lerp(a.target[2], b.target[2], e)],
+    dist: lerp(a.dist, b.dist, e) + pull,
+  };
+}
+
+let prewarmingCuts = false;
+function prewarmOps() {
+  if (prewarmingCuts) return;
+  prewarmingCuts = true;
+  (async () => {
+    for (const other of OPERATIONS) {
+      if (cutCache.has(other)) continue;
+      await previewSettled;
+      await idleYield(150);
+      if (document.body.dataset.screen !== 'compete' || active()) break;
+      await operation(other).catch(() => {});
+    }
+    prewarmingCuts = false;
+  })();
+}
+
+/**
+ * Render the 2x-Retina WebGL specimen window and smoothly orbit the live 3D camera between
+ * approaches at 60 fps. Keeps the preview session warm while in Compete (zero resize/teardown
+ * stalls between tab clicks) and stops rAF (0% idle GPU) once landed; closes cleanly on exit.
+ */
+async function showApproachPreview(id) {
+  const out = $('#approach-canvas');
+  if (!out) return;
+  const mine = ++previewToken;
+  stopPreviewLoop();
+  previewSettled = new Promise((r) => { resolvePreviewSettled = r; });
+  try {
+    const [op] = await Promise.all([operation(id), atlas.ready]);
+    if (mine !== previewToken || id !== chosen || document.body.dataset.screen !== 'compete') {
+      if (mine === previewToken) stopPreviewLoop();
+      return;
+    }
+    const ctx = out.getContext('2d');
+    const to = PREVIEW_VIEWS[id] || op.view;
+    const from = previewPose
+      ? { ...previewPose, target: [...previewPose.target] }
+      : { az: to.az + 16, el: to.el - 4, target: [...to.target], dist: to.dist + 26 };
+    const startOp = (previewOp && previewOp.id !== op.id) ? previewOp : op;
+    if (!previewSession) {
+      previewSession = atlas.openPreview(sceneOf(startOp), PREVIEW_W, PREVIEW_H);
+      previewOp = startOp;
+    }
+    const samePose = Math.abs(to.az - from.az) < 0.2 && Math.abs(to.el - from.el) < 0.2;
+    if (reducedMotion.matches || samePose) {
+      if (previewOp?.id !== op.id) previewSession.setScene(sceneOf(op));
+      previewSession.draw(() => look(to), ctx);
+      previewPose = { ...to, target: [...to.target] };
+      previewOp = op;
+      out.classList.add('on');
+      stopPreviewLoop();
+      prewarmOps();
+      return;
+    }
+    let swapped = previewOp?.id === op.id;
+    const span = Math.max(Math.abs(to.az - from.az), Math.abs(to.el - from.el) * 1.4);
+    const ms = Math.min(920, Math.max(460, span * 9));
+    const t0 = performance.now();
+    const step = (now) => {
+      if (mine !== previewToken || document.body.dataset.screen !== 'compete') return;
+      const t = Math.min(1, Math.max(0, (now - t0) / ms));
+      const e = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+      if (!swapped && t >= 0.42) {
+        swapped = true;
+        previewSession.setScene(sceneOf(op));
+        previewOp = op;
+      }
+      const pose = blendPose(from, to, e);
+      previewSession.draw(() => look(pose), ctx);
+      previewPose = pose;
+      if (!out.classList.contains('on')) out.classList.add('on');
+      if (t < 1) {
+        previewRaf = requestAnimationFrame(step);
+      } else {
+        if (!swapped) { previewSession.setScene(sceneOf(op)); previewOp = op; }
+        previewPose = { ...to, target: [...to.target] };
+        previewRaf = 0;
+        stopPreviewLoop();
+        prewarmOps();
+      }
+    };
+    step(t0);
+  } catch (err) {
+    console.warn(`No preview for ${id}`, err);
+    if (mine === previewToken) stopPreviewLoop();
+  }
+}
+
 function photographs(rows) {
   rows.reduce((before, [r, frame]) => before.then(async () => {
     if (pictures.has(r.id)) return;
     const [op, { evidence }] = await Promise.all([operation(r.surgery), load(r.id), atlas.ready]);
-    await new Promise((resolve) => { setTimeout(resolve, 30); }); // let the page breathe between pictures
-    if (!frame.isConnected || document.body.dataset.screen !== 'compete') return;
+    await previewSettled;
+    await idleYield(120); // let the lobby camera orbit & input breathe between WebGL snapshots
+    await previewSettled;
+    if (!frame.isConnected || document.body.dataset.screen !== 'compete' || previewRaf) return;
+    // Close any idle preview session briefly so photograph() owns the renderer cleanly.
+    if (previewSession) { previewSession.close(); previewSession = null; }
     const { steps } = read(evidence, atlas.carve);
     const picture = atlas.photograph({
       show: [...op.show, ...SURFACE], hide: ['dura'], place: () => look(PICTURES[op.id]),
@@ -186,8 +421,12 @@ function seg(sel, pick) {
 }
 seg('#board-who', (v) => { who = v; board(); });
 const HINTS = {
-  human: 'Any name will do; it is not tied to an account. The run is recorded, so others can watch it from the leaderboard. The clock starts as soon as the head is ready.',
-  agent: 'Open the agent instructions modal or copy the ready-to-paste prompt. It explains the operation, controls and scoring; the agent drives a browser and appears on the leaderboard with its model, effort level and your username.',
+  human: 'Start operating submits to the leaderboard under your GitHub account. Dry run uses full timed scoring locally without submitting anything.',
+  agent: 'Open the agent instructions modal or copy the ready-to-paste prompt. Your agent operates through window.pterion and appears on the leaderboard with its model, effort level, and a link to your GitHub profile.',
+};
+const AUTH_GATE_COPY = {
+  human: 'Sign in with GitHub to submit human runs under your verified GitHub account, or start a local dry run.',
+  agent: 'Sign in with GitHub to generate scoped agent run tokens and attribute agent runs to your GitHub profile.',
 };
 let as = 'human';
 function enterAs(v) {
@@ -195,42 +434,113 @@ function enterAs(v) {
   for (const b of $('#enter-as').children) b.classList.toggle('on', b.dataset.v === v);
   $('#enter-human').hidden = v !== 'human';
   $('#enter-agent').hidden = v !== 'agent';
+  const gateDry = $('#gate-dry-run');
+  if (gateDry) gateDry.hidden = v !== 'human';
   $('#enter-hint').textContent = HINTS[v];
+  $('#auth-gate-copy').textContent = AUTH_GATE_COPY[v];
+  renderAuthUI();
 }
 seg('#enter-as', enterAs);
-enterAs('human');
 
-try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
-/** The username typed in, kept for next time; empty (with validation shown) if there is none. */
-function username() {
-  const input = $('#username'), name = input.value.trim();
-  if (!name) {
-    input.value = '';
-    $('#enter-form').reportValidity();
-    input.focus();
-    return '';
-  }
-  try { localStorage.setItem('pterion-username', name); } catch { /* private window */ }
-  return name;
+function activeToken() {
+  if (!mintedToken) return null;
+  if (mintedToken.surgery !== chosen) return null;
+  if (Date.parse(mintedToken.expiresAt) <= Date.now()) { mintedToken = null; return null; }
+  return mintedToken;
 }
-$('#enter-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const name = username(), b = $('#start');
-  if (!name) return;
-  if (as === 'agent') { openAgentDialog(name); return; }
-  b.disabled = true;
-  b.textContent = 'Getting the head ready';
-  try { await start({ surgery: chosen, player: 'human', username: name }); } catch (err) {
+
+function renderAuthUI() {
+  const user = account.user;
+  const gate = $('#auth-gate'), authed = $('#enter-authed'), gateNote = $('#auth-gate-note');
+  if (gate) gate.hidden = !!user;
+  if (authed) authed.hidden = !user;
+  if (gateNote && user) gateNote.hidden = true;
+  if (!user) return;
+  $('#signed-in-role').textContent = as === 'agent' ? 'Agent of' : 'Operating as';
+  $('#signed-in-link').replaceChildren(githubLink(user.login, { avatar: user.avatar, avatarSize: 18, className: 'gh-link' }));
+  const tok = activeToken();
+  const statusEl = $('#agent-token-status');
+  const mintBtn = $('#mint-token');
+  const dlgMintBtn = $('#dialog-mint-token');
+  if (tok) {
+    const mins = Math.max(1, Math.round((Date.parse(tok.expiresAt) - Date.now()) / 60000));
+    statusEl.textContent = `Scoped token ready for ${TITLES[chosen]} (expires in ~${mins} min, kept in memory only).`;
+    statusEl.classList.add('ready');
+    mintBtn.textContent = 'Regenerate token';
+    if (dlgMintBtn) dlgMintBtn.textContent = 'Regenerate token';
+  } else {
+    statusEl.textContent = 'Generate a short-lived scoped token if your agent drives a separate browser. Tokens only submit runs and never access GitHub.';
+    statusEl.classList.remove('ready');
+    mintBtn.textContent = 'Generate run token';
+    if (dlgMintBtn) dlgMintBtn.textContent = 'Generate run token';
+  }
+}
+
+$('#enter-signin').addEventListener('click', () => {
+  account.signIn((msg) => {
+    const n = $('#auth-gate-note');
+    n.textContent = msg;
+    n.hidden = false;
+  });
+});
+
+async function handleMintToken(btn) {
+  const idle = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Generating…';
+  try {
+    mintedToken = await account.mintAgentToken(chosen);
+    renderAuthUI();
+    if (agentDialog?.open && account.user) await refreshAgentDialog(account.user);
+  } catch (err) {
+    const s = $('#agent-token-status');
+    s.textContent = err.message || 'Could not generate a run token.';
+    s.classList.remove('ready');
+    btn.textContent = idle;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('#mint-token').addEventListener('click', (e) => handleMintToken(e.currentTarget));
+$('#dialog-mint-token')?.addEventListener('click', (e) => handleMintToken(e.currentTarget));
+document.addEventListener('pterion-tokens-revoked', () => {
+  mintedToken = null;
+  renderAuthUI();
+  if (agentDialog?.open && account.user) refreshAgentDialog(account.user);
+});
+
+async function launchHuman(btn, { dryRun = false } = {}) {
+  if (!dryRun && !account.user) {
+    account.signIn((msg) => { $('#auth-gate-note').textContent = msg; $('#auth-gate-note').hidden = false; });
+    return;
+  }
+  const idle = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Getting the head ready';
+  try { await start({ surgery: chosen, player: 'human', dryRun }); } catch (err) {
     $('#op-about').textContent = `The run could not start: ${err.message}`;
   }
-  b.disabled = false;
-  b.textContent = 'Start operating';
+  btn.disabled = false;
+  btn.textContent = idle;
+}
+$('#start').addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: false }));
+$('#dry-run')?.addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
+$('#gate-dry-run')?.addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
+
+$('#get-manual').addEventListener('click', () => {
+  if (!account.user) return;
+  openAgentDialog(account.user);
 });
 
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
-const task = (name) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)} (that is the username to give)`;
+const task = (user, tok) => {
+  const authClause = tok
+    ? `using agent run token ${JSON.stringify(tok.token)}`
+    : 'using the browser\'s signed-in GitHub session (or ask me for a scoped agent run token if your browser is not signed in)';
+  return `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of @${user.login}, ${authClause}`;
+};
 const EFFORT = 'State your model and the effort level you are running at. If you cannot tell your effort level, ask me before you start.';
-const promptText = (name) => `Read ${manualAt()} and follow it to perform ${task(name)} in Pterion's competition. ${EFFORT}`;
+const promptText = (user, tok) => `Read ${manualAt()} and follow it to perform ${task(user, tok)} in Pterion's competition. ${EFFORT}`;
 
 async function copyText(text, btn, idleText) {
   let ok = false;
@@ -282,33 +592,33 @@ function unwrapMarkdown(md) {
 }
 
 let manualCache = null;
-async function loadManualText(name) {
+async function loadManualText(user, tok) {
   if (!manualCache) {
     const res = await fetch('compete/agents.md', { cache: 'no-cache' });
     if (!res.ok) throw new Error(res.status);
     manualCache = unwrapMarkdown(await res.text());
   }
-  return `> **Your task:** ${task(name)}. ${EFFORT}\n\n${manualCache}`;
+  return `> **Your task:** ${task(user, tok)}. ${EFFORT}\n\n${manualCache}`;
 }
 
 const agentDialog = $('#agent-dialog');
-let dialogState = { prompt: '', manual: '', name: '' };
+let dialogState = { prompt: '', manual: '', login: '' };
 
-async function openAgentDialog(name) {
-  const prompt = promptText(name);
-  dialogState = { prompt, manual: '', name };
+async function refreshAgentDialog(user) {
+  const tok = activeToken();
+  const prompt = promptText(user, tok);
+  dialogState = { prompt, manual: '', login: user.login };
   $('#agent-target-op').textContent = `Right ${TITLES[chosen]} approach`;
   $('#agent-target-slug').textContent = chosen;
-  $('#agent-target-user').textContent = `agent of ${name}`;
+  $('#agent-target-user').replaceChildren(
+    'agent of ',
+    githubLink(user.login, { avatar: user.avatar, avatarSize: 16, className: 'gh-link gh-inline' }),
+  );
   $('#agent-prompt-text').textContent = prompt;
   $('#agent-manual-text').textContent = 'Loading agents.md…';
   $('#dialog-copy-manual').disabled = $('#dialog-download-manual').disabled = true;
-  if (agentDialog && typeof agentDialog.showModal === 'function') {
-    agentDialog.showModal();
-    agentDialog.scrollTop = 0;
-  }
   try {
-    const text = await loadManualText(name);
+    const text = await loadManualText(user, tok);
     if (dialogState.prompt !== prompt) return;
     dialogState.manual = text;
     $('#agent-manual-text').textContent = text;
@@ -316,6 +626,14 @@ async function openAgentDialog(name) {
   } catch (err) {
     $('#agent-manual-text').textContent = `Could not load compete/agents.md (${err.message}).`;
   }
+}
+
+async function openAgentDialog(user) {
+  if (agentDialog && typeof agentDialog.showModal === 'function') {
+    agentDialog.showModal();
+    agentDialog.scrollTop = 0;
+  }
+  await refreshAgentDialog(user);
 }
 
 $('#agent-dialog-close')?.addEventListener('click', () => agentDialog.close());
@@ -333,15 +651,22 @@ $('#dialog-download-manual')?.addEventListener('click', () => {
 });
 
 $('#copy-prompt').addEventListener('click', (e) => {
-  const name = username();
-  if (!name) return;
-  copyText(promptText(name), e.currentTarget, 'Copy prompt');
+  if (!account.user) return;
+  copyText(promptText(account.user, activeToken()), e.currentTarget, 'Copy prompt');
 });
+
+account.onChange(() => {
+  if (!account.user) mintedToken = null;
+  renderAuthUI();
+  if (document.body.dataset.screen === 'compete') board();
+});
+enterAs('human');
 
 // ---------------------------------------------------------------- a run
 
 /** The head and the bar across the top, for a run or a replay of one. */
-function stage(op, title) {
+function stage(op, ...titleNodes) {
+  cancelPreview();
   player.close();
   document.body.classList.remove('watching');
   atlas.beginCompete(op.show);
@@ -352,7 +677,7 @@ function stage(op, title) {
   $('#app').classList.add('no-sidebar');
   $('#hud').hidden = false;
   $('#verdict').hidden = true;
-  $('#hud-op').textContent = title;
+  $('#hud-op').replaceChildren(...titleNodes);
   note('');
 }
 
@@ -366,7 +691,10 @@ async function replay(id) {
     await atlas.ready;
     if (mineNow !== asked || location.hash !== `#compete/watch/${id}`) return; // left again while it loaded
     chosen = r.surgery;
-    stage(op, r.player === 'agent' ? `${agentName(r)}, agent of ${r.username}` : r.username);
+    const login = githubLoginOf(r);
+    const gh = githubLink(login, { avatar: r.avatar_url || true, avatarSize: 16, className: 'gh-link gh-hud' });
+    if (r.player === 'agent') stage(op, `${agentName(r)}, agent of `, gh);
+    else stage(op, gh);
     document.body.classList.add('watching');
     player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, progress, said }) => {
       $('#hud-clock').textContent = clock(s);
@@ -386,22 +714,36 @@ async function replay(id) {
 }
 $('#player-close').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 
-/** Begin a run. `player` is 'human' or 'agent'; an agent also gives its model, with its effort level. */
-export async function start({ surgery, player, username, model = null }) {
+/** Begin a run. `player` is 'human' or 'agent'; `dryRun` runs full local scoring without submission. */
+export async function start({ surgery, player, model = null, token = null, dryRun = false }) {
   if (active()) throw new Error('A run is already on.');
+  await account.ready;
+  const user = account.user;
+  if (shared && !dryRun) {
+    if (player === 'human' && !user) throw new Error('Sign in with GitHub before starting a competition run.');
+    if (player === 'agent' && !token && !user) throw new Error('Pass a scoped agent run token (ptr_...) or sign in with GitHub in this browser first.');
+  }
   const op = await operation(surgery);
   await atlas.ready;
   chosen = surgery;
-  stage(op, op.title);
-  run = { op, player, username, model, t0: performance.now(), ended: false, left: HEALTH, health: HEALTH, progress: 0, harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], moves: new Recorder(), done: null };
+  if (dryRun) stage(op, op.title, el('span', 'hud-dry-badge', 'Dry run'));
+  else stage(op, op.title);
+  run = {
+    op, player, model, token: token || null, dryRun: !!dryRun,
+    github_id: user?.id ?? null, github_login: user?.login || null,
+    github_name: user?.name || null, avatar_url: user?.avatar || null,
+    t0: performance.now(), ended: false, left: HEALTH, health: HEALTH, progress: 0,
+    harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], moves: new Recorder(), done: null,
+  };
   history.pushState(null, '', location.search + RUNNING);
   $('#hud-leave').disabled = false;
+  $('#hud-finish').title = dryRun ? 'Hand in dry run for local score (not submitted)' : `Opens at ${HAND_IN} progress`;
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
   atlas.hooks.tool = (tool, r, a, b, on) => { if (!run.moves.now) glance(true); run.moves.tool(ms(), tool, r, a, b, on); watch(); };
   atlas.hooks.dura = (from, to, r) => run.moves.dura(ms(), from, to, r);
   atlas.hooks.stroke = (op_, holes) => { record(op_, holes); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
   tick();
-  note(`You can hand in once progress reaches ${HAND_IN}.`);
+  note(dryRun ? 'Dry run — hand in any time to see your local score.' : `You can hand in once progress reaches ${HAND_IN}.`);
   clearInterval(run.timer);
   run.timer = setInterval(tick, 250);
   clearInterval(run.glances);
@@ -473,7 +815,7 @@ function weigh() {
   run.health = harm.critical ? 0 : health;
   run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
   gauges(run.health, run.progress);
-  $('#hud-finish').disabled = !ready();
+  $('#hud-finish').disabled = !run.dryRun && !ready();
   if (harm.critical) end('critical');
 }
 /** Enough has been done to hand the run in. Goes by the number on the bar. */
@@ -545,7 +887,7 @@ function stop() {
 export async function handIn() {
   if (active()) {
     weigh();
-    if (active() && !ready()) throw new Error(`Progress is ${run.progress.toFixed(1)}. A run can be handed in from ${HAND_IN}.`);
+    if (active() && !run.dryRun && !ready()) throw new Error(`Progress is ${run.progress.toFixed(1)}. A run can be handed in from ${HAND_IN}.`);
   }
   return end('completed');
 }
@@ -570,15 +912,20 @@ export function end(outcome) {
     r.health = result.health; r.progress = result.progress;
     gauges(result.health, result.progress); // the bars stop at what was scored
     verdict(result);
+    const said = $('#verdict-saved');
+    if (r.dryRun) {
+      said.textContent = 'Dry run — scored locally and not submitted to the leaderboard.';
+      return { ...result, dryRun: true, saved: said.textContent };
+    }
     const row = {
-      surgery: result.surgery, rules: RULES, player: r.player, username: r.username, model: r.model,
+      surgery: result.surgery, rules: RULES, player: r.player, model: r.model,
+      github_id: r.github_id, github_login: r.github_login, github_name: r.github_name, avatar_url: r.avatar_url,
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
     const { carve } = atlas;
     const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film, live: r.moves.out() } };
-    const said = $('#verdict-saved');
     try {
-      mine = (await submit(row, evidence)).id;
+      mine = (await submit(row, evidence, { csrf: account.csrf, agentToken: r.token || '', preview: account.isPreview })).id;
       said.textContent = shared ? 'On the leaderboard.' : `Kept in this browser. ${unshared}`;
     } catch (err) {
       mine = (await keep(row, evidence)).id;
@@ -592,8 +939,9 @@ export function end(outcome) {
 function verdict(v) {
   const box = $('#verdict');
   box.classList.toggle('bleed', v.outcome === 'critical');
-  $('#verdict-title').textContent = v.outcome === 'critical' ? 'Critical bleeding encountered'
-    : `${run.op.title} approach, handed in`;
+  const suffix = run.dryRun ? ' · Dry run' : '';
+  $('#verdict-title').textContent = v.outcome === 'critical' ? `Critical bleeding encountered${suffix}`
+    : `${run.op.title} approach${run.dryRun ? ' · Dry run' : ', handed in'}`;
   $('#verdict-text').textContent = v.outcome === 'critical'
     ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
     : '';
@@ -610,15 +958,15 @@ function verdict(v) {
     ...(v.time_lost ? [line('Time', `−${v.time_lost}`)] : []),
     ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('No harm done', '')]));
   $('#verdict-detail').replaceChildren(work, harm);
-  $('#verdict-saved').textContent = 'Sending the result.';
+  $('#verdict-saved').textContent = run.dryRun ? 'Dry run — scored locally and not submitted to the leaderboard.' : 'Sending the result.';
   box.hidden = false;
   $('#verdict-again').focus();
 }
 $('#verdict-look').addEventListener('click', () => { $('#verdict').hidden = true; note('The run is over. Leave takes you back.'); $('#hud-leave').disabled = false; });
 $('#verdict-board').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 $('#verdict-again').addEventListener('click', () => {
-  const { op, player, username, model } = run;
-  start({ surgery: op.id, player, username, model }).catch((err) => note(err.message));
+  const { op, player, model, token, dryRun } = run;
+  start({ surgery: op.id, player, model, token, dryRun }).catch((err) => note(err.message));
 });
 
 /** What an agent is told after each action (see agent.js). */

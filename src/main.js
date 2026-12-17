@@ -2105,40 +2105,42 @@ function beginCompete(show = []) {
 }
 
 /**
- * A picture of the head as it would be with other cuts in it, leaving everything as it was.
- * `cut(carve)` makes the cuts; `show` is as in beginCompete, `hide` is layers to leave out.
- * Returns a canvas.
+ * Open a temporary off-screen WebGL preview session at `w × h` with custom visibility and cuts,
+ * saving all Train state and restoring it cleanly when `close()` is called.
+ * Calling `draw(place, destCtx)` renders one Retina frame without re-baking shadows.
  */
-function photograph({ show = [], hide = [], place, cut }, w, h) {
+function openPreview({ show = [], hide = [], cut }, w, h) {
   const kept = {
     on: parts.map((p) => p.on), layers: { ...state.layers }, section: state.section.on, opacity: $('#bone-opacity').value,
     selected: state.selected, compete: state.compete, cut: carve.snapshot(), events: log.events.slice(),
     pos: camera.position.clone(), up: camera.up.clone(), target: controls.target.clone(), ratio: renderer.getPixelRatio(),
   };
   const opacity = (v) => { $('#bone-opacity').value = v; $('#bone-opacity').dispatchEvent(new Event('input')); };
-  const picture = document.createElement('canvas');
-  picture.width = w; picture.height = h;
+  let closed = false, sized = false;
   state.compete = true; // nothing done here is to be saved
-  try {
-    setSelected(null);
-    setHovered(null);
-    if (kept.section) setSection(false);
-    opacity(1);
-    for (const p of parts) p.on = startsOn(p) || show.includes(p.name) || show.includes(`group:${p.group}`);
-    for (const k of Object.keys(state.layers)) state.layers[k] = !hide.includes(k);
-    refreshVisibility();
+  function setScene({ show: s = [], hide: hd = [], cut: fn }) {
+    if (closed) return;
+    for (const k of Object.keys(state.layers)) state.layers[k] = !hd.includes(k);
+    for (const p of parts) {
+      p.on = startsOn(p) || s.includes(p.name) || s.includes(`group:${p.group}`);
+      p.shown = p.on && layerOn(p);
+      p.mesh.visible = p.shown;
+    }
     carve.clear(renderer);
-    cut(carve);
+    if (fn) fn(carve);
     syncCarve();
-    place();
-    renderer.setPixelRatio(1);
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    if (!sized) {
+      sized = true;
+      renderer.setPixelRatio(1);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
     invalidateShadows();
-    window.atlas.renderNow();
-    picture.getContext('2d').drawImage(canvas, 0, 0, w, h);
-  } finally {
+  }
+  function close() {
+    if (closed) return;
+    closed = true;
     renderer.setPixelRatio(kept.ratio);
     parts.forEach((p, i) => { p.on = kept.on[i]; });
     Object.assign(state.layers, kept.layers);
@@ -2160,6 +2162,46 @@ function photograph({ show = [], hide = [], place, cut }, w, h) {
     log.events.push(...kept.events);
     if (log.onchange) log.onchange();
   }
+  try {
+    setSelected(null);
+    setHovered(null);
+    if (kept.section) setSection(false);
+    opacity(1);
+    // Load all skull + cervical bone occupancies into carve.solid once so switching preview scenes
+    // (e.g. Pterional <-> Far lateral) never re-uploads the 14 MB solid 3D texture mid-animation.
+    if (grid) {
+      boneKey = '__preview__';
+      grid.setBones(parts.filter((p) => p.capKey === 'bone'));
+      grid.showSolid();
+    }
+    setScene({ show, hide, cut });
+  } catch (err) {
+    close();
+    throw err;
+  }
+  return {
+    setScene,
+    draw(place, ctx) {
+      if (closed) return;
+      place();
+      window.atlas.renderNow();
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(canvas, 0, 0, w, h);
+    },
+    close,
+  };
+}
+
+/**
+ * A picture of the head as it would be with other cuts in it, leaving everything as it was.
+ * `cut(carve)` makes the cuts; `show` is as in beginCompete, `hide` is layers to leave out.
+ * Returns a canvas.
+ */
+function photograph({ show = [], hide = [], place, cut }, w, h) {
+  const picture = document.createElement('canvas');
+  picture.width = w; picture.height = h;
+  const session = openPreview({ show, hide, cut }, w, h);
+  try { session.draw(place, picture.getContext('2d')); } finally { session.close(); }
   return picture;
 }
 
@@ -3034,7 +3076,7 @@ ready.catch((err) => {
 // Handy when poking at the scene from the browser console.
 window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
-  ready, hooks, photograph, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
+  ready, hooks, openPreview, photograph, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
   get torn() { return torn; },
   log, get grid() { return grid; }, throughAt, entryNear,
   /** What a burr of radius r at `at`, pointing along `dir`, would touch as things stand. */
