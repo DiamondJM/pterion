@@ -38,9 +38,8 @@
 <body data-screen="splash">
 <script>
   // Which screen to open on, before anything is drawn: the entry page, unless the address says
-  // otherwise. #train and #compete can be linked to; ?agent is how an AI model comes in, and
-  // ?attempt is the arena's (arena/), which wants the bare simulator.
-  document.body.dataset.screen = /[?&]attempt=/.test(location.search) || /^#train\b/.test(location.hash) ? 'app'
+  // otherwise. #train and #compete can be linked to; ?agent is how an AI model comes in.
+  document.body.dataset.screen = /^#train\b/.test(location.hash) ? 'app'
     : /[?&]agent\b/.test(location.search) || /^#compete\b/.test(location.hash) ? 'compete' : 'splash';
 </script>
 

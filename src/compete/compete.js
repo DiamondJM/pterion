@@ -82,7 +82,7 @@ function route() {
     show('compete');
     return lobby();
   }
-  if (!/[?&]attempt=/.test(location.search)) show('splash'); // the arena has the bare simulator
+  show('splash');
 }
 function show(screen) {
   document.body.dataset.screen = screen;
@@ -611,7 +611,6 @@ export async function start({ surgery, player, model = null, token = null, dryRu
   $('#hud-leave').disabled = false;
   $('#hud-finish').title = dryRun ? 'Hand in dry run for local score (not submitted)' : `Opens at ${HAND_IN} progress`;
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
-  atlas.hooks.retract = op.retract;
   atlas.hooks.tool = (tool, r, a, b, on) => { if (!run.moves.now) glance(true); run.moves.tool(ms(), tool, r, a, b, on); watch(); };
   atlas.hooks.dura = (from, to, r) => run.moves.dura(ms(), from, to, r);
   atlas.hooks.stroke = (op_, holes) => { record(op_, holes); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
@@ -775,7 +774,7 @@ export function end(outcome) {
   r.done = new Promise((resolve) => { setTimeout(resolve, 0); }).then(async () => {
     atlas.hooks.stroke = record;
     atlas.endStroke();
-    atlas.hooks.stroke = atlas.hooks.retract = null;
+    atlas.hooks.stroke = null;
     atlas.setTool('pointer');
     const all = strokes();
     // The last moments of a stroke can do more harm than was weighed while it was on.

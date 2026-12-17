@@ -11,7 +11,8 @@
 
 // 2: time costs from the start, and more (2026-12-15). 3: dura opens, and covers what is under it until then (2026-12-16).
 // 4: scored as under 3, but runs are recorded with their movement; the boards start empty (2026-12-16)
-// 5: the score is health (50, drained by harm and time) plus progress (up to 50) (2026-12-16)
+// 5: the score is health (50, drained by harm and time) plus progress (up to 50) (2026-12-16). Dura that is hidden is no longer let off
+//    over the sphenoid and zygoma; the one run listed by then had not used that, so still rule 5.
 export const RULES = 5;
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
@@ -94,7 +95,8 @@ export function damage(op, strokes, rules = RULES) {
     for (const c of e.contacts) {
       let how;
       if (c.kind === 'dura') {
-        // Dura that is switched off has been held back, which is how the deep bone is reached.
+        // Only for runs from before rule 3 (see below). Dura that was switched off was let off then
+        // while the deep bone was drilled; now hiding it makes no difference.
         if (!burr || (!c.shown && op.retract.length && retracted)) continue;
         dura.deep = Math.max(dura.deep, c.depth); dura.sum += c.depth; dura.strokes++;
         continue;

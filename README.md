@@ -99,8 +99,8 @@ Pressed in more than half a millimetre further than that (`duraStands` in `src/m
 a 6 mm burr, 3 mm for a 10 mm one), it opens the dura right through, as wide as the ball is there,
 0.4 seconds later or when the stroke ends. Bare dura with no bone beside it is never drilled,
 however long the burr is held over it. The holes are kept in a second voxel volume and are undone,
-saved and put back with the bone. Dura whose layer is off has been held back and is not opened. The
-craniotome does not open dura.
+saved and put back with the bone. In training, dura whose layer is off has been held back and is not
+opened; in a Compete run it is there whether it is displayed or not. The craniotome does not open dura.
 
 If the files change while the page is open (after an update), a note at the bottom offers a
 reload.
@@ -224,7 +224,7 @@ the score out again, and says so if it is not the one that was handed in.
 The head behind the Compete page turns to the approach that is picked (`src/compete/turn.js`).
 `data/turn.jpg` holds the frames, rendered from the atlas with each approach's bone taken out.
 
-The pterional zones follow `arena/evaluate.py`; the zones of the other two are worked out in
+The pterional zones follow the textbook outline in `tools/pterional.py`; the zones of the other two are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
 The points for harm are in `src/compete/score.js`. Raise `RULES` there when any of it changes, so
 that old and new scores are not ranked together. That also starts the boards empty: the runs made
