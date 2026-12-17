@@ -168,7 +168,7 @@ function weigh() {
   w.verdict = '';
   if (k < steps.length) return;
   const r = evaluate(op, { carve: atlas.carve, grid: atlas.grid, strokes: w.strokes, seconds: run.seconds, outcome: run.outcome });
-  w.verdict = run.outcome === 'critical' ? (harm.critical ? `Critical bleeding: ${harm.critical.name}` : '')
+  w.verdict = run.outcome === 'critical' ? (harm.critical ? `Critical bleeding: ${harm.critical.name}` : 'Safety ran out: score 0')
     : run.rules !== RULES[run.surgery] ? `Score ${run.score.toFixed(1)}, under earlier rules`
     : Math.abs(r.score - run.score) > ELSEWHERE ? `This recording works out to ${r.score.toFixed(1)}, not the ${run.score.toFixed(1)} handed in.`
       : `Score ${run.score.toFixed(1)}`;

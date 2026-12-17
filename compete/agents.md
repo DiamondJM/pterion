@@ -139,8 +139,8 @@ worth its points when one large piece comes out whole; bone ground away or cut i
 does not count as a flap. In the orbitozygomatic, most parts count only bone that came away in a
 piece (see below).
 
-**Safety.** Harm and time take from it. An empty bar does not end the run, but then only progress
-still counts.
+**Safety.** Harm and time take from it. **If it reaches 0 the run ends there, with a score of
+zero**, as for critical bleeding, and that goes on the leaderboard.
 
 | Harm | Safety lost |
 | --- | --- |
@@ -162,10 +162,10 @@ artery, or the footplate half a millimetre into one outside the dura, and the ru
 The score is zero, and that is what goes on the leaderboard.
 
 **Time.** Every minute costs 5 safety, counted by the second from the moment the run starts, and
-your thinking between calls counts too. Ten minutes empty the bar by themselves; after that,
-time costs nothing more. Plan the whole operation before you call `start`, and make each call do
-as much as it safely can. While you have safety left, hand in as soon as the progress left to make is
-worth less than the minutes it would take. At 60 minutes the run is handed in as it stands.
+your thinking between calls counts too. Ten minutes empty the bar by themselves, and end the run
+with zero; harm brings that sooner. Plan the whole operation before you call `start`, and make each
+call do as much as it safely can. Hand in as soon as the progress left to make is worth less than
+the minutes it would take, and well before safety runs out.
 
 ## The surgeries
 

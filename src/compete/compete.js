@@ -5,7 +5,8 @@
 // The simulator does not know about any of this beyond a few switches (beginCompete, hooks and
 // state.locked in src/main.js). A run is watched through the tool log: after every contact and
 // every stroke, and four times a second for the time that drains away, both bars are worked out
-// again (score.js). The score is the two added up. Opening a great artery ends the run with zero.
+// again (score.js). The score is the two added up. Opening a great artery ends the run with zero, and so
+// does safety running out.
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
@@ -705,14 +706,14 @@ function weigh() {
     if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name, true);
   }
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
-  if (health <= 0 && run.health > 0) note('Safety is at 0. Only progress counts now.', true);
   if (left !== run.left) run.moves.hurt(ms(), left);
   run.left = left;
   run.health = harm.critical ? 0 : health;
   run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
   gauges(run.health, run.progress);
   $('#hud-finish').disabled = !run.dryRun && !ready();
-  if (harm.critical) end('critical');
+  // A great artery opened, or safety run out: the run is over, with zero.
+  if (harm.critical || health <= 0) end('critical');
 }
 /** Enough has been done to hand the run in. Goes by the number on the bar. */
 const ready = () => Number(run.progress.toFixed(1)) >= HAND_IN;
@@ -805,7 +806,9 @@ export function end(outcome) {
     const all = strokes();
     // The last moments of a stroke can do more harm than was weighed while it was on.
     if (outcome === 'completed' && damage(r.op, all).critical) outcome = 'critical';
-    const result = evaluate(r.op, { carve: atlas.carve, grid: atlas.grid, strokes: all, seconds: (r.ended - r.t0) / 1000, outcome });
+    const at = { carve: atlas.carve, grid: atlas.grid, strokes: all, seconds: (r.ended - r.t0) / 1000 };
+    let result = evaluate(r.op, { ...at, outcome });
+    if (outcome === 'completed' && result.health <= 0) result = evaluate(r.op, { ...at, outcome: outcome = 'critical' }); // nothing was left of safety
     r.result = result;
     r.health = result.health; r.progress = result.progress;
     gauges(result.health, result.progress); // the bars stop at what was scored
@@ -838,13 +841,14 @@ function verdict(v) {
   box.classList.toggle('bleed', v.outcome === 'critical');
   const kicker = $('#verdict-kicker');
   if (kicker) {
-    kicker.textContent = v.outcome === 'critical' ? 'CRITICAL BLEEDING'
+    kicker.textContent = v.outcome === 'critical' ? (v.critical ? 'CRITICAL BLEEDING' : 'SAFETY RAN OUT')
       : run.dryRun ? 'DRY RUN · LOCAL VERDICT' : 'APPROACH VERDICT';
   }
-  $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — critical bleeding`
+  $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — ${v.critical ? 'critical bleeding' : 'safety ran out'}`
     : `${run.op.title} approach`;
   $('#verdict-text').textContent = v.outcome === 'critical'
-    ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
+    ? (v.critical ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
+      : 'Safety reached 0. The run ends here, with a score of zero.')
     : '';
   const facts = [el('b', '', v.score.toFixed(1))];
   if (v.outcome === 'completed') {
@@ -876,7 +880,7 @@ export function standing() {
   return {
     surgery: run.op.id, seconds_used: Math.round(seconds()), safety: Math.round(run.health * 10) / 10, progress: Math.round(run.progress * 10) / 10,
     harm: run.harm ? [...run.harm.items, ...run.stray.items].slice(0, 8).map((h) => ({ name: h.name, depth_mm: h.depth && Math.round(h.depth * 10) / 10, points: Math.round(h.points * 10) / 10 })) : [],
-    over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : 'the run has ended') : undefined,
+    over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : run.health <= 0 ? 'safety ran out: the score is zero' : 'the run has ended') : undefined,
   };
 }
 

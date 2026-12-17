@@ -3,7 +3,8 @@
 // A run has two bars. Safety starts at 50; harm and time take from it. (The code, the recordings
 // and the database call it health.) Progress starts at 0 and goes to 50 as the operation is done.
 // The score is the two added up, at any moment: what the bars show when the run is handed in is
-// what it scores. Opening a great artery makes it zero.
+// what it scores. Opening a great artery makes it zero, and so does letting health run out (outcome
+// 'critical' either way; `critical` names the artery when there is one).
 //
 // Nothing here touches the page. damage() needs only the tool log. progressOf() looks at which
 // cells of the bone grid are gone, against the zones tools/build_compete.py worked out. If any of
