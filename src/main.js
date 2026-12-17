@@ -124,7 +124,7 @@ let grid = null;  // where the bone is, cell by cell (see bonegrid.js)
 let boneKey = ''; // the bones the grid was last built for
 let loaded = false;
 let barriers = []; // displayed dura, brain and ventricle parts: what stops a bone tool (see reachable)
-const hooks = { contact: null, stroke: null, retract: null }; // what a scored run listens to (see src/compete/compete.js)
+const hooks = { contact: null, stroke: null, retract: null, tool: null, dura: null }; // what a scored run listens to (see src/compete/compete.js)
 let barrierShown = false; // whether any of them is dura or brain
 
 // ---------------------------------------------------------------- materials
@@ -2271,6 +2271,7 @@ function duraGives(drag, all = false) {
       });
     }
     torn.disc(renderer, from, to, r);
+    if (hooks.dura) hooks.dura(from, to, r);
     for (const [mid, area] of whole) if (torn.removedAt(mid)) drag.torn += area / 2;
   }
   hlDirty = true;
@@ -2416,6 +2417,7 @@ function burrAt(clientX, clientY) {
   drag.at = [clientX, clientY];
   const c = hit.c;
   const last = drag.last;
+  if (hooks.tool) hooks.tool('burr', r, c, null, !!last && last.distanceTo(c) < 4 * r);
   if (last) {
     const gap = last.distanceTo(c);
     if (gap < 4 * r) { // fill in between samples so a fast drag leaves a groove, not dots
@@ -2696,8 +2698,9 @@ function kerfAt(clientX, clientY) {
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
   const a = new THREE.Vector3().copy(d).multiplyScalar(run.tIn - 1).add(o);
   const b = new THREE.Vector3().copy(d).multiplyScalar(run.tOut + KERF_PAST).add(o);
-  const last = drag.last;
-  if (last && last.a.distanceTo(a) < 4 && last.b.distanceTo(b) < 8) {
+  const last = drag.last, on = !!last && last.a.distanceTo(a) < 4 && last.b.distanceTo(b) < 8;
+  if (hooks.tool) hooks.tool('craniotome', KERF / 2, a, b, on);
+  if (on) {
     // Fill in between the two measured points, so the cut is a slot and not a row of holes.
     const n = Math.max(1, Math.ceil(Math.max(last.a.distanceTo(a), last.b.distanceTo(b)) / (0.4 * KERF)));
     for (let k = 1; k <= n; k++) {
@@ -3046,6 +3049,17 @@ window.atlas = {
   /** What a burr of radius r at `at`, pointing along `dir`, would touch as things stand. */
   touching(at, r, dir) { const d = { contacts: new Map(), giving: [], torn: 0 }; touch(d, at, r, dir); return d.contacts; },
   renderNow() { if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },
+  /** Bone or dura has changed, or only the camera has moved: draw it in the next frame. */
+  redraw(cut = true) { if (cut) { hlDirty = true; invalidateShadows(); } requestRender(); },
+  /** The burr's ring, as while drilling, around a ball of radius r at a point of the head; with no point, put it away. */
+  ring(at, r) {
+    const p = at && vPick.copy(at).project(camera);
+    if (!p || Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || p.z > 1) { burrRing.setAttribute('visibility', 'hidden'); return; }
+    burrRing.setAttribute('cx', (p.x + 1) / 2 * stage.clientWidth);
+    burrRing.setAttribute('cy', (1 - p.y) / 2 * stage.clientHeight);
+    burrRing.setAttribute('r', Math.max(4, r / mmPerPixel(camera.position.distanceTo(at))));
+    burrRing.setAttribute('visibility', 'visible');
+  },
   burrTarget, boneRunAt, softBarrier, toolRunAt,
   get flying() { return !!anim; },
   /** Finish a camera move at once, without waiting for the frames it would take. */

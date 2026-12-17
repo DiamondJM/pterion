@@ -7,62 +7,51 @@ body:not([data-screen=splash]) #splash,
 body:not([data-screen=compete]) #lobby,
 body[data-screen=app] #backdrop { display: none; }
 
-#backdrop { overflow: hidden; background: #140f0d; }
+#backdrop { overflow: hidden; background: #140f0d; contain: strict; transform: translateZ(0); }
 #backdrop img {
   position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; object-position: 76% 50%;
   filter: blur(8px) saturate(1.12); animation: drift 48s ease-in-out infinite alternate;
 }
+/* data/turn.jpg stores 480x300 frames blurred directly on the small 2D canvas in turn.js (30x fewer
+   pixels than a full-Retina CSS blur) and kept static between approach transitions so scrolling
+   and tab switching stay at a locked 60 fps. */
 #turn {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: contain; object-position: 56% 52%;
-  filter: blur(2.5px) saturate(1.16);
-  opacity: 0; transition: opacity .35s;
-  animation: turn-drift 48s ease-in-out infinite alternate;
+  transform: scale(0.94) translateZ(0);
+  opacity: 0; transition: opacity .3s;
 }
+#turn:not(.canvas-blurred) { filter: blur(5.5px) saturate(1.12); }
 body[data-screen=compete] #turn.on { opacity: 1; }
-body[data-screen=compete] #backdrop img { opacity: 0; }
+body[data-screen=compete] #backdrop img { display: none; }
 #backdrop::after {
   content: ''; position: absolute; inset: 0;
   background: linear-gradient(90deg, rgba(10, 8, 8, .84) 0%, rgba(10, 8, 8, .48) 48%, rgba(10, 8, 8, .12) 100%);
 }
-body[data-screen=compete] #turn { filter: blur(2px) contrast(1.18) saturate(1.24); }
 body[data-screen=compete] #backdrop::after {
   background: linear-gradient(
     180deg,
     rgba(243, 239, 228, 0.86) 0%,
     rgba(243, 239, 228, 0.62) 22%,
-    rgba(243, 239, 228, 0.28) 60%,
-    rgba(243, 239, 228, 0.46) 100%
+    rgba(243, 239, 228, 0.30) 60%,
+    rgba(243, 239, 228, 0.48) 100%
   );
 }
-html[data-theme='dark'] body[data-screen=compete] #turn { filter: blur(2.5px) saturate(1.16); }
 html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
   background: radial-gradient(
     ellipse at 56% 52%,
-    rgba(8, 11, 16, 0.18) 0%,
-    rgba(8, 11, 16, 0.44) 68%,
+    rgba(8, 11, 16, 0.20) 0%,
+    rgba(8, 11, 16, 0.46) 68%,
     rgba(8, 11, 16, 0.68) 100%
   );
 }
 @keyframes drift { from { transform: scale(1) translate(0, 0); } to { transform: scale(1.09) translate(-1.6%, 1.4%); } }
-@keyframes turn-drift { from { transform: scale(0.92) translate(0, 0); } to { transform: scale(0.97) translate(-1%, 0.8%); } }
-@media (prefers-reduced-motion: reduce) { #backdrop img, #turn { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #backdrop img { animation: none; } }
 
 /* ---------- entry page (light ink over dark blurred anatomy backdrop) ---------- */
 #splash {
   display: flex; flex-direction: column; justify-content: center; gap: 40px;
   padding: 6vh clamp(24px, 8vw, 130px); overflow-y: auto; color: #F5F1E8;
-}
-.splash-topbar {
-  position: fixed; top: 18px; right: clamp(16px, 4vw, 40px); z-index: 65;
-  display: flex; align-items: center; gap: 8px;
-}
-.splash-account-btn {
-  color: #F5F1E8; background: rgba(14, 12, 12, .62); border-color: rgba(245, 241, 232, .26);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-}
-.splash-account-btn:hover {
-  background: rgba(245, 241, 232, .14); border-color: rgba(245, 241, 232, .5); color: #fff;
 }
 .splash-kicker {
   font-family: var(--mono); font-size: 11px; letter-spacing: 0.16em;
@@ -115,13 +104,12 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 }
 .lobby-topbar {
   position: sticky; top: 0;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
 }
 .lobby-main {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 26px clamp(16px, 4vw, 52px) 52px; font-size: 13.5px;
-  scrollbar-color: var(--scrollbar) transparent;
+  scrollbar-color: var(--scrollbar) transparent; will-change: scroll-position;
 }
 .lobby-main > * { max-width: 1180px; margin-left: auto; margin-right: auto; }
 
@@ -141,8 +129,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 #ops button {
   padding: 13px 16px; text-align: left; font-family: var(--display); font-size: 18px; font-weight: 500;
   border-radius: var(--radius); color: var(--ink-secondary);
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
   border: 1px solid var(--rule);
   transition: border-color .14s, background .14s, color .14s;
 }
@@ -150,10 +137,10 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
   display: block; margin-top: 3px; font-family: var(--mono); font-size: 10px;
   letter-spacing: 0.1em; text-transform: uppercase; font-weight: 500; color: var(--muted);
 }
-#ops button:hover { color: var(--ink); border-color: var(--muted); background: color-mix(in srgb, var(--surface) 92%, transparent); }
+#ops button:hover { color: var(--ink); border-color: var(--muted); background: color-mix(in srgb, var(--surface) 94%, transparent); }
 #ops button[aria-selected=true] {
   color: var(--ink); border-color: var(--accent);
-  background: color-mix(in srgb, var(--surface) 82%, var(--accent) 18%);
+  background: color-mix(in srgb, var(--surface) 84%, var(--accent) 16%);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 #ops button[aria-selected=true] small { color: var(--accent); }
@@ -166,14 +153,12 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 #enter { display: flex; flex-direction: column; gap: 14px; }
 #enter > p {
   margin: 0; padding: 11px 14px; line-height: 1.55; color: var(--ink);
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
   border: 1px solid var(--rule); border-radius: var(--radius);
 }
 #op-goals {
   margin: 0; padding: 0; list-style: none; line-height: 1.35;
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
   border: 1px solid var(--rule); border-radius: var(--radius);
 }
 #op-goals li {
@@ -185,8 +170,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 
 .enter-card {
   display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
   border: 1px solid var(--rule); border-top: 2px solid var(--rule-strong);
   border-radius: var(--radius);
 }
@@ -200,8 +184,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 #enter .btn:disabled, #enter .btn[aria-disabled="true"] { opacity: .65; }
 #enter details {
   padding: 10px 14px;
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
   border: 1px solid var(--rule); border-radius: var(--radius);
 }
 #enter details p { margin-top: 8px; color: var(--ink-secondary); font-size: 12.5px; line-height: 1.55; }
@@ -236,8 +219,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 .board-head {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 10px;
   padding: 10px 14px;
-  background: color-mix(in srgb, var(--surface) 76%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
   border: 1px solid var(--rule); border-radius: var(--radius);
 }
 .board-head .eyebrow { margin: 0 0 2px; }
@@ -248,8 +230,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 .board-head .seg button { padding: 5px 12px; font-family: var(--mono); font-size: 11px; }
 
 .leaderboard-panel {
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
   border: 1px solid var(--rule); border-top: 2px solid var(--rule-strong);
   border-radius: var(--radius); overflow: hidden;
 }
@@ -285,7 +266,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 #board td.who small { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
 #board td.score { font-size: 15px; font-weight: 600; color: var(--ink); }
 #board tr.over td { color: var(--muted); }
-#board .fate { color: #c4372d; font-size: 12px; font-weight: 500; }
+#board .fate { display: block; white-space: nowrap; color: #c4372d; font-size: 12px; font-weight: 500; }
 html[data-theme='dark'] #board .fate { color: #ff8d7e; }
 #board td.watch-cell a {
   color: var(--ink-secondary); text-decoration: none; font-family: var(--mono); font-size: 11.5px; font-weight: 500;
@@ -293,6 +274,11 @@ html[data-theme='dark'] #board .fate { color: #ff8d7e; }
 }
 #board td.watch-cell a:hover { text-decoration: underline; }
 #board .empty { padding: 28px 18px; color: var(--muted); line-height: 1.5; margin: 0; }
+#board-note:not([hidden]) {
+  margin-top: 8px; padding: 8px 12px; color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  border: 1px solid var(--rule); border-radius: var(--radius);
+}
 
 .shot {
   display: block; width: 78px; aspect-ratio: 3 / 2; border-radius: 2px; overflow: hidden;
@@ -445,12 +431,21 @@ body.competing #btn-undo:disabled { display: none; }
 }
 .hud-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 #hud-op { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--stage-muted); font-family: var(--mono); font-size: 11.5px; }
+.hud-dry-badge {
+  padding: 1px 6px; border-radius: 2px; font-family: var(--mono); font-size: 9.5px;
+  font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--stage-accent); background: rgba(232, 116, 59, 0.16);
+  border: 1px solid rgba(232, 116, 59, 0.45);
+}
 #hud-clock { font-family: var(--mono); font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 54px; }
-#hud-health { position: relative; width: 170px; height: 20px; border-radius: var(--radius); overflow: hidden; background: #2a1715; border: 1px solid var(--stage-hud-border); }
-#hud-health i { position: absolute; inset: 0; width: 100%; background: #3fa564; transition: width .25s ease-out, background .25s; }
+.gauge { position: relative; width: 150px; height: 20px; border-radius: var(--radius); overflow: hidden; background: #2a1715; border: 1px solid var(--stage-hud-border); }
+.gauge i { position: absolute; inset: 0; width: 100%; background: #3fa564; transition: width .25s ease-out, background .25s; }
+#hud-progress { background: #14202e; }
+#hud-progress::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: rgba(255, 255, 255, .45); } /* HAND_IN in score.js */
+#hud-progress i { width: 0; background: #2f7fc4; }
 #hud-health.hurt i { background: #d08a1e; }
 #hud-health.bad i { background: #c8372d; }
-#hud-health span { position: absolute; inset: 0; text-align: center; font-family: var(--mono); font-size: 11.5px; line-height: 18px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); font-variant-numeric: tabular-nums; }
+.gauge span { position: absolute; inset: 0; text-align: center; font-family: var(--mono); font-size: 11.5px; line-height: 18px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); font-variant-numeric: tabular-nums; }
 #hud-health.hit { animation: hit .35s; }
 @keyframes hit { 30% { border-color: #ff5a4a; box-shadow: 0 0 0 3px rgba(255, 90, 74, .45); } }
 .hud-layers { display: flex; align-items: center; gap: 4px; margin-top: 7px; flex-wrap: wrap; }
@@ -461,19 +456,22 @@ body.competing #info { top: auto; bottom: 12px; right: 12px; left: auto; width: 
   #hud { left: 8px; right: 8px; top: 8px; transform: none; width: auto; max-width: none; }
   #hud-op { display: none; }
   .hud-top { gap: 8px; }
-  #hud-health { flex: 1 1 70px; width: auto; }
+  .gauge { flex: 1 1 110px; width: auto; }
   body.competing #info { left: 8px; right: 8px; width: auto; bottom: 8px; }
 }
 
 /* ---------- watching a run ---------- */
 #player {
   display: none; left: 50%; bottom: 14px; transform: translateX(-50%);
-  width: min(620px, calc(100% - 24px)); padding: 8px 12px; align-items: center; gap: 10px; z-index: 7;
+  width: min(760px, calc(100% - 24px)); padding: 8px 12px; align-items: center; gap: 10px; z-index: 7;
 }
 body.watching #player { display: flex; }
 body.watching #hud-finish, body.watching #hud-leave, body.watching #info, body.watching #tool { display: none !important; }
 body.watching #hud-op { max-width: 440px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #player input { flex: 1 1 80px; min-width: 60px; }
+#player .seg { flex: none; background: none; border-color: var(--stage-hud-border); }
+#player .seg button { padding: 4px 8px; font-size: 11.5px; color: var(--stage-muted); background: none; }
+#player .seg button.on { color: var(--stage-accent-ink); background: var(--stage-accent); }
 #player-n { font-family: var(--mono); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) {
   #player { flex-wrap: wrap; }

@@ -2,13 +2,18 @@
 //
 // A run is { id, surgery, rules, player: 'human' | 'agent', github_id, github_login, github_name,
 // avatar_url, model, score, health, seconds, outcome, at }. With an authenticated score service,
-// identity is derived server-side from the GitHub session cookie or scoped agent token.
+// identity is derived server-side from the GitHub session cookie or scoped agent token. Runs made
+// on a local copy stay in this browser so trying things out never reaches the shared board.
 
 import { SCORES } from '../config.js';
 import { RULES } from './score.js';
+import { still } from './film.js';
 
 const KEY = 'pterion-runs';
-export const shared = !!SCORES;
+const LOCAL = /^(|localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(location.hostname); // empty for a file
+export const shared = !!SCORES && !LOCAL;
+/** Why runs are kept here, when they are. */
+export const unshared = SCORES ? 'This is a local copy, so its runs stay off the shared leaderboard.' : 'The shared leaderboard is not open yet.';
 
 function kept() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
@@ -73,12 +78,14 @@ export async function leaderboard(surgery, player = 'both') {
  */
 export async function submit(run, evidence, { csrf = '', agentToken = '', preview = false } = {}) {
   if (!shared) return keep(run, evidence);
+  let packed = await pack(evidence);
+  if (packed.length > ROOM) packed = await pack(still(evidence)); // better without its movement than not at all
   const { github_id, github_login, github_name, avatar_url, ...payload } = run;
   const headers = { 'Content-Type': 'application/json' };
   const body = preview
     // TODO(backend-cutover): remove preview legacy fallback once the GitHub OAuth backend (#4/#6) deploys.
-    ? { ...payload, username: github_login || 'anonymous', evidence: await pack(evidence) }
-    : { ...payload, evidence: await pack(evidence) };
+    ? { ...payload, username: github_login || 'anonymous', evidence: packed }
+    : { ...payload, evidence: packed };
   const opts = { method: 'POST', headers, body: JSON.stringify(body) };
   if (!preview) {
     if (agentToken) {
@@ -93,6 +100,7 @@ export async function submit(run, evidence, { csrf = '', agentToken = '', previe
   return res.json();
 }
 
+const ROOM = 1_890_000; // characters of recording the score service has room for (MAX_BODY in server/worker.js)
 /** JSON, gzipped, as base64. */
 async function pack(value) {
   const zipped = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'));

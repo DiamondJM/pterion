@@ -47,14 +47,6 @@
 <div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""><canvas id="turn" width="480" height="300"></canvas></div>
 
 <div id="splash">
-  <div class="splash-topbar">
-    <div class="account-wrap">
-      <button type="button" id="splash-github-signin" class="account-btn splash-account-btn" data-github-signin aria-expanded="false">
-        <span>Sign in<span class="account-label-full"> with GitHub</span></span>
-        <span aria-hidden="true">&#8599;</span>
-      </button>
-    </div>
-  </div>
   <header>
     <div class="splash-kicker">3D CRANIAL ANATOMY &middot; NEUROSURGICAL WORKBENCH</div>
     <h1>Pterion
@@ -107,12 +99,6 @@
     </div>
 
     <div class="topbar-right">
-      <div class="account-wrap">
-        <button type="button" id="github-signin" class="account-btn" data-github-signin aria-expanded="false">
-          <span>Sign in<span class="account-label-full"> with GitHub</span></span>
-          <span aria-hidden="true">&#8599;</span>
-        </button>
-      </div>
       <div class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M5 5l1.6 1.6M17.4 17.4 19 19M2.5 12h2.2M19.3 12h2.2M5 19l1.6-1.6M17.4 6.6 19 5"/></svg>
@@ -121,6 +107,12 @@
         <button type="button" class="theme-option" data-theme-value="dark" aria-pressed="false" title="Obsidian dark chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.4 8.4 0 0 1 9.8 3.6a8.5 8.5 0 1 0 10.6 10.6Z"/></svg>
           <span>Dark</span>
+        </button>
+      </div>
+      <div class="account-wrap">
+        <button type="button" id="github-signin" class="account-btn" data-github-signin aria-expanded="false">
+          <span>Sign in<span class="account-label-full"> with GitHub</span></span>
+          <span aria-hidden="true">&#8599;</span>
         </button>
       </div>
     </div>
@@ -145,9 +137,10 @@
             <button type="button" data-v="agent">My agent is operating</button>
           </div>
           <div id="auth-gate" class="auth-gate">
-            <p class="auth-gate-copy" id="auth-gate-copy">Sign in with GitHub to submit human runs under your verified GitHub account.</p>
+            <p class="auth-gate-copy" id="auth-gate-copy">Sign in with GitHub to submit human runs under your verified GitHub account, or start a local dry run.</p>
             <div class="line">
               <button class="btn primary" id="enter-signin" type="button">Sign in with GitHub &#8599;</button>
+              <button class="btn" id="gate-dry-run" type="button" title="Timed practice run with full local scoring; never sent to the leaderboard">Dry run</button>
             </div>
             <p class="hint" id="auth-gate-note" role="status" hidden></p>
           </div>
@@ -158,6 +151,7 @@
             </div>
             <div class="line" id="enter-human">
               <button class="btn primary" id="start" type="button">Start operating</button>
+              <button class="btn" id="dry-run" type="button" title="Timed practice run with full local scoring; never sent to the leaderboard">Dry run</button>
             </div>
             <div id="enter-agent" hidden>
               <div class="agent-token-box" id="agent-token-box">
@@ -180,8 +174,8 @@
 
         <details class="fine" id="rules">
           <summary>How it is scored</summary>
-          <p>60 points are for the bony work listed above. 40 are for doing no harm: that is the health bar. Dura, brain, vessels, nerves and bone that should have stayed all cost health, more the deeper the tool went. Drilling the last of the bone off the dura is free. Press the burr further in and the dura opens, and only then can what lies under it be hurt. Safety counts in proportion to the bony work done, so an untouched skull scores nothing.</p>
-          <p>Open the carotid, a vertebral or the basilar artery and the run is over. Bone cannot be put back. Time costs 5 points a minute, counted from the first second, and a score cannot go below zero. A run ends at 60 minutes.</p>
+          <p>Two bars run during the operation, and the score is the two added up when you hand in. Progress starts at 0 and reaches 50 as the bony work listed above is done; a run can be handed in from 25. Safety starts at 50 and loses 5 a minute, counted from the first second. Dura, brain, vessels, nerves and bone that should have stayed all cost safety too, more the deeper the tool went. Drilling the last of the bone off the dura is free. Press the burr further in and the dura opens, and only then can what lies under it be hurt.</p>
+          <p>Open the carotid, a vertebral or the basilar artery and the run is over, with a score of zero on the leaderboard. Bone cannot be put back. If safety reaches 0 the run goes on, for progress alone. A run ends at 60 minutes.</p>
         </details>
       </section>
 
@@ -250,7 +244,7 @@
 
     <section class="participate-step">
       <h3>3. Scoring &amp; verification</h3>
-      <p>60 points for bony exposure and a single-piece flap, 40 points for safety (zero harm to dura, brain, vessels, nerves, and orbit), minus 5 points per minute. Every stroke is recorded and re-evaluated on replay.</p>
+      <p>Safety starts at 50 and is drained by harm and by time, 5 a minute. Progress starts at 0 and reaches 50 with the bony exposure and a single-piece flap. A run can be handed in from 25 progress. The score is the two added up, or zero if a carotid, vertebral or basilar artery is opened. Every stroke is recorded and re-evaluated on replay.</p>
     </section>
   </div>
 </dialog>
@@ -330,13 +324,6 @@
         <span>Compete</span><span aria-hidden="true">&#8599;</span>
       </a>
 
-      <div class="account-wrap train-account-wrap">
-        <button type="button" id="train-github-signin" class="account-btn" data-github-signin aria-expanded="false">
-          <span>Sign in</span>
-          <span aria-hidden="true">&#8599;</span>
-        </button>
-      </div>
-
       <div id="theme-switch" class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M5 5l1.6 1.6M17.4 17.4 19 19M2.5 12h2.2M19.3 12h2.2M5 19l1.6-1.6M17.4 6.6 19 5"/></svg>
@@ -345,6 +332,13 @@
         <button type="button" class="theme-option" data-theme-value="dark" aria-pressed="false" title="Obsidian dark chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.4 8.4 0 0 1 9.8 3.6a8.5 8.5 0 1 0 10.6 10.6Z"/></svg>
           <span>Dark</span>
+        </button>
+      </div>
+
+      <div class="account-wrap train-account-wrap">
+        <button type="button" id="train-github-signin" class="account-btn" data-github-signin aria-expanded="false">
+          <span>Sign in</span>
+          <span aria-hidden="true">&#8599;</span>
         </button>
       </div>
     </div>
@@ -491,10 +485,9 @@
           <div class="hud-top">
             <span id="hud-op"></span>
             <time id="hud-clock">0:00</time>
-            <div id="hud-health" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
-              <i></i><span>100</span>
-            </div>
-            <button class="btn primary sm" id="hud-finish" type="button">Hand in</button>
+            <div class="gauge" id="hud-health" role="meter" aria-label="Safety" aria-valuemin="0" aria-valuemax="50" aria-valuenow="50"><i></i><span>Safety 50.0</span></div>
+            <div class="gauge" id="hud-progress" role="meter" aria-label="Progress" aria-valuemin="0" aria-valuemax="50" aria-valuenow="0"><i></i><span>Progress 0.0</span></div>
+            <button class="btn primary sm" id="hud-finish" type="button" title="Opens at 25 progress">Hand in</button>
             <button class="btn ghost sm" id="hud-leave" type="button">Leave</button>
           </div>
           <div class="hud-layers" id="hud-layers">
@@ -507,8 +500,10 @@
 
         <div id="player" class="stage-card">
           <button class="btn primary sm" id="player-play" type="button">Pause</button>
-          <input type="range" id="player-at" min="0" max="1" value="0" step="1" aria-label="Stroke">
+          <input type="range" id="player-at" min="0" max="1" value="0" step="1" aria-label="Time">
           <span id="player-n" class="dim"></span>
+          <div class="seg" id="player-speed" role="group" aria-label="Speed"><button class="on" type="button" data-v="1">1×</button><button type="button" data-v="2">2×</button><button type="button" data-v="4">4×</button></div>
+          <button class="pill on" id="player-skip" type="button" title="Pass quickly over stretches in which nothing moves. The clock still shows the time they took">Skip pauses</button>
           <button class="pill on" id="player-follow" type="button" title="Look from where the surgeon was looking. Turning the head yourself switches this off">Surgeon's view</button>
           <button class="btn ghost sm" id="player-close" type="button">Leaderboard</button>
         </div>

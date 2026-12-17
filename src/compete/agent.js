@@ -34,7 +34,7 @@ function draw(force = false) {
 
 function guard() {
   if (!compete.active()) throw new Error('No run is on. Start one with pterion.start({surgery, model, effort, token}).');
-  if (used >= MAX_ACTIONS) throw new Error(`The limit of ${MAX_ACTIONS} actions is used up. Call pterion.finish().`);
+  if (used >= MAX_ACTIONS) throw new Error(`The limit of ${MAX_ACTIONS} actions is used up. Call pterion.finish() if progress is 25 or more; below that the run goes unscored, and reloading the page ends it.`);
 }
 
 /** Screenshot pixels to page pixels, refusing a screenshot that no longer matches the page. */
@@ -183,7 +183,7 @@ const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
 const HELP = `pterion: operate on the head. Points are pixels of the screenshot you are looking at; shot is that screenshot's [width, height].
   await pterion.start({surgery, model, effort, token})   surgery: ${OPERATIONS.join(', ')}. effort: the effort level you run at. token: scoped run token (optional if browser is already signed in with GitHub). The clock starts
-  await pterion.state()                      tool, health, harm so far, seconds used, page size
+  await pterion.state()                      tool, safety, progress, harm so far, seconds used, page size
   await pterion.view('right')                ${VIEWS.join(' ')}
   await pterion.stroke([[x,y],[x,y,ms],...], {shot: [w,h]})
                                              press, drag through the points, let go; a third number holds still there (ms)
@@ -193,7 +193,7 @@ const HELP = `pterion: operate on the head. Points are pixels of the screenshot 
   await pterion.tool('burr')                 off, craniotome, burr
   await pterion.burrSize(6)                  2 to 16 mm
   await pterion.layer('dura', false)         ${LAYERS.join(' ')}
-  await pterion.finish()                     hand in; returns the score`;
+  await pterion.finish()                     hand in, from 25 progress; the score is safety + progress`;
 
 export function install(api) {
   compete = api;
@@ -238,6 +238,9 @@ export function install(api) {
       choose(name, LAYERS, 'layer');
       return atlas.state.layers[name] === !!on ? report({ did: 'nothing: it is already so' }) : press($(`#layer-${name}`), `${name} ${on ? 'on' : 'off'}`);
     },
-    finish: () => api.end('completed'),
+    async finish() {
+      const { health, ...result } = await api.handIn();
+      return { safety: health, ...result };
+    },
   };
 }
