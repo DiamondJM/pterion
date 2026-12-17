@@ -528,17 +528,49 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
   padding-top: 9px; border-top: 1px solid var(--stage-rule);
 }
 .tools .slider-row output { width: 42px; color: var(--stage-ink); }
-.tool-help { border-top: 1px solid var(--stage-rule); padding-top: 6px; }
-.tool-help summary {
-  cursor: pointer; user-select: none; font-family: var(--mono); font-size: 10.5px;
-  letter-spacing: 0.04em; color: var(--stage-muted);
+
+/* Collapsible bottom tool guide (modeled after hodge.computer .explore-guide) */
+.tool-guide {
+  position: absolute; left: 104px; right: 16px; bottom: 16px; width: auto; max-width: none; z-index: 5;
+  background: var(--stage-hud-bg); border: 1px solid var(--stage-hud-border); border-radius: var(--radius);
+  color: var(--stage-ink); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-card);
 }
-.tool-help summary:hover { color: var(--stage-ink); }
-.tool-help .hint { margin-top: 5px; }
+.tool-guide summary {
+  list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 7px 12px; cursor: pointer; user-select: none; color: var(--stage-muted);
+  transition: color 0.12s ease;
+}
+.tool-guide summary::-webkit-details-marker { display: none; }
+.tool-guide summary:hover { color: var(--stage-ink); }
+.tool-guide-label {
+  font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.1em;
+  text-transform: uppercase; white-space: nowrap; flex: none;
+}
+.tool-guide-rule { flex: 1 1 auto; height: 1px; background: var(--stage-hud-border); }
+.tool-guide summary svg {
+  width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform 0.16s ease;
+}
+.tool-guide[open] summary svg { transform: rotate(180deg); }
+.tool-guide-content {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 28px;
+  padding: 10px 14px 13px; border-top: 1px solid var(--stage-rule);
+}
+.tool-guide-content > div { max-width: 64ch; min-width: 0; }
+.tool-guide-content h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--stage-ink); }
+.tool-guide-content p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--stage-muted); }
+.tool-guide-content .tool-guide-controls {
+  flex: 0 1 360px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 14px;
+  font-family: var(--mono); font-size: 10px; color: var(--stage-muted); text-align: right;
+}
 
 #log-popover {
-  right: 12px; bottom: 12px; width: min(340px, calc(100% - 24px)); padding: 10px 12px; z-index: 7;
+  right: 16px; bottom: 16px; width: min(360px, calc(100% - 32px)); padding: 10px 12px; z-index: 8;
+  max-height: 45dvh; overflow-y: auto;
 }
+#stage:has(#tool-help:not([hidden])) #log-popover { bottom: 56px; }
 .log-head { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--stage-rule); }
 .log-head .eyebrow { color: var(--stage-muted); }
 .log-links { display: flex; align-items: center; gap: 10px; }
@@ -549,9 +581,10 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
 
 #tooltip {
   position: absolute; pointer-events: none; z-index: 9; background: rgba(8, 10, 14, 0.94);
-  border: 1px solid var(--stage-hud-border); border-radius: var(--radius); padding: 4px 8px;
-  font-size: 12px; color: var(--stage-ink); width: max-content; max-width: 280px;
-  transform: translate(14px, 14px);
+  border: 1px solid var(--stage-hud-border); border-radius: var(--radius); padding: 5px 9px;
+  font-size: 12px; line-height: 1.4; color: var(--stage-ink);
+  width: max-content; max-width: min(280px, calc(100% - 16px));
+  box-shadow: var(--shadow-card);
 }
 #tool-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 4; }
 #tool-overlay path { fill: rgba(232, 116, 59, 0.14); stroke: var(--stage-accent); stroke-width: 1.5; stroke-dasharray: 5 4; stroke-linejoin: round; }
@@ -710,6 +743,15 @@ details.fine .field { margin-top: 7px; }
   #section .hint { display: none; }
 }
 
+@media (max-width: 860px) {
+  .tool-guide-content { display: block; }
+  .tool-guide-content > div { max-width: none; }
+  .tool-guide-content .tool-guide-controls {
+    margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--stage-rule);
+    justify-content: flex-start; gap: 6px 12px; text-align: left;
+  }
+}
+
 @media (max-width: 800px) {
   .app-topbar { padding: 0 8px; gap: 6px; }
   .topbar-toggle .topbar-label { display: none; }
@@ -732,8 +774,16 @@ details.fine .field { margin-top: 7px; }
   .stage-bar-actions > * { flex: 1 1 0; }
   .stage-btn kbd, .sec-quick-row kbd { display: none; }
 
-  #orient { width: 56px; height: 56px; left: 16px; bottom: 16px; }
+  #orient { width: 56px; height: 56px; left: 10px; bottom: 10px; }
   #info { top: 8px; left: 8px; width: calc(100% - 16px); padding: 8px 10px; }
+  .tool-guide { left: 74px; right: 10px; bottom: 10px; }
+  .tool-guide[open] { left: 8px; right: 8px; bottom: 8px; z-index: 7; max-height: 55dvh; overflow-y: auto; }
+  #log-popover,
+  #stage:has(#tool-help:not([hidden])) #log-popover {
+    left: 0; right: 0; bottom: 0; width: 100%; max-width: none;
+    border-left: 0; border-right: 0; border-bottom: 0; border-radius: 0;
+    padding: 10px 12px; z-index: 8;
+  }
 }
 
 @media (max-width: 480px) {
