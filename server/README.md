@@ -30,8 +30,9 @@ all be done on dash.cloudflare.com. The names of the menus may have moved since 
 The service answers pages on pterion.online and on localhost. Another address has to be added
 to `ORIGINS` in `worker.js`.
 
-A copy of the site on localhost uses the same service, so a run finished there goes on the real
-leaderboard. Empty `SCORES` while trying things out, or hide the run afterwards (below).
+A copy of the site on localhost does not use the service, even with `SCORES` set (`shared` in
+`src/compete/store.js`): it shows and keeps only the runs made there, so trying things out leaves
+the real leaderboard alone. A run meant for the leaderboard has to be made on pterion.online.
 
 ## What is kept
 

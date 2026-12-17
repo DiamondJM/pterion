@@ -2,13 +2,18 @@
 //
 // A run is { id, surgery, rules, player: 'human' | 'agent', username, model, score, health,
 // seconds, outcome, at }. With a score service set in src/config.js they are shared by everyone;
-// without one, or when it cannot be reached, they are kept in this browser.
+// without one, or when it cannot be reached, they are kept in this browser. So are those made on
+// a copy of the site on someone's own computer: trying things out should not reach the real board.
 
 import { SCORES } from '../config.js';
 import { RULES } from './score.js';
+import { still } from './film.js';
 
 const KEY = 'pterion-runs';
-export const shared = !!SCORES;
+const LOCAL = /^(|localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(location.hostname); // empty for a file
+export const shared = !!SCORES && !LOCAL;
+/** Why runs are kept here, when they are. */
+export const unshared = SCORES ? 'This is a local copy, so its runs stay off the shared leaderboard.' : 'The shared leaderboard is not open yet.';
 
 function kept() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
@@ -66,14 +71,17 @@ export async function leaderboard(surgery, player = 'both') {
  */
 export async function submit(run, evidence) {
   if (!shared) return keep(run, evidence);
+  let packed = await pack(evidence);
+  if (packed.length > ROOM) packed = await pack(still(evidence)); // better without its movement than not at all
   const res = await fetch(`${SCORES}/runs`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...run, evidence: await pack(evidence) }),
+    body: JSON.stringify({ ...run, evidence: packed }),
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `The leaderboard answered ${res.status}`);
   return res.json();
 }
 
+const ROOM = 1_890_000; // characters of recording the score service has room for (MAX_BODY in server/worker.js)
 /** JSON, gzipped, as base64. */
 async function pack(value) {
   const zipped = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'));

@@ -1,14 +1,15 @@
 // Compete: the entry page's second door. A lobby (which operation, who is operating, the
-// leaderboards), a run on the ordinary simulator with a clock and a health bar, and a verdict.
+// leaderboards), a run on the ordinary simulator with a clock and two bars, health and
+// progress, and a verdict.
 //
 // The simulator does not know about any of this beyond a few switches (beginCompete, hooks and
 // state.locked in src/main.js). A run is watched through the tool log: after every contact and
-// every stroke the harm done so far is added up again (score.js), which moves the health bar and
-// ends the run if a great artery has been opened.
+// every stroke, and four times a second for the time that drains away, both bars are worked out
+// again (score.js). The score is the two added up. Opening a great artery ends the run with zero.
 
-import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, damage, strayBone, healthOf, evaluate } from './score.js';
-import { leaderboard, submit, keep, load, shared } from './store.js';
-import { encode, apply, read } from './film.js';
+import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
+import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
+import { encode, apply, read, Recorder } from './film.js';
 import * as player from './watch.js';
 import { turnTo } from './turn.js';
 
@@ -111,7 +112,7 @@ async function board() {
   const id = chosen, whose = who, rows = $('#board-rows'), foot = $('#board-note');
   for (const b of $('#board-who').children) b.classList.toggle('on', b.dataset.v === who);
   foot.hidden = shared;
-  foot.textContent = 'The shared leaderboard is not open yet. These are the runs made in this browser.';
+  foot.textContent = `${unshared} These are the runs made in this browser.`;
   let runs;
   try { runs = await leaderboard(id, whose); } catch (err) {
     if (id === chosen && whose === who) rows.replaceChildren(el('p', 'empty', 'The leaderboard could not be reached. Check your connection and choose the operation again.'));
@@ -140,8 +141,8 @@ async function board() {
       el('td', 'num rank-cell', over ? '' : String(k + 1)),
       el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
-      over ? el('td', 'num fate', 'Critical bleed') : el('td', 'num score', r.score.toFixed(1)),
-      el('td', 'num', over ? '' : `${Math.round(r.health)}%`),
+      el('td', 'num score', r.score.toFixed(1), over ? el('small', 'fate', 'Critical bleed') : null),
+      el('td', 'num', over ? '' : r.health.toFixed(1)),
       el('td', 'num', clock(r.seconds)),
       el('td', 'num watch-cell', r.film ? watchLink(r, 'Watch →') : null));
     if (r.film) {
@@ -366,9 +367,9 @@ async function replay(id) {
     chosen = r.surgery;
     stage(op, r.player === 'agent' ? `${agentName(r)}, agent of ${r.username}` : r.username);
     document.body.classList.add('watching');
-    player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, said }) => {
+    player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, progress, said }) => {
       $('#hud-clock').textContent = clock(s);
-      gauge(health);
+      gauges(health, progress);
       pills();
       $('#hud-note').textContent = said;
     } });
@@ -391,26 +392,35 @@ export async function start({ surgery, player, username, model = null }) {
   await atlas.ready;
   chosen = surgery;
   stage(op, op.title);
-  run = { op, player, username, model, t0: performance.now(), ended: false, health: 100, harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], done: null };
+  run = { op, player, username, model, t0: performance.now(), ended: false, left: HEALTH, health: HEALTH, progress: 0, harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], moves: new Recorder(), done: null };
   history.pushState(null, '', location.search + RUNNING);
-  $('#hud-finish').disabled = $('#hud-leave').disabled = false;
+  $('#hud-leave').disabled = false;
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
   atlas.hooks.retract = op.retract;
+  atlas.hooks.tool = (tool, r, a, b, on) => { if (!run.moves.now) glance(true); run.moves.tool(ms(), tool, r, a, b, on); watch(); };
+  atlas.hooks.dura = (from, to, r) => run.moves.dura(ms(), from, to, r);
   atlas.hooks.stroke = (op_, holes) => { record(op_, holes); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
-  weigh();
   tick();
+  note(`You can hand in once progress reaches ${HAND_IN}.`);
   clearInterval(run.timer);
   run.timer = setInterval(tick, 250);
+  clearInterval(run.glances);
+  run.glances = setInterval(glance, 50);
   return run;
 }
 
-/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, and what the surgeon was looking at. */
+const ms = () => seconds() * 1000;
+/** Note where the surgeon is looking, for the replay. `sure` also between two looks. */
+function glance(sure) {
+  if (active()) run.moves.look(ms(), atlas.camera, atlas.controls.target, LAYERS.filter((l) => atlas.state.layers[l]), sure === true);
+}
+atlas.controls.addEventListener('change', () => glance()); // a page in the background has few timers, but this comes with every move
+
+/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, and how the tool moved. */
 function record(cut, holes) {
-  const { camera, controls, state, carve, torn } = atlas, round = (v) => Math.round(v * 1000) / 1000;
   run.film.push({
-    t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(carve, cut), ...(holes ? { dura: encode(torn, holes) } : {}),
-    view: [...camera.position.toArray(), ...camera.up.toArray(), ...controls.target.toArray()].map(round),
-    layers: LAYERS.filter((l) => state.layers[l]),
+    t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(atlas.carve, cut), ...(holes ? { dura: encode(atlas.torn, holes) } : {}),
+    ...run.moves.end(ms()),
   });
 }
 
@@ -427,7 +437,7 @@ function look({ az, el: up, target, dist }) {
 const strokes = () => atlas.log.events.filter((e) => e.type === 'stroke');
 export const seconds = () => (run ? (run.ended || performance.now()) - run.t0 : 0) / 1000;
 
-/** During a stroke: add the harm up again, but not more often than the eye can follow. */
+/** During a stroke: work the bars out again, but not more often than the eye can follow. */
 let waiting = 0;
 function watch() {
   if (waiting || !active()) return;
@@ -436,7 +446,7 @@ function watch() {
 
 const known = (h) => (h.heading === 'stray' || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
 
-/** Add up the harm done so far, show it, and end the run if it is too much. */
+/** Work out both bars as they stand now, show them, and end the run if a great artery is open. */
 function weigh() {
   const all = strokes();
   if (run.drag) {
@@ -446,30 +456,39 @@ function weigh() {
     });
   }
   const harm = run.harm = damage(run.op, all);
-  const health = Math.min(run.health, healthOf(harm, run.stray));
-  const bar = $('#hud-health');
+  const left = Math.min(run.left, unharmed(harm, run.stray)); // the health but for the time
+  const health = healthAt(left, seconds()), bar = $('#hud-health');
   const items = [...harm.items, ...run.stray.items];
-  if (health < run.health - 0.5) {
+  if (left < run.left - 0.2) {
     bar.classList.remove('hit'); void bar.offsetWidth; bar.classList.add('hit');
     // Name what was hurt just now, not the worst so far.
     const grew = (h) => h.points - (run.known[known(h)] || 0);
     const top = items.reduce((a, h) => (!a || grew(h) > grew(a) ? h : a), null);
-    if (health <= 0) note('No health left. Only the bony work counts now.');
-    else if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name);
+    if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name);
   }
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
-  run.health = health;
-  gauge(health);
+  if (health <= 0 && run.health > 0) note('No health left. Only progress counts now.');
+  if (left !== run.left) run.moves.hurt(ms(), left);
+  run.left = left;
+  run.health = harm.critical ? 0 : health;
+  run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
+  gauges(run.health, run.progress);
+  $('#hud-finish').disabled = !ready();
   if (harm.critical) end('critical');
 }
+/** Enough has been done to hand the run in. Goes by the number on the bar. */
+const ready = () => Number(run.progress.toFixed(1)) >= HAND_IN;
 
-function gauge(health) {
-  const bar = $('#hud-health');
-  bar.firstElementChild.style.width = `${health}%`;
-  bar.lastElementChild.textContent = Math.ceil(health);
-  bar.setAttribute('aria-valuenow', Math.ceil(health));
-  bar.classList.toggle('hurt', health < 75 && health >= 40);
-  bar.classList.toggle('bad', health < 40);
+/** Both bars across the top. The score is the two numbers added up. */
+function gauges(health, progress) {
+  for (const [id, name, v, of] of [['#hud-health', 'Health', health, HEALTH], ['#hud-progress', 'Progress', progress, PROGRESS]]) {
+    const bar = $(id);
+    bar.firstElementChild.style.width = `${100 * v / of}%`;
+    bar.lastElementChild.textContent = `${name} ${v.toFixed(1)}`;
+    bar.setAttribute('aria-valuenow', v.toFixed(1));
+  }
+  $('#hud-health').classList.toggle('hurt', health < 0.75 * HEALTH && health >= 0.4 * HEALTH);
+  $('#hud-health').classList.toggle('bad', health < 0.4 * HEALTH);
 }
 
 let noteTimer = 0;
@@ -484,7 +503,8 @@ function tick() {
   const s = seconds();
   $('#hud-clock').textContent = clock(s);
   pills();
-  if (s >= TIME_LIMIT) end('completed');
+  weigh(); // time drains health
+  if (active() && s >= TIME_LIMIT) end('completed');
 }
 function pills() {
   for (const b of $('#hud-layers').querySelectorAll('button')) b.classList.toggle('on', atlas.state.layers[b.dataset.v]);
@@ -506,7 +526,7 @@ function twice(sel, ask, act) {
     timer = setTimeout(calm, 3000);
   });
 }
-twice('#hud-finish', 'Hand in now?', () => end('completed'));
+twice('#hud-finish', 'Hand in now?', () => handIn().catch((err) => note(err.message)));
 twice('#hud-leave', 'Give this run up?', () => {
   stop();
   location.hash = `#compete/${chosen}`;
@@ -515,9 +535,19 @@ twice('#hud-leave', 'Give this run up?', () => {
 function stop() {
   run.ended = performance.now();
   clearInterval(run.timer);
+  clearInterval(run.glances);
   atlas.state.locked = true;
-  atlas.hooks.contact = atlas.hooks.stroke = null;
+  atlas.hooks.contact = atlas.hooks.stroke = atlas.hooks.tool = atlas.hooks.dura = null;
   $('#hud-finish').disabled = $('#hud-leave').disabled = true;
+}
+
+/** The surgeon hands the run in, which takes HAND_IN progress. The time limit does not ask. */
+export async function handIn() {
+  if (active()) {
+    weigh();
+    if (active() && !ready()) throw new Error(`Progress is ${run.progress.toFixed(1)}. A run can be handed in from ${HAND_IN}.`);
+  }
+  return end('completed');
 }
 
 /** End the run, score it, put it on the leaderboard and give the verdict. Resolves to the result. */
@@ -537,17 +567,19 @@ export function end(outcome) {
     if (outcome === 'completed' && damage(r.op, all).critical) outcome = 'critical';
     const result = evaluate(r.op, { carve: atlas.carve, grid: atlas.grid, strokes: all, seconds: (r.ended - r.t0) / 1000, outcome });
     r.result = result;
+    r.health = result.health; r.progress = result.progress;
+    gauges(result.health, result.progress); // the bars stop at what was scored
     verdict(result);
     const row = {
       surgery: result.surgery, rules: RULES, player: r.player, username: r.username, model: r.model,
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
     const { carve } = atlas;
-    const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film } };
+    const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film, live: r.moves.out() } };
     const said = $('#verdict-saved');
     try {
       mine = (await submit(row, evidence)).id;
-      said.textContent = shared ? 'On the leaderboard.' : 'Kept in this browser. The shared leaderboard is not open yet.';
+      said.textContent = shared ? 'On the leaderboard.' : `Kept in this browser. ${unshared}`;
     } catch (err) {
       mine = (await keep(row, evidence)).id;
       said.textContent = `This run did not reach the leaderboard (${err.message}).`;
@@ -563,20 +595,20 @@ function verdict(v) {
   $('#verdict-title').textContent = v.outcome === 'critical' ? 'Critical bleeding encountered'
     : `${run.op.title} approach, handed in`;
   $('#verdict-text').textContent = v.outcome === 'critical'
-    ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here.`
+    ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
     : '';
-  const facts = [];
+  const facts = [el('b', '', v.score.toFixed(1))];
   if (v.outcome === 'completed') {
-    facts.push(el('b', '', v.score.toFixed(1)), el('span', '', `Bony work ${v.bony} of 60`), el('span', '', `Safety ${v.safety} of 40`));
-    if (v.time_lost) facts.push(el('span', '', `Time −${v.time_lost}`));
+    facts.push(el('span', '', `Health ${v.health.toFixed(1)}`), el('span', '', `+ Progress ${v.progress.toFixed(1)}`));
   }
   facts.push(el('span', '', clock(v.seconds)));
   $('#verdict-score').replaceChildren(...facts);
   const line = (a, b) => el('div', '', el('span', '', a), el('span', '', b));
-  const work = el('div', '', el('h3', '', 'Bony work'),
+  const work = el('div', '', el('h3', '', 'Progress'),
     ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`));
-  const harm = el('div', '', el('h3', '', 'Harm'),
-    ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('None', '')]));
+  const harm = el('div', '', el('h3', '', 'Health lost'),
+    ...(v.time_lost ? [line('Time', `−${v.time_lost}`)] : []),
+    ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('No harm done', '')]));
   $('#verdict-detail').replaceChildren(work, harm);
   $('#verdict-saved').textContent = 'Sending the result.';
   box.hidden = false;
@@ -593,7 +625,7 @@ $('#verdict-again').addEventListener('click', () => {
 export function standing() {
   if (!run) return {};
   return {
-    surgery: run.op.id, seconds_used: Math.round(seconds()), health: Math.ceil(run.health),
+    surgery: run.op.id, seconds_used: Math.round(seconds()), health: Math.round(run.health * 10) / 10, progress: Math.round(run.progress * 10) / 10,
     harm: run.harm ? [...run.harm.items, ...run.stray.items].slice(0, 8).map((h) => ({ name: h.name, depth_mm: h.depth && Math.round(h.depth * 10) / 10, points: Math.round(h.points * 10) / 10 })) : [],
     over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : 'the run has ended') : undefined,
   };
@@ -601,6 +633,6 @@ export function standing() {
 
 if (/[?&]agent\b/.test(location.search)) {
   enterAs('agent');
-  import('./agent.js').then((m) => m.install({ start, end, standing, active, look }));
+  import('./agent.js').then((m) => m.install({ start, handIn, standing, active, look }));
 }
 route();

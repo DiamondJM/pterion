@@ -47,7 +47,9 @@ export class MeshBVH {
         if (y < cy0) cy0 = y; if (y > cy1) cy1 = y;
         if (z < cz0) cz0 = z; if (z > cz1) cz1 = z;
       }
-      box.set([x0, y0, z0, x1, y1, z1], node * 6);
+      const b = node * 6;
+      box[b] = x0; box[b + 1] = y0; box[b + 2] = z0;
+      box[b + 3] = x1; box[b + 4] = y1; box[b + 5] = z1;
       if (end - start <= LEAF) { first[node] = start; count[node] = end - start; continue; }
       // Split the longest side of the box of centroids at its middle.
       const ex = cx1 - cx0, ey = cy1 - cy0, ez = cz1 - cz0;
@@ -69,12 +71,12 @@ export class MeshBVH {
 
   /**
    * True if the ray from (ox, oy, oz) along the unit direction (dx, dy, dz) meets the mesh at a
-   * distance t with 0 < t < tMax and accept(t) true (accept is optional).
+   * distance t with 0 < t < tMax and accept(t, triIndex) true (accept is optional).
    */
   anyHit(ox, oy, oz, dx, dy, dz, tMax, accept) {
     const { pos, idx, tri, box, first, count } = this;
     const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
-    const stack = STACK;
+    const stack = this.stack;
     let top = 0;
     stack[top++] = 0;
     while (top) {
@@ -108,7 +110,7 @@ export class MeshBVH {
         const v = (dx * qx + dy * qy + dz * qz) * inv;
         if (v < 0 || u + v > 1) continue;
         const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
-        if (t > 1e-6 && t < tMax && (!accept || accept(t))) return true;
+        if (t > 1e-6 && t < tMax && (!accept || accept(t, tri[i]))) return true;
       }
     }
     return false;
@@ -211,5 +213,3 @@ function triDist2(px, py, pz, pos, a, b, c) {
   const rx = apx - v * abx - w * acx, ry = apy - v * aby - w * acy, rz = apz - v * abz - w * acz;
   return far2(rx, ry, rz);
 }
-
-const STACK = new Int32Array(256);

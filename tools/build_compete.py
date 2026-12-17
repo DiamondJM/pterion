@@ -109,18 +109,18 @@ def pterional_zones(H, weights):
 
 
 def pterional(H):
-    zones, masks = pterional_zones(H, (8, 10, 6, 11, 9, 8))
+    zones, masks = pterional_zones(H, (7, 8, 5, 9, 7, 7))
     vault = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone')
     near = outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 8
     allowed = vault & near & (H.x < -12)
     guards = [dict(id='orbit', title='Orbital wall opened', per_mm2=1 / 12, cap=20, mask=H.cells(H.L['orbit_wall']))]
-    return dict(title='Pterional', side='right', flap=dict(points=8, full_cm3=6.0),
+    return dict(title='Pterional', side='right', flap=dict(points=7, full_cm3=6.0),
                 view=dict(az=78, el=12, target=[-30, 0, 30], dist=470), show=[],
                 retract=['Sphenoid bone'], zones=zones, masks=masks, allowed=allowed, guards=guards)
 
 
 def orbitozygomatic(H):
-    zones, masks = pterional_zones(H, (5, 7, 4, 7, 6, 5))
+    zones, masks = pterional_zones(H, (4, 6, 3, 6, 5, 4))
     L, x, y, z = H.L, H.x, H.y, H.z
     frontal, zyg, sph, temp = (H.bone(n) for n in ('Frontal bone', 'Right zygomatic bone', 'Sphenoid bone', 'Right temporal bone'))
     orbit = H.cells(L['orbit'])
@@ -135,15 +135,15 @@ def orbitozygomatic(H):
     body = zyg & ~rim & ~walls & (y > -38 + 0.45 * np.clip(z - 50, 0, 30))
     arch = temp & (x < -55) & (y < -18) & (y > -36) & (z > 16)
     extra = [
-        (zone('rim', 'Orbital rim', 8, 0.65, None, 'the superior rim lateral to the supraorbital notch, and the lateral rim'), rim),
-        (zone('walls', 'Orbital roof and lateral wall', 6, 0.55, None, 'the front part of both, behind the rim'), walls),
-        (zone('zygoma', 'Zygoma and arch', 6, 0.60, None, 'the upper body of the zygoma and the arch, back to its root'), body | arch),
+        (zone('rim', 'Orbital rim', 7, 0.65, None, 'the superior rim lateral to the supraorbital notch, and the lateral rim'), rim),
+        (zone('walls', 'Orbital roof and lateral wall', 5, 0.55, None, 'the front part of both, behind the rim'), walls),
+        (zone('zygoma', 'Zygoma and arch', 5, 0.60, None, 'the upper body of the zygoma and the arch, back to its root'), body | arch),
     ]
     for q, m in extra:
         zones.append(q); masks.append(m)
     allowed = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone', 'Right zygomatic bone')
     near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(rim | walls | body | arch, 8)
-    return dict(title='Orbitozygomatic', side='right', flap=dict(points=6, full_cm3=6.0),
+    return dict(title='Orbitozygomatic', side='right', flap=dict(points=5, full_cm3=6.0),
                 view=dict(az=58, el=10, target=[-30, 0, 35], dist=470), show=[],
                 retract=['Sphenoid bone', 'Right zygomatic bone'], zones=zones, masks=masks, allowed=allowed & near & (x < -12), guards=[])
 
@@ -209,15 +209,15 @@ def far_lateral(H):
     lamina = H.c1 & (x < -3) & (x > -22) & (z < mass - 1)
     print('  atlas: back of the arch z %.1f, lateral mass from z %.1f' % (c1_post, mass))
     zones = [
-        zone('squama', 'Suboccipital opening', 13, 0.70, d.tolist(), 'occipital bone from 10 to 30 mm above the foramen magnum, midline to sigmoid sinus'),
-        zone('rim', 'Foramen magnum opened', 15, 0.70, d.tolist(), 'the rim and the 10 mm above it, from the midline to the condyle'),
-        zone('condyle', 'Posterior third of the condyle', 12, 0.60, None, 'the back third, behind the hypoglossal canal'),
-        zone('c1', 'C1 hemilaminectomy', 12, 0.65, None, 'the right half of the posterior arch, up to the lateral mass'),
+        zone('squama', 'Suboccipital opening', 11, 0.70, d.tolist(), 'occipital bone from 10 to 30 mm above the foramen magnum, midline to sigmoid sinus'),
+        zone('rim', 'Foramen magnum opened', 12, 0.70, d.tolist(), 'the rim and the 10 mm above it, from the midline to the condyle'),
+        zone('condyle', 'Posterior third of the condyle', 10, 0.60, None, 'the back third, behind the hypoglossal canal'),
+        zone('c1', 'C1 hemilaminectomy', 10, 0.65, None, 'the right half of the posterior arch, up to the lateral mass'),
     ]
     allowed = ((occ & (up < 42) & (x < 10) & (z < op[2] + 26)) | (H.c1 & (x < 6) & (z < mass + 4))
                | (H.bone('Right temporal bone') & (z < -12) & (y < 5)) | condyle)
     guards = [dict(id='instability', title='Condyle taken past its middle', per_cm3=10, cap=15, mask=half)]
-    return dict(title='Far lateral', side='right', flap=dict(points=8, full_cm3=5.0),
+    return dict(title='Far lateral', side='right', flap=dict(points=7, full_cm3=5.0),
                 view=dict(az=150, el=-28, target=[-15, -30, -25], dist=420),
                 show=['group:Cervical spine', 'group:Spinal cord', 'Right vertebral artery, extracranial part (V1-V3)',
                       'Left vertebral artery, extracranial part (V1-V3)'],
@@ -274,7 +274,7 @@ def main():
             g['label'] = k + 100
             label[g.pop('mask')] = k + 100
         label[(H.owner == 0) & ~H.c1] = 0
-        assert op['flap']['points'] + sum(q['points'] for q in op['zones']) == 60, 'bony work is worth 60'
+        assert op['flap']['points'] + sum(q['points'] for q in op['zones']) == 50, 'the progress bar goes to 50'
         for q in op['zones'] + op['guards']:
             n = int((label == q['label']).sum())
             q['cells'] = n

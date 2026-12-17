@@ -200,29 +200,35 @@ lateral. Each has its own leaderboard, for humans, agents or both.
   (there when the page is opened with `?agent`). The page writes the
   username and the operation into the file, or into a prompt to copy. The agent has to give its
   model and the effort level it runs at; the leaderboard shows both, and "agent of" the username.
-- 60 points are for the bony work and 40 for doing no harm. The 40 are the health bar. At zero
-  the run goes on, for the bony work alone. Time costs 5 points a minute
-  from the first second.
+- Two bars run during the operation, and the score is the two added up. Progress starts at 0 and
+  reaches 50 with the bony work. Health starts at 50; harm takes from it, and time drains it by 5 a
+  minute from the first second. With no health left the run goes on, for progress alone.
+- A run can be handed in once progress reaches 25, because health alone would score 50 for an
+  untouched head. At 60 minutes it is handed in whatever the progress.
 - Drilling bone off the dura costs nothing. Opening the dura costs 2 points and 2 more for each
   square centimetre, at most 8, and only where it is open can what it covered be harmed.
 - A tool 1 mm into an internal carotid, a vertebral or the basilar artery ends the run with
-  "Critical bleeding encountered" and no score.
+  "Critical bleeding encountered". The score is zero, and that goes on the leaderboard.
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
   there is no cross-section. Cuts made in training are kept apart and are still there afterwards.
 
-Every run is recorded and can be watched from the leaderboard, stroke by stroke, on the head
-itself: the camera follows the surgeon's until the viewer turns the head. What is kept is the bone
-each stroke took, not video (`src/compete/film.js`), so it is small, and nothing but this head can
-be shown. The pictures of the best three are drawn from the same recordings. A replay also works
+Every run is recorded and can be watched from the leaderboard on the head itself, at the speed it
+was made or at two or four times that. Pauses are passed over unless the viewer asks for them; the
+clock still shows the time they took. The camera follows the surgeon's until the viewer turns the
+head. What is kept is not video but the bone each stroke took and how the tool and the camera moved
+(`src/compete/film.js`), so it is small, and nothing but this head can be shown. The movement only
+decides in which order the bone goes (`src/compete/wear.js`): every stroke ends with exactly the bone
+that was scored. The pictures of the best three are drawn from the same recordings. A replay also works
 the score out again, and says so if it is not the one that was handed in.
 
 The head behind the Compete page turns to the approach that is picked (`src/compete/turn.js`).
 `data/turn.jpg` holds the frames, rendered from the atlas with each approach's bone taken out.
 
-The pterional scoring follows `arena/evaluate.py`; the zones of the other two are worked out in
+The pterional zones follow `arena/evaluate.py`; the zones of the other two are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
 The points for harm are in `src/compete/score.js`. Raise `RULES` there when any of it changes, so
-that old and new scores are not ranked together.
+that old and new scores are not ranked together. That also starts the boards empty: the runs made
+under earlier rules stay in the database but are no longer listed.
 
 Finished runs go to the score service in `server/` (see `server/README.md`). Until its address is
 in `src/config.js`, each browser keeps its own.
