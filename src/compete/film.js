@@ -103,7 +103,7 @@ export class Recorder {
   constructor() {
     this.cam = [];     // [t, position, up, target]
     this.layers = [];  // [t, names shown]
-    this.health = [];  // [t, health]
+    this.health = [];  // [t, the health that harm has left; what time drains is not in it]
     this.now = null;   // the stroke under way: { from, tool, r, path, spare, open }
   }
 

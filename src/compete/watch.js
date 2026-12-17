@@ -1,10 +1,10 @@
 // Playing a finished run back on the head at the speed it was made: the camera goes where the
-// surgeon's did, the bone goes as the tool passes over it, and the clock and the health bar run as
+// surgeon's did, the bone goes as the tool passes over it, and the clock and the two bars run as
 // they did. Whoever is watching can play it faster, pass over the pauses, go to any moment, and
 // turn the head themselves.
 
 import * as THREE from 'three';
-import { damage, strayBone, healthOf, evaluate, RULES } from './score.js';
+import { HEALTH, damage, strayBone, unharmed, healthAt, progressOf, evaluate, RULES } from './score.js';
 import { apply, read } from './film.js';
 import { Wear } from './wear.js';
 
@@ -21,7 +21,7 @@ let speed = 1, skipping = true;
 export const watching = () => !!w;
 const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-/** `show` is compete.js's: it draws the clock and the health bar. */
+/** `show` is compete.js's: it draws the clock and the two bars. */
 export function open({ run, evidence, op, show, layers }) {
   const film = read(evidence, atlas.carve);
   if (!film.cam.length) throw new Error('its movements were not recorded');
@@ -29,7 +29,7 @@ export function open({ run, evidence, op, show, layers }) {
   // `k` strokes are done, `wear` is the one under way, `t` is the moment shown and `at` the one to show.
   w = {
     run, op, show, names: layers, ...film, bars: film.health, k: 0, wear: null, t: -1, at: 0, end: Math.max(run.seconds * 1000, steps[steps.length - 1].to),
-    follow: true, rejoin: null, playing: false, then: 0, health: 100, verdict: '', shown: '', set: null, frame: 0,
+    follow: true, rejoin: null, playing: false, then: 0, left: HEALTH, progress: 0, verdict: '', shown: '', set: null, frame: 0,
   };
   w.pauses = pauses();
   if (atlas.flying) atlas.land();
@@ -102,7 +102,7 @@ function frame(now) {
   }
   try { draw(now); } catch (err) {
     console.error(err);
-    w.show({ seconds: w.at / 1000, health: w.health, said: `This run cannot be played further: ${err.message}.` });
+    w.show({ seconds: w.at / 1000, health: healthAt(w.left, w.at / 1000), progress: w.progress, said: `This run cannot be played further: ${err.message}.` });
     cancelAnimationFrame(w.frame);
     return;
   }
@@ -116,6 +116,7 @@ function draw(now) {
   if (w.t !== w.at) {
     const { carve } = atlas, size = carve.bounds.clone();
     const cut = bone(w.at);
+    if (cut) w.progress = progressOf(w.op, carve, done()).progress;
     // The walls of the cut are drawn inside a box round all that is gone: it has to grow along.
     if (cut && (cut === 'stroke' || !size.equals(carve.bounds))) atlas.syncCarve(); else if (cut) atlas.redraw();
     w.t = w.at;
@@ -156,11 +157,14 @@ function bone(t) {
   return changed;
 }
 
+/** The strokes that are done, as the tool log has them. */
+const done = () => w.strokes.slice(0, w.k ? w.steps[w.k - 1].n : 0);
+
 /** The harm of the strokes that are done, worked out again, and at the end the score. */
 function weigh() {
   const { op, run, steps, k } = w;
-  const harm = damage(op, w.strokes.slice(0, k ? steps[k - 1].n : 0), run.rules);
-  w.health = healthOf(harm, strayBone(op, atlas.carve, atlas.grid));
+  const harm = damage(op, done(), run.rules);
+  w.left = unharmed(harm, strayBone(op, atlas.carve, atlas.grid));
   w.verdict = '';
   if (k < steps.length) return;
   const r = evaluate(op, { carve: atlas.carve, grid: atlas.grid, strokes: w.strokes, seconds: run.seconds, outcome: run.outcome });
@@ -179,11 +183,11 @@ function upTo(rows, t, when) {
 
 function tell() {
   const t = w.at, s = w.wear && w.steps[w.k];
-  let { health } = w, said = '';
+  let { left, progress } = w, said = '';
   if (s) {
-    // During a stroke the bar moves as it did then; at the end of it stands what was worked out here.
+    // During a stroke the harm is what was noted then; at the end of it stands what was worked out here.
     const h = upTo(w.bars, t, (r) => r[0]);
-    if (h >= 0 && w.bars[h][0] >= s.from) health = Math.min(health, w.bars[h][1]);
+    if (h >= 0 && w.bars[h][0] >= s.from) left = Math.min(left, w.bars[h][1]);
     said = s.tool === 'burr' ? `Burr, ${Math.round(s.r * 2)} mm` : 'Craniotome';
   } else if (t >= w.end) {
     said = w.verdict;
@@ -191,10 +195,12 @@ function tell() {
     const gap = w.pauses.find((p) => t >= p.from && t < p.to);
     if (gap) said = `Passing over a ${Math.round((gap.to - gap.from) / 1000)} s pause`;
   }
-  const key = `${Math.floor(t / 1000)}|${health}|${said}|${w.set}`;
+  let health = healthAt(left, t / 1000);
+  if (t >= w.end && w.run.outcome === 'critical') health = progress = 0;
+  const key = `${Math.floor(t / 1000)}|${health.toFixed(1)}|${progress.toFixed(1)}|${said}|${w.set}`;
   if (key !== w.shown) {
     w.shown = key;
-    w.show({ seconds: t / 1000, health, said });
+    w.show({ seconds: t / 1000, health, progress, said });
     $('#player-n').textContent = `${clock(t)} / ${clock(w.end)}`;
     $('#player-at').setAttribute('aria-valuetext', `${clock(t)} of ${clock(w.end)}`);
   }

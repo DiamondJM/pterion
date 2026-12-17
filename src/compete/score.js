@@ -1,27 +1,29 @@
 // The scoring of a run in Compete: what the tools have harmed, and what the operation achieved.
 //
-// Nothing here touches the page. damage() needs only the tool log and can be asked at any
-// moment, so the health bar and the final score are the same sum. evaluate() also looks at which
-// cells of the bone grid are gone, against the zones tools/build_compete.py worked out.
+// A run has two bars. Health starts at 50; harm and time take from it. Progress starts at 0 and
+// goes to 50 as the operation is done. The score is the two added up, at any moment: what the bars
+// show when the run is handed in is what it scores. Opening a great artery makes it zero.
 //
-// The points follow the arena's evaluator (arena/evaluate.py): 60 for the bony work, 40 for
-// safety. Time is taken off at the end, far more of it than in the arena. If any of it changes, raise RULES: a leaderboard only
-// compares runs scored under the same rules.
+// Nothing here touches the page. damage() needs only the tool log. progressOf() looks at which
+// cells of the bone grid are gone, against the zones tools/build_compete.py worked out. If any of
+// it changes, raise RULES: a leaderboard only compares runs scored under the same rules.
 
 // 2: time costs from the start, and more (2026-12-15). 3: dura opens, and covers what is under it until then (2026-12-16).
 // 4: scored as under 3, but runs are recorded with their movement; the boards start empty (2026-12-16)
-export const RULES = 4;
+// 5: the score is health (50, drained by harm and time) plus progress (up to 50) (2026-12-16)
+export const RULES = 5;
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
-const SAFETY = 40;            // points for doing no harm; the health bar is this, as a percentage
-const EARNED_AT = 45;         // bony work at which all of the safety counts: an untouched skull scores nothing
+export const HEALTH = 50;     // what the health bar starts at: a point of harm takes one off it
+export const PROGRESS = 50;   // what the progress bar can reach: the points of an operation's zones and its flap
+export const HAND_IN = 25;    // progress a run needs before it can be handed in: health alone is no result
 const GRAZE = 1;              // mm a burr coming through the inner table may reach for nothing
 const DURA_HOLE = 2, DURA_PER_CM2 = 2; // for opening the dura at all, and for how much of it
 const CRITICAL_BURR = 1;      // mm of burr in the carotid, vertebral or basilar artery that ends the run
 const CRITICAL_FOOT = 0.5;    // the same for the craniotome's footplate, which is 1 mm thick either way
 const STRAY_FREE = 1.5, STRAY_PER_CM3 = 2, STRAY_CAP = 20;
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
-const TIME_PER_MIN = 5;       // from the first second, with no limit but the score itself
+const TIME_PER_MIN = 5;       // health, from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
 const OPEN = 0.9;             // share of a line of sight's bone that has to be gone for it to count as open
 const ELOQUENT = /medulla|pons|midbrain|brainstem|spinal cord/i;
@@ -139,7 +141,12 @@ export function damage(op, strokes, rules = RULES) {
       charge('vessels', 1.5 * Math.max(0, h.deep - GRAZE) + 0.5 * Math.max(0, h.past - 1), h.name, h.deep);
     }
   }
-  for (const k of Object.keys(lost)) lost[k] = Math.min(CAPS[k], lost[k]);
+  // Past a heading's cap nothing more is lost, and what is listed under it adds up to the cap.
+  for (const k of Object.keys(lost)) {
+    if (lost[k] <= CAPS[k]) continue;
+    for (const h of items) if (h.heading === k) h.points *= CAPS[k] / lost[k];
+    lost[k] = CAPS[k];
+  }
   items.sort((a, b) => b.points - a.points);
   return { lost, items, critical };
 }
@@ -179,8 +186,10 @@ export function strayBone(op, carve, grid) {
 }
 
 const sum = (o) => Object.values(o).reduce((a, v) => a + v, 0);
-/** 100 = no harm done, 0 = the safety score is used up. */
-export const healthOf = (...harms) => Math.max(0, 100 * (1 - harms.reduce((a, h) => a + sum(h.lost), 0) / SAFETY));
+/** The health that harm alone has left. */
+export const unharmed = (...harms) => Math.max(0, HEALTH - harms.reduce((a, h) => a + sum(h.lost), 0));
+/** The health bar: what harm has left, less what `seconds` of time have drained. */
+export const healthAt = (left, seconds) => Math.max(0, left - TIME_PER_MIN * seconds / 60);
 
 // ---------------------------------------------------------------- the operation
 
@@ -203,11 +212,8 @@ function opened(op, carve) {
 
 const round = (v, n = 1) => Math.round(v * 10 ** n) / 10 ** n;
 
-/** Score a run. `outcome` is 'completed' or 'critical'; only a completed run scores. */
-export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = RULES }) {
-  if (carve.nx !== op.grid.size[0] || carve.ny !== op.grid.size[1] || carve.nz !== op.grid.size[2]) {
-    throw new Error('The scoring data was made for another version of the atlas: run tools/build_compete.py');
-  }
+/** The progress bar, and what it is made of. May be asked while a stroke is under way. */
+export function progressOf(op, carve, strokes) {
   const share = opened(op, carve);
   const zones = op.zones.map((z, k) => ({
     id: z.id, title: z.title, about: z.about, points: z.points, opened: round(share[k], 3),
@@ -216,18 +222,25 @@ export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = R
   const zonePoints = zones.reduce((a, z) => a + z.points, 0);
   const fromZones = zones.reduce((a, z) => a + z.earned, 0);
   // One flap is the aim: the largest piece counts, and only as far as it is this operation's flap.
-  const flapCm3 = Math.max(0, ...strokes.map((e) => e.freed || 0)) / 1000;
-  const flap = op.flap.points * Math.min(1, flapCm3 / op.flap.full_cm3) * Math.min(1, 2 * fromZones / zonePoints);
-  const bony = fromZones + flap;
+  const cm3 = Math.max(0, ...strokes.map((e) => e.freed || 0)) / 1000;
+  const flap = op.flap.points * Math.min(1, cm3 / op.flap.full_cm3) * Math.min(1, 2 * fromZones / zonePoints);
+  return { progress: fromZones + flap, zones, flap: { cm3, earned: flap, points: op.flap.points } };
+}
+
+/** Score a run. `outcome` is 'completed' or 'critical'; a critical run scores zero. */
+export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = RULES }) {
+  if (carve.nx !== op.grid.size[0] || carve.ny !== op.grid.size[1] || carve.nz !== op.grid.size[2]) {
+    throw new Error('The scoring data was made for another version of the atlas: run tools/build_compete.py');
+  }
+  const { progress, zones, flap } = progressOf(op, carve, strokes);
   const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid);
-  const health = healthOf(harm, stray);
-  const safety = SAFETY * health / 100 * Math.min(1, bony / EARNED_AT);
-  const time = TIME_PER_MIN * seconds / 60;
-  const total = outcome === 'completed' ? Math.max(0, bony + safety - time) : 0;
+  const left = unharmed(harm, stray);
+  // Both rounded first, so that the two numbers on the screen add up to the third.
+  const alive = outcome === 'completed', health = alive ? round(healthAt(left, seconds)) : 0, done = alive ? round(progress) : 0;
   return {
-    rules: RULES, surgery: op.id, outcome, score: round(total), health: round(health, 0), seconds: Math.round(seconds),
-    bony: round(bony), safety: round(safety), time_lost: round(time),
-    flap: { cm3: round(flapCm3), earned: round(flap), points: op.flap.points },
+    rules: RULES, surgery: op.id, outcome, score: round(health + done), health, progress: done, seconds: Math.round(seconds),
+    time_lost: round(left - healthAt(left, seconds)),
+    flap: { cm3: round(flap.cm3), earned: round(flap.earned), points: flap.points },
     zones: zones.map((z) => ({ ...z, earned: round(z.earned) })),
     harm: [...harm.items, ...stray.items].sort((a, b) => b.points - a.points)
       .map((h) => ({ ...h, points: round(h.points), ...(h.depth ? { depth: round(h.depth) } : {}) })).slice(0, 20),

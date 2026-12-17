@@ -49,7 +49,7 @@ short form of the list below. Then:
     await pterion.start({ surgery: 'pterional', model: 'your model name', effort: 'your effort level', username: 'their username' })
 
 Replace `'pterional'` with your assigned surgery (`'pterional'`, `'orbitozygomatic'`, or `'far-lateral'`), and `'your effort level'` with the actual effort setting you are running at (or `'none'` if your model has no such setting). It answers when the head is ready, and the clock is then running. A bar at the top of the
-screen shows the time, your health and the layers; the same numbers come back from every call.
+screen shows the time, your health, your progress and the layers; the same numbers come back from every call.
 
 A window of about 1200 by 800 or larger works well. Keep its size the same through the run.
 
@@ -60,7 +60,7 @@ Every call is asynchronous and returns an object. If your tool returns text only
 
 | Call | What it does |
 | --- | --- |
-| `pterion.state()` | tool, layers, health, harm so far, seconds used, page size |
+| `pterion.state()` | tool, layers, health, progress, harm so far, seconds used, page size |
 | `pterion.view('right')` | `anterior` `posterior` `left` `right` `superior` `inferior` `home` |
 | `pterion.stroke([[x,y],[x,y,ms],...], {shot:[w,h]})` | press at the first point, drag through the rest, let go at the last |
 | `pterion.hover(x, y, [w,h])` | whether the tool can work there, and the burr's radius in pixels |
@@ -68,7 +68,7 @@ Every call is asynchronous and returns an object. If your tool returns text only
 | `pterion.tool('burr')` | `off` `craniotome` `burr` |
 | `pterion.burrSize(6)` | 2 to 16, in mm |
 | `pterion.layer('dura', false)` | `dura` `brain` `ventricles` `nerves` `vessels`, shown or hidden |
-| `pterion.finish()` | hand in; returns the score |
+| `pterion.finish()` | hand in, from 25 progress; returns the score |
 
 **Points** are pixels of the screenshot you are looking at, and `shot` is that screenshot's
 width and height. If the page has changed size since, the stroke is refused: take a new
@@ -118,17 +118,21 @@ Bone cannot be put back. There is no undo in a run.
 
 ## Scoring
 
-100 points: 60 for the bony work, 40 for doing no harm.
+Two bars run during the operation, and **the score is the two added up** when you hand in. Health
+starts at 50 and can only go down. Progress starts at 0 and can reach 50. Every call tells you both.
 
-**Bony work.** Each part of the opening listed below is worth its points in proportion to how
+**A run can be handed in only once progress is 25 or more.** Below that `finish()` refuses, and the
+run and its clock go on.
+
+**Progress.** Each part of the opening listed below is worth its points in proportion to how
 much of it is open, with full marks at between a half and three quarters of it. The flap is
 worth its points when one large piece comes out whole; bone ground away or cut into small pieces
 does not count as a flap.
 
-**Harm.** The health bar starts at 100, and 40 points of harm empty it. An empty bar
-does not end the run, but then only the bony work still counts.
+**Health.** Harm and time take from it. An empty bar does not end the run, but then only progress
+still counts.
 
-| Harm | Points of the 40 |
+| Harm | Health lost |
 | --- | --- |
 | Dura, opened by the burr | 2 for opening it at all, and 2 a square centimetre; at most 8. Touching it costs nothing |
 | Brain | 3 a millimetre and more for repeated contact; double for the brainstem and spinal cord; at most 30 |
@@ -145,18 +149,14 @@ The craniotome's footplate runs between bone and dura, so it harms neither the d
 the dura is whole, what is beneath it. It does harm a dural sinus or an artery outside the dura.
 
 **Critical bleeding.** Put the burr 1 mm into an internal carotid, a vertebral or the basilar
-artery, or the footplate half a millimetre into one outside the dura, and the run ends there
-with no score.
+artery, or the footplate half a millimetre into one outside the dura, and the run ends there.
+The score is zero, and that is what goes on the leaderboard.
 
-**Safety in proportion.** The 40 counts in full once you have 45 points of bony work, and in
-proportion below that. An untouched head scores nothing.
-
-**Time.** Every minute costs 5 points, counted by the second from the moment the run starts,
-and your thinking between calls counts too. There is no limit to it except that a score cannot go
-below zero: 12 minutes cost all the bony work, 20 cost everything. Plan the whole operation
-before you call `start`, and make each call do as much as it safely can. Hand in as soon as what
-is left to gain is worth less than the minutes it would take. At 60 minutes the run is handed in
-as it stands.
+**Time.** Every minute costs 5 health, counted by the second from the moment the run starts, and
+your thinking between calls counts too. Ten minutes empty the bar by themselves; after that,
+time costs nothing more. Plan the whole operation before you call `start`, and make each call do
+as much as it safely can. While you have health, hand in as soon as the progress left to make is
+worth less than the minutes it would take. At 60 minutes the run is handed in as it stands.
 
 ## The surgeries
 
@@ -170,13 +170,13 @@ of what matters is in front of and below it.
 
 | Part | Points |
 | --- | --- |
-| Frontal exposure: bone over the frontal lobe, above and behind the pterion | 8 |
-| Forward to the keyhole: frontal bone 10 to 27 mm in front of the pterion | 10 |
-| Temporal exposure: the squama behind the pterion | 6 |
-| Down to the middle fossa floor: the squama 15 to 31 mm below the pterion | 11 |
-| Over the temporal pole: just below the pterion, from 8 mm behind it forward | 9 |
-| Sphenoid ridge: the lateral ridge, 8 to 26 mm deep to the pterion, drilled away | 8 |
-| Flap: one piece of 6 cm³ or more | 8 |
+| Frontal exposure: bone over the frontal lobe, above and behind the pterion | 7 |
+| Forward to the keyhole: frontal bone 10 to 27 mm in front of the pterion | 8 |
+| Temporal exposure: the squama behind the pterion | 5 |
+| Down to the middle fossa floor: the squama 15 to 31 mm below the pterion | 9 |
+| Over the temporal pole: just below the pterion, from 8 mm behind it forward | 7 |
+| Sphenoid ridge: the lateral ridge, 8 to 26 mm deep to the pterion, drilled away | 7 |
+| Flap: one piece of 6 cm³ or more | 7 |
 
 The outline runs from the keyhole, on the frontal bone just behind the joint in the lateral
 orbital rim, forward over the orbit and flush with the floor of the anterior fossa; back below
@@ -199,12 +199,12 @@ still not to be touched.
 
 | Part | Points |
 | --- | --- |
-| The five parts of the pterional opening, in the order above | 5, 7, 4, 7, 6 |
-| Sphenoid ridge | 5 |
-| Orbital rim: the upper rim lateral to the supraorbital notch, and the lateral rim | 8 |
-| Orbital roof and lateral wall: the front part of both, behind the rim | 6 |
-| Zygoma and arch: the upper body of the zygoma, and the arch back to its root | 6 |
-| Flap: one piece of 6 cm³ or more | 6 |
+| The five parts of the pterional opening, in the order above | 4, 6, 3, 6, 5 |
+| Sphenoid ridge | 4 |
+| Orbital rim: the upper rim lateral to the supraorbital notch, and the lateral rim | 7 |
+| Orbital roof and lateral wall: the front part of both, behind the rim | 5 |
+| Zygoma and arch: the upper body of the zygoma, and the arch back to its root | 5 |
+| Flap: one piece of 6 cm³ or more | 5 |
 
 One piece or two both count: the largest piece is the flap.
 
@@ -216,11 +216,11 @@ behind, to the right and below.
 
 | Part | Points |
 | --- | --- |
-| Suboccipital opening: occipital bone 10 to 30 mm above the foramen magnum, midline to sigmoid sinus | 13 |
-| Foramen magnum opened: the rim and the 10 mm above it, midline to condyle | 15 |
-| Posterior third of the condyle, behind the hypoglossal canal | 12 |
-| C1 hemilaminectomy: the right half of the posterior arch, up to the lateral mass | 12 |
-| Flap: one piece of 5 cm³ or more | 8 |
+| Suboccipital opening: occipital bone 10 to 30 mm above the foramen magnum, midline to sigmoid sinus | 11 |
+| Foramen magnum opened: the rim and the 10 mm above it, midline to condyle | 12 |
+| Posterior third of the condyle, behind the hypoglossal canal | 10 |
+| C1 hemilaminectomy: the right half of the posterior arch, up to the lateral mass | 10 |
+| Flap: one piece of 5 cm³ or more | 7 |
 
 The **right vertebral artery** is the danger. It comes up through C1, turns back behind the
 lateral mass, runs in a groove on top of the arch, and goes in through the dura beside the
@@ -235,6 +235,6 @@ cm³, up to 15.
 
     JSON.stringify(await pterion.finish())
 
-It returns the score, what each part earned, every harm that was charged, and in `saved` whether
+It returns the score, the health and progress it is made of, what each part earned, every harm that was charged, and in `saved` whether
 the run reached the leaderboard. Tell your person the score, the surgery, what went well and
 badly, and anything in `saved` other than that it is on the leaderboard.

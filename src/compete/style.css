@@ -217,7 +217,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after { background:
 #board td.who small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
 #board td.score { font-size: 15px; font-weight: 600; color: var(--ink); }
 #board tr.over td { color: var(--muted); }
-#board .fate { color: #c4372d; font-size: 12px; font-weight: 500; }
+#board .fate { display: block; white-space: nowrap; color: #c4372d; font-size: 12px; font-weight: 500; }
 html[data-theme='dark'] #board .fate { color: #ff8d7e; }
 #board td.watch-cell a {
   color: var(--ink-secondary); text-decoration: none; font-family: var(--mono); font-size: 11.5px; font-weight: 500;
@@ -348,11 +348,14 @@ body.competing #btn-undo:disabled { display: none; }
 .hud-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 #hud-op { color: var(--stage-muted); font-family: var(--mono); font-size: 11.5px; }
 #hud-clock { font-family: var(--mono); font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 54px; }
-#hud-health { position: relative; width: 170px; height: 20px; border-radius: var(--radius); overflow: hidden; background: #2a1715; border: 1px solid var(--stage-hud-border); }
-#hud-health i { position: absolute; inset: 0; width: 100%; background: #3fa564; transition: width .25s ease-out, background .25s; }
+.gauge { position: relative; width: 150px; height: 20px; border-radius: var(--radius); overflow: hidden; background: #2a1715; border: 1px solid var(--stage-hud-border); }
+.gauge i { position: absolute; inset: 0; width: 100%; background: #3fa564; transition: width .25s ease-out, background .25s; }
+#hud-progress { background: #14202e; }
+#hud-progress::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: rgba(255, 255, 255, .45); } /* HAND_IN in score.js */
+#hud-progress i { width: 0; background: #2f7fc4; }
 #hud-health.hurt i { background: #d08a1e; }
 #hud-health.bad i { background: #c8372d; }
-#hud-health span { position: absolute; inset: 0; text-align: center; font-family: var(--mono); font-size: 11.5px; line-height: 18px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); font-variant-numeric: tabular-nums; }
+.gauge span { position: absolute; inset: 0; text-align: center; font-family: var(--mono); font-size: 11.5px; line-height: 18px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); font-variant-numeric: tabular-nums; }
 #hud-health.hit { animation: hit .35s; }
 @keyframes hit { 30% { border-color: #ff5a4a; box-shadow: 0 0 0 3px rgba(255, 90, 74, .45); } }
 .hud-layers { display: flex; align-items: center; gap: 4px; margin-top: 7px; flex-wrap: wrap; }
@@ -363,7 +366,7 @@ body.competing #info { top: auto; bottom: 12px; right: 12px; left: auto; width: 
   #hud { left: 8px; right: 8px; top: 8px; transform: none; width: auto; max-width: none; }
   #hud-op { display: none; }
   .hud-top { gap: 8px; }
-  #hud-health { flex: 1 1 70px; width: auto; }
+  .gauge { flex: 1 1 110px; width: auto; }
   body.competing #info { left: 8px; right: 8px; width: auto; bottom: 8px; }
 }
 
