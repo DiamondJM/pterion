@@ -213,7 +213,7 @@
           <button data-v="craniotome" title="Drag a loop on exposed bone to lift out a flap (K)">Craniotome</button>
           <button data-v="burr" title="Press and drag on bone to drill it away (B)">Burr</button>
         </div>
-        <label class="check" title="The craniotome starts at a burr hole, an earlier cut or a natural bone edge and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
+        <label class="check" id="tool-advanced-row" hidden title="The craniotome starts at a burr hole, an earlier cut or a natural bone edge and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
           <input type="checkbox" id="tool-advanced"> Advanced craniotome
         </label>
         <div class="field slider-row" id="burr-size-row" hidden>
@@ -344,36 +344,24 @@
   <button class="btn ghost" id="update-later">Later</button>
 </div>
 <script type="module">
-  // The viewer's own files are checked with the server before they are loaded, so a reload
-  // always runs the current code (the browser would otherwise reuse a recent copy for a while).
-  // They are then checked again every so often, and a note offers a reload when one changes.
-  const FILES = ['index.html', 'src/main.js', 'src/carve.js', 'src/bvh.js', 'src/bonegrid.js', 'src/log.js', 'src/style.css', 'data/atlas.json', 'data/orbits.json',
-    'src/config.js', 'src/compete/compete.js', 'src/compete/score.js', 'src/compete/store.js', 'src/compete/film.js', 'src/compete/watch.js', 'src/compete/turn.js', 'src/compete/agent.js', 'src/compete/style.css'];
-  const stamp = async (f, cache) => {
-    try { return (await fetch(f, { method: cache === 'no-store' ? 'HEAD' : 'GET', cache })).headers.get('Last-Modified'); }
+  import './src/main.js';
+  import './src/compete/compete.js';
+
+  // Lightly check whether a newer build has been published, without blocking boot on extra fetches.
+  const note = document.getElementById('update-note');
+  let quiet = false, baseline = null;
+  const check = async () => {
+    try { return (await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })).headers.get('Last-Modified'); }
     catch { return null; }
   };
-  // The page is one of those files, but the browser keeps it under the address it was opened at,
-  // and may show a copy from before an update while it fetches the new scripts. The two do not
-  // fit together, so if the server's page is newer than the one on screen, load that one (once).
-  const page = await stamp(location.pathname, 'no-cache');
-  if (Date.parse(page) - Date.parse(document.lastModified) > 1500 && sessionStorage.getItem('pterion-page') !== page) {
-    sessionStorage.setItem('pterion-page', page);
-    location.reload();
-    await new Promise(() => {});
-  }
-  const loaded = await Promise.all(FILES.map((f) => stamp(f, 'no-cache')));
-  await import('./src/main.js');
-  await import('./src/compete/compete.js');
-  const note = document.getElementById('update-note');
-  let quiet = false;
   document.getElementById('update-reload').onclick = () => location.reload();
   document.getElementById('update-later').onclick = () => { quiet = true; note.hidden = true; };
+  check().then((m) => { baseline = m; });
   setInterval(async () => {
-    if (quiet || document.hidden || !note.hidden) return;
-    const now = await Promise.all(FILES.map((f) => stamp(f, 'no-store')));
-    if (now.some((m, i) => m && loaded[i] && m !== loaded[i])) note.hidden = false;
-  }, /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? 10000 : 300000); // hosted copies change rarely
+    if (quiet || document.hidden || !note.hidden || !baseline) return;
+    const now = await check();
+    if (now && now !== baseline) note.hidden = false;
+  }, /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? 15000 : 300000);
 </script>
 </body>
 </html>

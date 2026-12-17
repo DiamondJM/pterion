@@ -1571,6 +1571,8 @@ function syncToolUI() {
   for (const b of $('#tool').children) b.classList.toggle('on', b.dataset.v === state.tool);
   $('#burr-size-row').hidden = state.tool !== 'burr';
   $('#burr-size-out').textContent = `${(state.burrRadius * 2).toFixed(0)} mm`;
+  const advRow = $('#tool-advanced-row');
+  if (advRow) advRow.hidden = state.tool !== 'craniotome';
   $('#tool-advanced').checked = state.advanced;
   const hint = $('#tool-hint');
   hint.hidden = state.tool === 'pointer';
