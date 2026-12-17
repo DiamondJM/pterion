@@ -9,7 +9,6 @@
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
-import { account, githubLink } from './account.js';
 import { encode, apply, read, Recorder } from './film.js';
 import * as player from './watch.js';
 
@@ -17,7 +16,7 @@ const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
 const ABOUT = {
   'pterional': 'A right frontotemporal craniotomy: one flap, in front of and below the pterion rather than centred on it, with the sphenoid ridge drilled flat and the orbit left closed.',
-  'orbitozygomatic': 'The right pterional opening, and with it the orbital rim, the front of the orbital roof and lateral wall, and the zygoma with its arch.',
+  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and with it the orbital rim, the front of the orbital roof and lateral wall, and the zygoma with its arch.',
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
 };
 const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };
@@ -40,10 +39,6 @@ let chosen = OPERATIONS[0];   // the operation picked in the lobby
 let who = 'both';             // whose runs the leaderboard shows
 let run = null;               // the run in progress, or the last one
 let mine = null;              // id of the run just handed in, to point it out on the leaderboard
-let mintedToken = null;       // { id, token, surgery, expiresAt } kept in memory only, never localStorage
-
-// TODO(backend-cutover): drop r.username fallback once the legacy leaderboard is wiped.
-const githubLoginOf = (r) => (r && (r.github_login || r.username)) || '';
 
 const operations = {};
 const operation = (id) => operations[id] || (operations[id] = loadOperation(id).catch((err) => { delete operations[id]; throw err; }));
@@ -109,8 +104,6 @@ async function lobby() {
   $('#op-about').textContent = ABOUT[id];
   const badge = $('#approach-badge');
   if (badge) badge.textContent = `RIGHT ${TITLES[id].toUpperCase()}`;
-  if (mintedToken && mintedToken.surgery !== id) mintedToken = null;
-  renderAuthUI();
   showApproachPreview(id);
   board();
   try {
@@ -142,17 +135,9 @@ async function board() {
   const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Safety', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
-    const login = githubLoginOf(r);
-    const humanLabel = r.github_name && r.github_name !== login ? `${r.github_name} (@${login})` : `@${login}`;
     const name = r.player === 'agent'
-      ? [
-        el('strong', '', agentName(r)),
-        el('small', 'who-sub', 'agent of ', githubLink(login, { avatar: r.avatar_url || true, avatarSize: 16, className: 'gh-link gh-inline' })),
-      ]
-      : [
-        githubLink(login, { label: humanLabel, avatar: r.avatar_url || true, avatarSize: 20, className: 'gh-link gh-primary' }),
-        whose === 'both' ? el('small', 'who-sub', 'human') : null,
-      ];
+      ? [el('strong', '', agentName(r)), el('small', 'who-sub', `agent of ${r.username}`)]
+      : [el('strong', '', r.username), whose === 'both' ? el('small', 'who-sub', 'human') : null];
     let shot = null;
     if (k < 3 && !over && r.film) {
       shot = watchLink(r, pictures.get(r.id) || null);
@@ -421,12 +406,8 @@ function seg(sel, pick) {
 }
 seg('#board-who', (v) => { who = v; board(); });
 const HINTS = {
-  human: 'Start operating submits to the leaderboard under your GitHub account. Dry run uses full timed scoring locally without submitting anything.',
-  agent: 'Open the agent instructions modal or copy the ready-to-paste prompt. Your agent operates through window.pterion and appears on the leaderboard with its model, effort level, and a link to your GitHub profile.',
-};
-const AUTH_GATE_COPY = {
-  human: 'Sign in with GitHub to submit human runs under your verified GitHub account, or start a local dry run.',
-  agent: 'Sign in with GitHub to generate scoped agent run tokens and attribute agent runs to your GitHub profile.',
+  human: 'Any name will do; it is not tied to an account. The run is recorded, so others can watch it from the leaderboard. Dry run scores the same way but sends nothing to the leaderboard.',
+  agent: 'Open the agent instructions or copy the ready-to-paste prompt. Your agent operates through window.pterion and appears on the leaderboard with its model, effort level and your username.',
 };
 let as = 'human';
 function enterAs(v) {
@@ -434,113 +415,48 @@ function enterAs(v) {
   for (const b of $('#enter-as').children) b.classList.toggle('on', b.dataset.v === v);
   $('#enter-human').hidden = v !== 'human';
   $('#enter-agent').hidden = v !== 'agent';
-  const gateDry = $('#gate-dry-run');
-  if (gateDry) gateDry.hidden = v !== 'human';
   $('#enter-hint').textContent = HINTS[v];
-  $('#auth-gate-copy').textContent = AUTH_GATE_COPY[v];
-  renderAuthUI();
 }
 seg('#enter-as', enterAs);
 
-function activeToken() {
-  if (!mintedToken) return null;
-  if (mintedToken.surgery !== chosen) return null;
-  if (Date.parse(mintedToken.expiresAt) <= Date.now()) { mintedToken = null; return null; }
-  return mintedToken;
-}
-
-function renderAuthUI() {
-  const user = account.user;
-  const gate = $('#auth-gate'), authed = $('#enter-authed'), gateNote = $('#auth-gate-note');
-  if (gate) gate.hidden = !!user;
-  if (authed) authed.hidden = !user;
-  if (gateNote && user) gateNote.hidden = true;
-  if (!user) return;
-  $('#signed-in-role').textContent = as === 'agent' ? 'Agent of' : 'Operating as';
-  $('#signed-in-link').replaceChildren(githubLink(user.login, { avatar: user.avatar, avatarSize: 18, className: 'gh-link' }));
-  const tok = activeToken();
-  const statusEl = $('#agent-token-status');
-  const mintBtn = $('#mint-token');
-  const dlgMintBtn = $('#dialog-mint-token');
-  if (tok) {
-    const mins = Math.max(1, Math.round((Date.parse(tok.expiresAt) - Date.now()) / 60000));
-    statusEl.textContent = `Scoped token ready for ${TITLES[chosen]} (expires in ~${mins} min, kept in memory only).`;
-    statusEl.classList.add('ready');
-    mintBtn.textContent = 'Regenerate token';
-    if (dlgMintBtn) dlgMintBtn.textContent = 'Regenerate token';
-  } else {
-    statusEl.textContent = 'Generate a short-lived scoped token if your agent drives a separate browser. Tokens only submit runs and never access GitHub.';
-    statusEl.classList.remove('ready');
-    mintBtn.textContent = 'Generate run token';
-    if (dlgMintBtn) dlgMintBtn.textContent = 'Generate run token';
+try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
+/** The username typed in, kept for next time; empty (with validation shown) if there is none. */
+function username() {
+  const input = $('#username'), name = input.value.trim();
+  if (!name) {
+    input.value = '';
+    $('#enter-form').reportValidity();
+    input.focus();
+    return '';
   }
+  try { localStorage.setItem('pterion-username', name); } catch { /* private window */ }
+  return name;
 }
-
-$('#enter-signin').addEventListener('click', () => {
-  account.signIn((msg) => {
-    const n = $('#auth-gate-note');
-    n.textContent = msg;
-    n.hidden = false;
-  });
-});
-
-async function handleMintToken(btn) {
-  const idle = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = 'Generating…';
-  try {
-    mintedToken = await account.mintAgentToken(chosen);
-    renderAuthUI();
-    if (agentDialog?.open && account.user) await refreshAgentDialog(account.user);
-  } catch (err) {
-    const s = $('#agent-token-status');
-    s.textContent = err.message || 'Could not generate a run token.';
-    s.classList.remove('ready');
-    btn.textContent = idle;
-  } finally {
-    btn.disabled = false;
-  }
-}
-$('#mint-token').addEventListener('click', (e) => handleMintToken(e.currentTarget));
-$('#dialog-mint-token')?.addEventListener('click', (e) => handleMintToken(e.currentTarget));
-document.addEventListener('pterion-tokens-revoked', () => {
-  mintedToken = null;
-  renderAuthUI();
-  if (agentDialog?.open && account.user) refreshAgentDialog(account.user);
-});
 
 async function launchHuman(btn, { dryRun = false } = {}) {
-  if (!dryRun && !account.user) {
-    account.signIn((msg) => { $('#auth-gate-note').textContent = msg; $('#auth-gate-note').hidden = false; });
-    return;
-  }
+  // A dry run is not listed anywhere, so it needs no name.
+  const name = dryRun ? ($('#username').value.trim() || 'dry run') : username();
+  if (!name) return;
   const idle = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Getting the head ready';
-  try { await start({ surgery: chosen, player: 'human', dryRun }); } catch (err) {
+  try { await start({ surgery: chosen, player: 'human', username: name, dryRun }); } catch (err) {
     $('#op-about').textContent = `The run could not start: ${err.message}`;
   }
   btn.disabled = false;
   btn.textContent = idle;
 }
-$('#start').addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: false }));
-$('#dry-run')?.addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
-$('#gate-dry-run')?.addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
-
-$('#get-manual').addEventListener('click', () => {
-  if (!account.user) return;
-  openAgentDialog(account.user);
+$('#enter-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (as === 'agent') { const name = username(); if (name) openAgentDialog(name); return; }
+  launchHuman($('#start'));
 });
+$('#dry-run').addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
 
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
-const task = (user, tok) => {
-  const authClause = tok
-    ? `using agent run token ${JSON.stringify(tok.token)}`
-    : 'using the browser\'s signed-in GitHub session (or ask me for a scoped agent run token if your browser is not signed in)';
-  return `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of @${user.login}, ${authClause}`;
-};
+const task = (name) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)} (that is the username to give)`;
 const EFFORT = 'State your model and the effort level you are running at. If you cannot tell your effort level, ask me before you start.';
-const promptText = (user, tok) => `Read ${manualAt()} and follow it to perform ${task(user, tok)} in Pterion's competition. ${EFFORT}`;
+const promptText = (name) => `Read ${manualAt()} and follow it to perform ${task(name)} in Pterion's competition. ${EFFORT}`;
 
 async function copyText(text, btn, idleText) {
   let ok = false;
@@ -592,33 +508,29 @@ function unwrapMarkdown(md) {
 }
 
 let manualCache = null;
-async function loadManualText(user, tok) {
+async function loadManualText(name) {
   if (!manualCache) {
     const res = await fetch('compete/agents.md', { cache: 'no-cache' });
     if (!res.ok) throw new Error(res.status);
     manualCache = unwrapMarkdown(await res.text());
   }
-  return `> **Your task:** ${task(user, tok)}. ${EFFORT}\n\n${manualCache}`;
+  return `> **Your task:** ${task(name)}. ${EFFORT}\n\n${manualCache}`;
 }
 
 const agentDialog = $('#agent-dialog');
-let dialogState = { prompt: '', manual: '', login: '' };
+let dialogState = { prompt: '', manual: '', name: '' };
 
-async function refreshAgentDialog(user) {
-  const tok = activeToken();
-  const prompt = promptText(user, tok);
-  dialogState = { prompt, manual: '', login: user.login };
+async function refreshAgentDialog(name) {
+  const prompt = promptText(name);
+  dialogState = { prompt, manual: '', name };
   $('#agent-target-op').textContent = `Right ${TITLES[chosen]} approach`;
   $('#agent-target-slug').textContent = chosen;
-  $('#agent-target-user').replaceChildren(
-    'agent of ',
-    githubLink(user.login, { avatar: user.avatar, avatarSize: 16, className: 'gh-link gh-inline' }),
-  );
+  $('#agent-target-user').textContent = `agent of ${name}`;
   $('#agent-prompt-text').textContent = prompt;
   $('#agent-manual-text').textContent = 'Loading agents.md…';
   $('#dialog-copy-manual').disabled = $('#dialog-download-manual').disabled = true;
   try {
-    const text = await loadManualText(user, tok);
+    const text = await loadManualText(name);
     if (dialogState.prompt !== prompt) return;
     dialogState.manual = text;
     $('#agent-manual-text').textContent = text;
@@ -628,12 +540,12 @@ async function refreshAgentDialog(user) {
   }
 }
 
-async function openAgentDialog(user) {
+async function openAgentDialog(name) {
   if (agentDialog && typeof agentDialog.showModal === 'function') {
     agentDialog.showModal();
     agentDialog.scrollTop = 0;
   }
-  await refreshAgentDialog(user);
+  await refreshAgentDialog(name);
 }
 
 $('#agent-dialog-close')?.addEventListener('click', () => agentDialog.close());
@@ -651,14 +563,9 @@ $('#dialog-download-manual')?.addEventListener('click', () => {
 });
 
 $('#copy-prompt').addEventListener('click', (e) => {
-  if (!account.user) return;
-  copyText(promptText(account.user, activeToken()), e.currentTarget, 'Copy prompt');
-});
-
-account.onChange(() => {
-  if (!account.user) mintedToken = null;
-  renderAuthUI();
-  if (document.body.dataset.screen === 'compete') board();
+  const name = username();
+  if (!name) return;
+  copyText(promptText(name), e.currentTarget, 'Copy prompt');
 });
 enterAs('human');
 
@@ -691,10 +598,7 @@ async function replay(id) {
     await atlas.ready;
     if (mineNow !== asked || location.hash !== `#compete/watch/${id}`) return; // left again while it loaded
     chosen = r.surgery;
-    const login = githubLoginOf(r);
-    const gh = githubLink(login, { avatar: r.avatar_url || true, avatarSize: 16, className: 'gh-link gh-hud' });
-    if (r.player === 'agent') stage(op, `${agentName(r)}, agent of `, gh);
-    else stage(op, gh);
+    stage(op, r.player === 'agent' ? `${agentName(r)}, agent of ${r.username}` : r.username);
     document.body.classList.add('watching');
     player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, progress, said }) => {
       $('#hud-clock').textContent = clock(s);
@@ -715,23 +619,15 @@ async function replay(id) {
 $('#player-close').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 
 /** Begin a run. `player` is 'human' or 'agent'; `dryRun` runs full local scoring without submission. */
-export async function start({ surgery, player, model = null, token = null, dryRun = false }) {
+export async function start({ surgery, player, username, model = null, dryRun = false }) {
   if (active()) throw new Error('A run is already on.');
-  await account.ready;
-  const user = account.user;
-  if (shared && !dryRun) {
-    if (player === 'human' && !user) throw new Error('Sign in with GitHub before starting a competition run.');
-    if (player === 'agent' && !token && !user) throw new Error('Pass a scoped agent run token (ptr_...) or sign in with GitHub in this browser first.');
-  }
   const op = await operation(surgery);
   await atlas.ready;
   chosen = surgery;
   if (dryRun) stage(op, op.title, el('span', 'hud-dry-badge', 'Dry run'));
   else stage(op, op.title);
   run = {
-    op, player, model, token: token || null, dryRun: !!dryRun,
-    github_id: user?.id ?? null, github_login: user?.login || null,
-    github_name: user?.name || null, avatar_url: user?.avatar || null,
+    op, player, username, model, dryRun: !!dryRun,
     t0: performance.now(), ended: false, left: HEALTH, health: HEALTH, progress: 0,
     harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], moves: new Recorder(), done: null,
   };
@@ -918,14 +814,13 @@ export function end(outcome) {
       return { ...result, dryRun: true, saved: said.textContent };
     }
     const row = {
-      surgery: result.surgery, rules: RULES, player: r.player, model: r.model,
-      github_id: r.github_id, github_login: r.github_login, github_name: r.github_name, avatar_url: r.avatar_url,
+      surgery: result.surgery, rules: RULES, player: r.player, username: r.username, model: r.model,
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
     const { carve } = atlas;
     const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film, live: r.moves.out() } };
     try {
-      mine = (await submit(row, evidence, { csrf: account.csrf, agentToken: r.token || '', preview: account.isPreview })).id;
+      mine = (await submit(row, evidence)).id;
       said.textContent = shared ? 'On the leaderboard.' : `Kept in this browser. ${unshared}`;
     } catch (err) {
       mine = (await keep(row, evidence)).id;
@@ -965,8 +860,8 @@ function verdict(v) {
 $('#verdict-look').addEventListener('click', () => { $('#verdict').hidden = true; note('The run is over. Leave takes you back.'); $('#hud-leave').disabled = false; });
 $('#verdict-board').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 $('#verdict-again').addEventListener('click', () => {
-  const { op, player, model, token, dryRun } = run;
-  start({ surgery: op.id, player, model, token, dryRun }).catch((err) => note(err.message));
+  const { op, player, username, model, dryRun } = run;
+  start({ surgery: op.id, player, username, model, dryRun }).catch((err) => note(err.message));
 });
 
 /** What an agent is told after each action (see agent.js). */
