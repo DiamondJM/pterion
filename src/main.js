@@ -583,7 +583,7 @@ function fitView() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   controls.handleResize();
-  requestRender();
+  if (loaded && window.atlas) { dirty = false; window.atlas.renderNow(); } else requestRender();
 }
 new ResizeObserver(fitView).observe(stage);
 
