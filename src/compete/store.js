@@ -1,9 +1,9 @@
 // Where finished runs go and where the leaderboards come from.
 //
-// A run is { id, surgery, rules, player: 'human' | 'agent', username, model, score, health,
-// seconds, outcome, at }. With a score service set in src/config.js they are shared by everyone;
-// without one, or when it cannot be reached, they are kept in this browser. So are those made on
-// a copy of the site on someone's own computer: trying things out should not reach the real board.
+// A run is { id, surgery, rules, player: 'human' | 'agent', github_id, github_login, github_name,
+// avatar_url, model, score, health, seconds, outcome, at }. With an authenticated score service,
+// identity is derived server-side from the GitHub session cookie or scoped agent token. Runs made
+// on a local copy stay in this browser so trying things out never reaches the shared board.
 
 import { SCORES } from '../config.js';
 import { RULES } from './score.js';
@@ -68,15 +68,34 @@ export async function leaderboard(surgery, player = 'both') {
 /**
  * Put a run on the leaderboard. `evidence` (the tool log and the bone that was removed) goes with
  * it, so that a score can be checked or worked out again later. Returns the row as stored.
+ *
+ * Authentication:
+ * - Real OAuth backend: sends same-origin HttpOnly session cookie + X-CSRF-Token (human / signed-in
+ *   browser) or `Authorization: Bearer <agentToken>` (isolated agent browser), stripping client-side
+ *   identity fields so the server stamps verified GitHub identity.
+ * - Preview auth against the legacy Worker (before #4/#6 cutover): falls back to sending `username`
+ *   so preview runs remain testable end-to-end until the OAuth backend is deployed.
  */
-export async function submit(run, evidence) {
+export async function submit(run, evidence, { csrf = '', agentToken = '', preview = false } = {}) {
   if (!shared) return keep(run, evidence);
   let packed = await pack(evidence);
   if (packed.length > ROOM) packed = await pack(still(evidence)); // better without its movement than not at all
-  const res = await fetch(`${SCORES}/runs`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...run, evidence: packed }),
-  });
+  const { github_id, github_login, github_name, avatar_url, ...payload } = run;
+  const headers = { 'Content-Type': 'application/json' };
+  const body = preview
+    // TODO(backend-cutover): remove preview legacy fallback once the GitHub OAuth backend (#4/#6) deploys.
+    ? { ...payload, username: github_login || 'anonymous', evidence: packed }
+    : { ...payload, evidence: packed };
+  const opts = { method: 'POST', headers, body: JSON.stringify(body) };
+  if (!preview) {
+    if (agentToken) {
+      headers.Authorization = `Bearer ${agentToken}`;
+    } else {
+      opts.credentials = 'same-origin';
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+    }
+  }
+  const res = await fetch(`${SCORES}/runs`, opts);
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `The leaderboard answered ${res.status}`);
   return res.json();
 }
