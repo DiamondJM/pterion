@@ -680,6 +680,12 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         #else
         if (solidAt(p) < uThinMin || solidAt(p - dir * 0.3) < uThinMin) discard;
         #endif
+        // Several bones can reach the same wall point from behind. The one whose own back
+        // face is closest owns it, so nudge the depth by the distance walked.
+        float walked = 0.5 * (lo + hi);
+        vec4 c = projectionMatrix * viewMatrix * vec4(p - dir * (0.01 * walked), 1.0);
+        gl_FragDepth = 0.5 * c.z / c.w + 0.5;
+        if (uMaskOn > 0.5) { gl_FragColor = vec4(uMaskId, 0.0, 0.0, 1.0); return; }
         vec3 n = normalize(vec3(
           carveAt(p + vec3(e, 0, 0)) - carveAt(p - vec3(e, 0, 0)),
           carveAt(p + vec3(0, e, 0)) - carveAt(p - vec3(0, e, 0)),
@@ -690,14 +696,8 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         base = mix(base, uTint, uTintAmount);
         float light = 0.26 + 0.6 * max(dot(n, uKeyDir), 0.0) + 0.38 * max(dot(n, dir), 0.0);
         gl_FragColor = vec4(base * light, 1.0);
-        // Several bones can reach the same wall point from behind. The one whose own back
-        // face is closest owns it, so nudge the depth by the distance walked.
-        float walked = 0.5 * (lo + hi);
-        vec4 c = projectionMatrix * viewMatrix * vec4(p - dir * (0.01 * walked), 1.0);
-        gl_FragDepth = 0.5 * c.z / c.w + 0.5;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        if (uMaskOn > 0.5) gl_FragColor = vec4(uMaskId, 0.0, 0.0, 1.0);
       }`,
   });
 }
