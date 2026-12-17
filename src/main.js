@@ -835,6 +835,14 @@ function setHovered(p) {
   paint(p);
 }
 
+function syncInfoCard() {
+  const showSel = !$('#info-body').hidden;
+  const showTools = state.tool !== 'pointer';
+  const opts = $('#tool-options');
+  if (opts) opts.hidden = !showTools;
+  $('#info').hidden = !showSel && !showTools;
+}
+
 function setSelected(p, { reveal = false } = {}) {
   const old = state.selected;
   state.selected = p;
@@ -842,6 +850,7 @@ function setSelected(p, { reveal = false } = {}) {
   paint(p);
   $('#info-empty').hidden = !!p;
   $('#info-body').hidden = !p;
+  syncInfoCard();
   if (p) {
     $('#info-kind').textContent = p.group;
     $('#info-name').textContent = p.name;
@@ -1179,8 +1188,12 @@ function syncTree() {
   }
 }
 
-$('#search').addEventListener('input', (e) => {
-  const q = e.target.value.trim().toLowerCase();
+function applySearch() {
+  const input = $('#search');
+  const q = input.value.trim().toLowerCase();
+  const wrap = $('#search-wrap'), clr = $('#search-clear');
+  if (wrap) wrap.classList.toggle('has-value', !!q);
+  if (clr) clr.hidden = !q;
   for (const { el, members } of groupEls.values()) {
     let any = false;
     for (const p of members) {
@@ -1191,7 +1204,9 @@ $('#search').addEventListener('input', (e) => {
     el.classList.toggle('hidden', !any);
     if (q) el.classList.toggle('open', any);
   }
-});
+}
+$('#search').addEventListener('input', applySearch);
+$('#search-clear')?.addEventListener('click', () => { $('#search').value = ''; applySearch(); $('#search').focus(); });
 
 // ---------------------------------------------------------------- layers
 
@@ -1388,6 +1403,7 @@ function applySectionMode() {
 function syncSectionUI() {
   const s = state.section, P = PRESETS[s.preset];
   $('#sec-on').checked = s.on;
+  $('#section').hidden = !s.on;
   $('#sec-body').classList.toggle('disabled', !s.on);
   for (const b of $('#sec-preset').children) b.classList.toggle('on', b.dataset.v === s.preset);
   const [first, second] = $('#sec-side').children;
@@ -1802,14 +1818,16 @@ function syncToolUI() {
   const advRow = $('#tool-advanced-row');
   if (advRow) advRow.hidden = state.tool !== 'craniotome';
   $('#tool-advanced').checked = state.advanced;
-  const hint = $('#tool-hint');
-  hint.hidden = state.tool === 'pointer';
+  const hint = $('#tool-hint'), help = $('#tool-help');
+  if (help) help.hidden = state.tool === 'pointer';
+  else hint.hidden = state.tool === 'pointer';
   hint.textContent = state.tool === 'burr'
     ? 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone. Drag with two fingers to turn the head.'
     : state.advanced
       ? 'Start at a burr hole at least 1 cm wide, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round. Drag with two fingers to turn the head.'
       : 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone. Drag with two fingers to turn the head.';
   canvas.classList.toggle('tooling', state.tool !== 'pointer');
+  syncInfoCard();
 }
 
 function setAdvanced(on) {
@@ -2787,6 +2805,8 @@ const volumeText = (mm3) => (mm3 < 1000 ? `${Math.round(mm3)} mm\u00b3` : `${(mm
 function syncLogUI() {
   const strokes = log.events.filter((e) => e.type === 'stroke' && !e.undone);
   $('#log-save').disabled = $('#log-clear').disabled = !log.events.length;
+  const badge = $('#log-badge');
+  if (badge) { badge.hidden = !strokes.length; badge.textContent = String(strokes.length); }
   if (!strokes.length) { $('#log-out').textContent = 'No strokes yet.'; return; }
   const last = strokes[strokes.length - 1];
   const took = Object.values(last.removed).reduce((a, v) => a + v, 0);
@@ -2814,18 +2834,66 @@ $('#log-save').addEventListener('click', () => {
 });
 $('#restore-all').addEventListener('click', restoreAll);
 $('#click-removes').addEventListener('change', (e) => { state.clickRemoves = e.target.checked; });
-$('#sidebar-toggle').addEventListener('click', () => $('#app').classList.toggle('no-sidebar'));
-if (window.innerWidth < 900) $('#app').classList.add('no-sidebar');
+
+function setSidebarOpen(open) {
+  $('#app').classList.toggle('no-sidebar', !open);
+  $('#sidebar-toggle').setAttribute('aria-expanded', String(open));
+  const bd = $('#sidebar-backdrop');
+  if (bd) bd.hidden = !open;
+}
+$('#sidebar-toggle').addEventListener('click', () => setSidebarOpen($('#app').classList.contains('no-sidebar')));
+$('#sidebar-close')?.addEventListener('click', () => setSidebarOpen(false));
+$('#sidebar-backdrop')?.addEventListener('click', () => setSidebarOpen(false));
+setSidebarOpen(window.innerWidth >= 960);
+
+$('#sec-close')?.addEventListener('click', () => setSection(false));
+$('#sec-more-toggle')?.addEventListener('click', (e) => {
+  const open = $('#section').classList.toggle('sec-expanded');
+  e.currentTarget.setAttribute('aria-expanded', String(open));
+  e.currentTarget.textContent = open ? 'Less' : 'More';
+});
+
+function setLogOpen(open) {
+  const pop = $('#log-popover'), btn = $('#log-toggle');
+  if (!pop || !btn) return;
+  pop.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+}
+$('#log-toggle')?.addEventListener('click', () => setLogOpen($('#log-popover').hidden));
+$('#log-close')?.addEventListener('click', () => setLogOpen(false));
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('pterion-theme', theme); } catch { /* private window */ }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#080B10' : '#F3EFE4');
+  for (const b of document.querySelectorAll('#theme-switch [data-theme-value]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.themeValue === theme));
+  }
+}
+applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+$('#theme-switch')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-theme-value]');
+  if (b) applyTheme(b.dataset.themeValue);
+});
 
 window.addEventListener('keydown', (e) => {
   if (e.target.matches('input:not([type=checkbox]):not([type=range]), textarea') || document.body.dataset.screen !== 'app') return;
   const s = state.section;
   switch (e.key) {
+    case '/':
+      if (!state.compete) { setSidebarOpen(true); $('#search').focus(); }
+      break;
     case 'Delete': case 'Backspace': case 'h': case 'H':
       if (state.selected) removeParts([state.selected]);
       break;
     case 'z': case 'Z': undoRemove(); break;
-    case 'Escape': if (state.tool !== 'pointer') setTool('pointer'); else setSelected(null); break;
+    case 'Escape':
+      if ($('#log-popover') && !$('#log-popover').hidden) setLogOpen(false);
+      else if (window.innerWidth <= 960 && !$('#app').classList.contains('no-sidebar')) setSidebarOpen(false);
+      else if (state.tool !== 'pointer') setTool('pointer');
+      else setSelected(null);
+      break;
     case 'k': case 'K': setTool(state.tool === 'craniotome' ? 'pointer' : 'craniotome'); break;
     case 'b': case 'B': setTool(state.tool === 'burr' ? 'pointer' : 'burr'); break;
     case 'v': case 'V': setLayers({ vessels: !state.layers.vessels }); break;
