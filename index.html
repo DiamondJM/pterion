@@ -43,7 +43,7 @@
     : /[?&]agent\b/.test(location.search) || /^#compete\b/.test(location.hash) ? 'compete' : 'splash';
 </script>
 
-<div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""><canvas id="turn" width="480" height="300"></canvas></div>
+<div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""></div>
 
 <div id="splash">
   <header>
@@ -73,63 +73,159 @@
 </div>
 
 <div id="lobby">
-  <header>
-    <a class="home" href="#" title="Back to the entry page">
-      <svg class="wing" viewBox="34 35 128 145" aria-hidden="true">
-        <path d="M42 43C58 70 118 58 143 84C162 104 153 142 148 172C134 134 91 150 86 112C66 110 60 98 60 85C46 76 41 60 42 43Z"/>
-        <path d="M60 85C92 86 122 88 137 117"/>
-        <path d="M86 112C108 112 126 118 137 137"/>
-      </svg>
-      <span>Pterion</span>
-    </a>
-    <span class="lobby-sep" aria-hidden="true">/</span>
-    <h1>Compete</h1>
-    <a class="btn ghost" href="#train">Train instead &rarr;</a>
+  <header class="app-topbar lobby-topbar">
+    <div class="topbar-left">
+      <a class="topbar-brand home" href="#" title="Back to the entry page">
+        <span class="topbar-mark" aria-hidden="true">
+          <svg class="wing" viewBox="34 35 128 145">
+            <path d="M42 43C58 70 118 58 143 84C162 104 153 142 148 172C134 134 91 150 86 112C66 110 60 98 60 85C46 76 41 60 42 43Z"/>
+            <path d="M60 85C92 86 122 88 137 117"/>
+            <path d="M86 112C108 112 126 118 137 137"/>
+          </svg>
+        </span>
+        <span class="topbar-wordmark">
+          <span class="topbar-title">Pterion</span>
+          <span class="topbar-sub">COMPETE</span>
+        </span>
+      </a>
+    </div>
+
+    <div class="topbar-center">
+      <nav class="seg mode-switch" aria-label="Mode">
+        <a href="#train">Train</a>
+        <a href="#compete" class="on" aria-current="page">Compete</a>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <div class="theme-switch" role="group" aria-label="Color theme">
+        <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M5 5l1.6 1.6M17.4 17.4 19 19M2.5 12h2.2M19.3 12h2.2M5 19l1.6-1.6M17.4 6.6 19 5"/></svg>
+          <span>Light</span>
+        </button>
+        <button type="button" class="theme-option" data-theme-value="dark" aria-pressed="false" title="Obsidian dark chrome">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.4 8.4 0 0 1 9.8 3.6a8.5 8.5 0 1 0 10.6 10.6Z"/></svg>
+          <span>Dark</span>
+        </button>
+      </div>
+    </div>
   </header>
-  <div id="ops" role="tablist" aria-label="Operation"></div>
-  <div class="columns">
-    <section id="enter">
-      <p id="op-about"></p>
-      <ul id="op-goals"></ul>
-      <div class="seg" id="enter-as">
-        <button data-v="human" class="on">I am operating</button>
-        <button data-v="agent">My agent is operating</button>
-      </div>
-      <form id="enter-form">
-        <label for="username">Username</label>
-        <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
-        <div class="line" id="enter-human">
-          <button class="btn primary" id="start" type="submit">Start operating</button>
+
+  <div class="lobby-main">
+    <div class="lobby-head">
+      <p class="eyebrow">TIMED SURGICAL CHALLENGES</p>
+      <h1>Compete</h1>
+      <p class="lobby-deck">Perform a skull-base approach against the clock—manually or via an AI agent—and compare stroke-by-stroke replays.</p>
+    </div>
+
+    <div id="ops" role="tablist" aria-label="Operation"></div>
+
+    <div class="columns">
+      <section id="enter">
+        <div class="approach-stage" aria-hidden="true">
+          <canvas id="turn" width="480" height="300"></canvas>
+          <div class="stage-reticle"></div>
+          <span class="approach-badge" id="approach-badge">RIGHT PTERIONAL</span>
         </div>
-        <div class="line" id="enter-agent" hidden>
-          <button class="btn primary" id="get-manual" type="submit">Download agents.md</button>
-          <button class="btn" type="button" id="copy-prompt">Copy a prompt instead</button>
+
+        <p id="op-about"></p>
+
+        <div class="enter-card">
+          <div class="seg" id="enter-as">
+            <button type="button" data-v="human" class="on">I am operating</button>
+            <button type="button" data-v="agent">My agent is operating</button>
+          </div>
+          <form id="enter-form">
+            <label for="username">Username</label>
+            <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
+            <div class="line" id="enter-human">
+              <button class="btn primary" id="start" type="submit">Start operating</button>
+            </div>
+            <div class="line" id="enter-agent" hidden>
+              <button class="btn primary" id="get-manual" type="submit">Agent instructions</button>
+              <button class="btn" type="button" id="copy-prompt">Copy prompt</button>
+            </div>
+            <p class="hint" id="enter-hint"></p>
+          </form>
         </div>
-        <p class="hint" id="enter-hint"></p>
-      </form>
-      <details class="fine" id="rules">
-        <summary>How it is scored</summary>
-        <p>60 points are for the bony work listed above. 40 are for doing no harm: that is the health bar. Dura, brain, vessels, nerves and bone that should have stayed all cost health, more the deeper the tool went. Drilling the last of the bone off the dura is free. Press the burr further in and the dura opens, and only then can what lies under it be hurt. Safety counts in proportion to the bony work done, so an untouched skull scores nothing.</p>
-        <p>Open the carotid, a vertebral or the basilar artery and the run is over. Bone cannot be put back. Time costs 5 points a minute, counted from the first second, and a score cannot go below zero. A run ends at 60 minutes.</p>
-      </details>
-    </section>
-    <section id="board">
-      <div class="board-head">
-        <h2>Leaderboard</h2>
-        <div class="seg" id="board-who">
-          <button data-v="both" class="on">Both</button>
-          <button data-v="human">Humans</button>
-          <button data-v="agent">Agents</button>
+
+        <ul id="op-goals"></ul>
+
+        <details class="fine" id="rules">
+          <summary>How it is scored</summary>
+          <p>60 points are for the bony work listed above. 40 are for doing no harm: that is the health bar. Dura, brain, vessels, nerves and bone that should have stayed all cost health, more the deeper the tool went. Drilling the last of the bone off the dura is free. Press the burr further in and the dura opens, and only then can what lies under it be hurt. Safety counts in proportion to the bony work done, so an untouched skull scores nothing.</p>
+          <p>Open the carotid, a vertebral or the basilar artery and the run is over. Bone cannot be put back. Time costs 5 points a minute, counted from the first second, and a score cannot go below zero. A run ends at 60 minutes.</p>
+        </details>
+      </section>
+
+      <section id="board">
+        <div class="board-head">
+          <div>
+            <p class="eyebrow">STANDINGS</p>
+            <h2>Leaderboard</h2>
+          </div>
+          <div class="seg" id="board-who">
+            <button type="button" data-v="both" class="on">Both</button>
+            <button type="button" data-v="human">Humans</button>
+            <button type="button" data-v="agent">Agents</button>
+          </div>
         </div>
-      </div>
-      <div id="board-rows"></div>
-      <p class="hint" id="board-note" hidden></p>
-    </section>
+        <div class="leaderboard-panel">
+          <div id="board-rows"></div>
+        </div>
+        <p class="hint" id="board-note" hidden></p>
+      </section>
+    </div>
   </div>
 </div>
 
+<dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-dialog-title">
+  <button id="agent-dialog-close" class="dialog-close" type="button" aria-label="Close agent instructions">
+    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 2.5L11.5 11.5M11.5 2.5L2.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  </button>
+  <div class="agent-dialog-body">
+    <header class="participate-heading">
+      <p class="dialog-eyebrow">AGENT PARTICIPATION</p>
+      <h2 id="agent-dialog-title">Bring an agent.<br>Operate on the head.</h2>
+      <p>Give your browser-capable agent the prompt or full manual below. It operates strictly through <code>window.pterion</code> and screenshots, and its finished run is recorded for replay on the leaderboard.</p>
+    </header>
+
+    <section class="participate-target" aria-label="Selected operation">
+      <strong id="agent-target-op"></strong>
+      <div class="participate-target-meta">
+        <code id="agent-target-slug"></code>
+        <span id="agent-target-user"></span>
+      </div>
+    </section>
+
+    <section class="participate-step">
+      <div class="participate-step-heading">
+        <h3>1. Paste this prompt into your agent</h3>
+        <button type="button" id="dialog-copy-prompt" class="participate-copy">Copy prompt</button>
+      </div>
+      <pre><code id="agent-prompt-text"></code></pre>
+    </section>
+
+    <section class="participate-step">
+      <div class="participate-step-heading">
+        <h3>2. Or pass the full manual (<code>agents.md</code>)</h3>
+        <div class="participate-step-actions">
+          <button type="button" id="dialog-copy-manual" class="participate-copy">Copy manual</button>
+          <button type="button" id="dialog-download-manual" class="participate-copy">Download .md &#8595;</button>
+        </div>
+      </div>
+      <pre class="manual-preview"><code id="agent-manual-text">Loading agents.md…</code></pre>
+    </section>
+
+    <section class="participate-step">
+      <h3>3. Scoring &amp; verification</h3>
+      <p>60 points for bony exposure and a single-piece flap, 40 points for safety (zero harm to dura, brain, vessels, nerves, and orbit), minus 5 points per minute. Every stroke is recorded and re-evaluated on replay.</p>
+    </section>
+  </div>
+</dialog>
+
 <div id="app">
-  <header id="topbar">
+  <header id="topbar" class="app-topbar">
     <div class="topbar-left">
       <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle anatomy panel" aria-expanded="true" aria-controls="sidebar" title="Show or hide anatomy layers and structures">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
