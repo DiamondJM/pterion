@@ -338,7 +338,8 @@ body.competing #section, body.competing #sidebar, body.competing #sidebar-backdr
 body.competing #sidebar-toggle, body.competing #sec-toggle, body.competing #topbar-compete,
 body.competing #update-note, body.competing #info-empty, body.competing #btn-isolate,
 body.competing #click-removes-wrap, body.competing #carve-reset, body.competing #log-toggle,
-body.competing #log-popover, body.competing #tool-advanced-row { display: none !important; }
+body.competing #log-popover, body.competing #tool-advanced-row,
+body.competing #tool-help { display: none !important; }
 body.competing #btn-undo:disabled { display: none; }
 
 #hud {

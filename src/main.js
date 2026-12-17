@@ -837,7 +837,7 @@ function setHovered(p) {
 
 function syncInfoCard() {
   const showSel = !$('#info-body').hidden;
-  const showTools = state.tool !== 'pointer';
+  const showTools = state.tool === 'burr' || (state.tool === 'craniotome' && !state.compete);
   const opts = $('#tool-options');
   if (opts) opts.hidden = !showTools;
   $('#info').hidden = !showSel && !showTools;
@@ -1084,19 +1084,36 @@ canvas.addEventListener('pointerup', (e) => {
   else setSelected(part === state.selected ? null : part, { reveal: true }); // a second click lets go, as in the list
 });
 
+/** Position and reveal #tooltip near (clientX, clientY), flipping left/up and clamping inside #stage. */
+function placeTooltip(text, clientX, clientY) {
+  const r = stage.getBoundingClientRect();
+  const pad = 8, gap = 14;
+  tooltip.textContent = text;
+  tooltip.hidden = false;
+  const w = tooltip.offsetWidth, h = tooltip.offsetHeight;
+  const px = clientX - r.left, py = clientY - r.top;
+  let x = px + gap;
+  if (x + w > r.width - pad) {
+    const left = px - gap - w;
+    x = left >= pad ? left : Math.max(pad, r.width - pad - w);
+  }
+  let y = py + gap;
+  if (y + h > r.height - pad) {
+    const above = py - gap - h;
+    y = above >= pad ? above : Math.max(pad, r.height - pad - h);
+  }
+  tooltip.style.left = `${Math.round(x)}px`;
+  tooltip.style.top = `${Math.round(y)}px`;
+}
+
 function updateHover() {
   pointer.pending = false;
   if (state.tool !== 'pointer') return toolHover();
   const overGizmo = gizmo.enabled && gizmo.axis !== null;
   const part = overGizmo ? null : pickAt(pointer.x, pointer.y);
   setHovered(part);
-  if (part) {
-    const r = stage.getBoundingClientRect();
-    tooltip.textContent = part.name;
-    tooltip.style.left = `${pointer.x - r.left}px`;
-    tooltip.style.top = `${pointer.y - r.top}px`;
-  }
-  tooltip.hidden = !part;
+  if (part) placeTooltip(part.name, pointer.x, pointer.y);
+  else tooltip.hidden = true;
   canvas.style.cursor = part ? 'pointer' : '';
 }
 
@@ -1819,13 +1836,38 @@ function syncToolUI() {
   if (advRow) advRow.hidden = state.tool !== 'craniotome';
   $('#tool-advanced').checked = state.advanced;
   const hint = $('#tool-hint'), help = $('#tool-help');
-  if (help) help.hidden = state.tool === 'pointer';
-  else hint.hidden = state.tool === 'pointer';
-  hint.textContent = state.tool === 'burr'
-    ? 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone. Drag with two fingers to turn the head.'
+  if (help) {
+    help.hidden = state.tool === 'pointer';
+    if (state.tool === 'pointer') help.open = false;
+  } else hint.hidden = state.tool === 'pointer';
+  const guide = state.tool === 'burr'
+    ? {
+      title: 'Burr',
+      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone.',
+      controls: ['Drag on bone to drill', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
+    }
     : state.advanced
-      ? 'Start at a burr hole at least 1 cm wide, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round. Drag with two fingers to turn the head.'
-      : 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone. Drag with two fingers to turn the head.';
+      ? {
+        title: 'Advanced craniotome',
+        text: 'Start at a burr hole at least 1 cm wide, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round.',
+        controls: ['Start at burr hole or edge', '1 cm blade limit', 'Two-finger drag to rotate', 'Esc to inspect'],
+      }
+      : {
+        title: 'Craniotome',
+        text: 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone.',
+        controls: ['Drag loop on exposed bone', 'Max 1 cm depth', 'Two-finger drag to rotate', 'Esc to inspect'],
+      };
+  hint.textContent = guide.text;
+  const titleEl = $('#tool-guide-title'), labelEl = $('#tool-guide-label'), ctrlEl = $('#tool-guide-controls');
+  if (titleEl) titleEl.textContent = guide.title;
+  if (labelEl) labelEl.textContent = `${guide.title} guide`;
+  if (ctrlEl) {
+    ctrlEl.replaceChildren(...guide.controls.map((c) => {
+      const s = document.createElement('span');
+      s.textContent = c;
+      return s;
+    }));
+  }
   canvas.classList.toggle('tooling', state.tool !== 'pointer');
   syncInfoCard();
 }
@@ -1920,11 +1962,7 @@ stage.addEventListener('pointerdown', (e) => {
 
 /** Say by the cursor why the tool is not cutting, for long enough to be read. */
 function showTip(text, clientX, clientY) {
-  const r = stage.getBoundingClientRect();
-  tooltip.textContent = text;
-  tooltip.style.left = `${clientX - r.left}px`;
-  tooltip.style.top = `${clientY - r.top}px`;
-  tooltip.hidden = false;
+  placeTooltip(text, clientX, clientY);
   tipHold = performance.now() + TIP_HOLD;
 }
 /** Take such a label away once it has had its time, unless another stroke is under way. */
@@ -2604,12 +2642,8 @@ function kerfTo(clientX, clientY) {
   if (k > 1) drag.pts.push([lx + (clientX - lx) * (k - 1) / n, ly + (clientY - ly) * (k - 1) / n]);
   if (stuck) {
     drag.blocked = true;
-    const r = stage.getBoundingClientRect();
-    tooltip.textContent = 'Too thick for the craniotome: use the burr here';
-    tooltip.style.left = `${clientX - r.left}px`;
-    tooltip.style.top = `${clientY - r.top}px`;
-  }
-  tooltip.hidden = !stuck;
+    placeTooltip('Too thick for the craniotome: use the burr here', clientX, clientY);
+  } else tooltip.hidden = true;
 }
 
 /**
