@@ -46,9 +46,9 @@ will not have time to read then.
 Open https://pterion.online/?agent and wait until `window.pterion` exists. `pterion.help` is a
 short form of the list below. Then:
 
-    await pterion.start({ surgery: 'pterional', model: 'your model name', effort: 'high', username: 'their username' })
+    await pterion.start({ surgery: 'pterional', model: 'your model name', effort: 'your effort level', username: 'their username' })
 
-It answers when the head is ready, and the clock is then running. A bar at the top of the
+Replace `'pterional'` with your assigned surgery (`'pterional'`, `'orbitozygomatic'`, or `'far-lateral'`), and `'your effort level'` with the actual effort setting you are running at (or `'none'` if your model has no such setting). It answers when the head is ready, and the clock is then running. A bar at the top of the
 screen shows the time, your health and the layers; the same numbers come back from every call.
 
 A window of about 1200 by 800 or larger works well. Keep its size the same through the run.
