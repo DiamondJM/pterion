@@ -1,9 +1,8 @@
-"""The evaluator's own picture of the head.
+"""Where the bone is, which bone it is, and the landmarks an operation is measured from.
 
-The evaluator does not ask the viewer anything. It reads the same mesh files the viewer is
-built from (data/atlas.json, data/atlas.bin) and works out for itself, on the grid the cuts
-are stored in, where the bone is and which bone it is. That takes a few seconds, so the result
-is kept in arena/.cache and reused until the atlas files change.
+For tools/build_compete.py. It reads the mesh files the viewer is built from (data/atlas.json,
+data/atlas.bin) and works on the grid the cuts are stored in. That takes a few seconds, so the
+result is kept in tools/.cache and reused until the atlas files change.
 
 Viewer space: X = patient left, Y = superior, Z = anterior, millimetres.
 Arrays over the grid are indexed [z, y, x], which is the order the viewer stores its volume in.
@@ -16,7 +15,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'data')
-CACHE = os.path.join(ROOT, 'arena', '.cache')
+CACHE = os.path.join(ROOT, 'tools', '.cache')
 JITTER = (0.013, 0.007)  # mm: keeps the test lines off the edges between triangles
 
 
@@ -190,7 +189,7 @@ def load(grid):
 
 # ---------------------------------------------------------------- landmarks
 #
-# Everything the evaluator measures a craniotomy against is found from the meshes, not typed in
+# Everything a craniotomy is measured against is found from the meshes, not typed in
 # by hand: the pterion (where the frontal, parietal, temporal and sphenoid bones meet), the end
 # of the internal carotid artery (the deep target a pterional approach is made for), the orbit,
 # the cranial cavity, and the surface of the brain that lies under the skull.

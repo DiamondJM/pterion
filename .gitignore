@@ -4,3 +4,4 @@ source-meshes/
 .claude/
 .DS_Store
 __pycache__/
+tools/.cache/

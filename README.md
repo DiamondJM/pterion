@@ -224,7 +224,7 @@ the score out again, and says so if it is not the one that was handed in.
 The head behind the Compete page turns to the approach that is picked (`src/compete/turn.js`).
 `data/turn.jpg` holds the frames, rendered from the atlas with each approach's bone taken out.
 
-The pterional zones follow `arena/evaluate.py`; the zones of the other two are worked out in
+The pterional zones follow the textbook outline in `tools/pterional.py`; the zones of the other two are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
 The points for harm are in `src/compete/score.js`. Raise `RULES` there when any of it changes, so
 that old and new scores are not ranked together. That also starts the boards empty: the runs made

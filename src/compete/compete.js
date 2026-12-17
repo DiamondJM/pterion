@@ -72,7 +72,8 @@ function route() {
     show('compete');
     return lobby();
   }
-  if (!/[?&]attempt=/.test(location.search)) { show('splash'); turnTo('profile'); } // the arena has the bare simulator
+  show('splash');
+  turnTo('profile');
 }
 function show(screen) {
   document.body.dataset.screen = screen;

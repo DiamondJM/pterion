@@ -16,9 +16,9 @@ and writes the labels run-length coded: little-endian uint32, run << 8 | label, 
 order x fastest, then y, then z. The json has the zones with their points, and for every vessel
 and nerve how bad it is to reach it in that operation.
 
-Landmarks come from the arena's evaluator (arena/anatomy.py): the pterion, the orbit, the
-sphenoid ridge, the textbook outline of a pterional opening. Those of the far lateral approach
-are found here from the occipital bone and the atlas (C1). Needs numpy.
+The pterion, the orbit and the sphenoid ridge come from tools/anatomy.py, the textbook outline
+of a pterional opening from tools/pterional.py. The landmarks of the far lateral approach are
+found here from the occipital bone and the atlas (C1). Needs numpy.
 
 Viewer space: X = patient left, Y = superior, Z = anterior, mm. All operations are on the right.
 """
@@ -29,11 +29,12 @@ import sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, 'arena'))
-import anatomy as A   # noqa: E402
-import evaluate as E  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import anatomy as A    # noqa: E402
+import pterional as E  # noqa: E402
 
 OUT = os.path.join(ROOT, 'data', 'compete')
+GRID = {'size': [197, 276, 269], 'min': [-79.17030334472656, -111.3499984741211, -105.96309661865234], 'voxel': 0.8}  # the one src/carve.js makes
 WALL = 9.0   # mm: thickness of skull wall an opening is judged on
 
 
@@ -59,9 +60,7 @@ def outline_distance(dz, dy):
 
 class Head:
     def __init__(self):
-        with open(os.path.join(ROOT, 'arena', 'selftest-grid.json')) as f:
-            g = json.load(f)
-        self.G = A.Grid(g['size'], g['min'], g['voxel'])
+        self.G = A.Grid(GRID['size'], GRID['min'], GRID['voxel'])
         self.atlas, self.names, self.owner = A.load(self.G)
         self.L = A.landmarks(self.G, self.atlas, self.names, self.owner)
         z, y, x = np.indices(self.G.shape, dtype=np.float32)

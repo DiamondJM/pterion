@@ -3,7 +3,7 @@
 // Everything goes through the same door a person's hand does: pointer, wheel and key events on
 // the page, and clicks on its buttons. Nothing here calls the bone tools. What it adds is timing
 // (a press can be held, a drag can curve), which the click tools of most browsers an agent can
-// drive do not have. It is the arena's harness (arena/harness.js) without the recording.
+// drive do not have.
 // compete/agents.md is its manual.
 //
 // Points are pixels of the screenshot the agent is looking at, and every call that takes points
