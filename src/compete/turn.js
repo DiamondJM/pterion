@@ -10,6 +10,13 @@ const MS = 55;  // for each frame passed, within limits
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 const canvas = document.querySelector('#turn'), g = canvas.getContext('2d');
+g.imageSmoothingEnabled = true;
+g.imageSmoothingQuality = 'high';
+const hasCanvasFilter = 'filter' in g;
+if (hasCanvasFilter) {
+  g.filter = 'blur(2.2px) saturate(1.12)';
+  canvas.classList.add('canvas-blurred');
+}
 let sheet = null, at = STOPS.profile, frame = 0;
 
 /** The frames from the hub out to frame i. */
@@ -26,6 +33,11 @@ function way(from, to) {
 }
 
 function draw(i, alpha) {
+  if (alpha >= 1) {
+    g.globalAlpha = 1;
+    g.fillStyle = '#140f0d';
+    g.fillRect(0, 0, W, H);
+  }
   g.globalAlpha = alpha;
   g.drawImage(sheet, (i % ACROSS) * W, Math.floor(i / ACROSS) * H, W, H, 0, 0, W, H);
 }
