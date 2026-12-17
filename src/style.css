@@ -293,74 +293,6 @@ kbd {
 .theme-option:hover { color: var(--ink); }
 .theme-option[aria-pressed='true'] { background: var(--ink); color: var(--surface); }
 
-/* ---------- Site-wide GitHub Account Controls & Profile Links ---------- */
-.account-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
-.account-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 30px; padding: 0 10px;
-  font-family: var(--mono); font-size: 11.5px; font-weight: 500; white-space: nowrap;
-  color: var(--ink); background: var(--control-bg); border: 1px solid var(--control-border);
-  border-radius: var(--radius);
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.account-btn:hover { background: var(--control-hover); border-color: var(--muted); }
-.account-icon { display: inline-flex; align-items: center; flex: none; }
-.gh-mark { width: 14px; height: 14px; display: block; }
-.train-account-wrap .account-label-full { display: none; }
-.account-menu {
-  position: absolute; top: calc(100% + 6px); right: 0; min-width: 224px; padding: 10px;
-  display: flex; flex-direction: column; gap: 4px; z-index: 90;
-  background: var(--surface); border: 1px solid var(--rule-strong); border-radius: var(--radius);
-  box-shadow: var(--shadow-card); color: var(--ink);
-}
-.account-identity {
-  font-size: 12px; font-weight: 600; color: var(--ink); padding: 2px 6px 6px;
-  word-break: break-word;
-}
-.account-mode-badge {
-  font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.04em;
-  color: var(--accent); background: var(--accent-tint); border: 1px solid var(--accent-border);
-  border-radius: 2px; padding: 3px 6px; margin: 0 4px 4px;
-}
-.account-menu a, .account-menu button {
-  text-align: left; padding: 6px 8px; font-size: 12px; text-decoration: none;
-  color: var(--ink-secondary); background: transparent; border: 0; border-radius: var(--radius);
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.account-menu a:first-of-type { border-top: 1px solid var(--rule); border-radius: 0 0 var(--radius) var(--radius); padding-top: 8px; }
-.account-menu a:hover, .account-menu button:hover { background: var(--surface-muted); color: var(--ink); }
-.account-menu p { margin: 4px 6px 0; font-size: 11px; color: var(--muted); line-height: 1.45; }
-
-.account-avatar {
-  width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex: none;
-  border: 1px solid var(--rule); background: var(--surface-muted);
-}
-.account-avatar-fallback {
-  display: inline-grid; place-items: center; font-family: var(--mono); font-size: 10px;
-  font-weight: 600; color: var(--ink-secondary);
-}
-
-.gh-link {
-  display: inline-flex; align-items: center; gap: 6px; color: var(--ink);
-  text-decoration: none; font-weight: 500; vertical-align: middle;
-  transition: color 0.12s ease;
-}
-.gh-link:hover { color: var(--accent); }
-.gh-link:hover .gh-link-label { text-decoration: underline; text-underline-offset: 2px; }
-.gh-link-arrow { font-family: var(--mono); font-size: 0.85em; opacity: 0.6; }
-.gh-link:hover .gh-link-arrow { opacity: 1; }
-.gh-link.gh-primary { font-weight: 600; }
-.gh-link.gh-primary .account-avatar { width: 20px; height: 20px; }
-.gh-link.gh-inline {
-  gap: 5px; color: var(--ink-secondary); font-family: var(--mono); font-size: 11.5px;
-}
-.gh-link.gh-inline .account-avatar { width: 16px; height: 16px; }
-.gh-link.gh-hud {
-  gap: 5px; color: var(--stage-ink); font-family: var(--mono); font-size: 11.5px;
-}
-.gh-link.gh-hud .account-avatar { width: 16px; height: 16px; border-color: var(--stage-hud-border); }
-.gh-link.gh-hud:hover { color: var(--stage-accent); }
-
 /* ---------- Workspace Body ---------- */
 .app-body {
   position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden;
@@ -799,13 +731,6 @@ details.fine .field { margin-top: 7px; }
 }
 
 /* ---------- Responsive Breakpoints (progressive topbar compaction, zero overlap at any width) ---------- */
-@media (max-width: 1340px) {
-  .train-account-wrap .account-btn { width: 30px; padding: 0; gap: 0; }
-  .train-account-wrap .account-signin-text,
-  .train-account-wrap .account-handle-text,
-  .train-account-wrap .account-arrow { display: none; }
-}
-
 @media (max-width: 1220px) {
   .topbar-left, .topbar-right { flex: 0 1 auto; }
   .topbar-sub { display: none; }
@@ -930,7 +855,6 @@ details.fine .field { margin-top: 7px; }
   #topbar .icon-btn { width: 28px; height: 28px; }
   #topbar .topbar-mark { width: 26px; height: 26px; }
   #topbar .topbar-toggle { padding: 0 6px; height: 28px; }
-  #topbar .train-account-wrap .account-btn { width: 28px; height: 28px; }
   #topbar .theme-switch { height: 28px; }
   #topbar .theme-option { height: 22px; padding: 0 4px; }
   .app-topbar #tool button { padding: 0 5px; font-size: 9.5px; height: 24px; }
