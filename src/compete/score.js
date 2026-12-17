@@ -1,8 +1,9 @@
 // The scoring of a run in Compete: what the tools have harmed, and what the operation achieved.
 //
-// A run has two bars. Health starts at 50; harm and time take from it. Progress starts at 0 and
-// goes to 50 as the operation is done. The score is the two added up, at any moment: what the bars
-// show when the run is handed in is what it scores. Opening a great artery makes it zero.
+// A run has two bars. Safety starts at 50; harm and time take from it. (The code, the recordings
+// and the database call it health.) Progress starts at 0 and goes to 50 as the operation is done.
+// The score is the two added up, at any moment: what the bars show when the run is handed in is
+// what it scores. Opening a great artery makes it zero.
 //
 // Nothing here touches the page. damage() needs only the tool log. progressOf() looks at which
 // cells of the bone grid are gone, against the zones tools/build_compete.py worked out. If any of

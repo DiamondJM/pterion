@@ -124,7 +124,7 @@ async function board() {
     return;
   }
   const best = [];
-  const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Health', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
+  const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Safety', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const name = r.player === 'agent'
@@ -467,7 +467,7 @@ function weigh() {
     if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name);
   }
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
-  if (health <= 0 && run.health > 0) note('No health left. Only progress counts now.');
+  if (health <= 0 && run.health > 0) note('Safety is at 0. Only progress counts now.');
   if (left !== run.left) run.moves.hurt(ms(), left);
   run.left = left;
   run.health = harm.critical ? 0 : health;
@@ -481,7 +481,7 @@ const ready = () => Number(run.progress.toFixed(1)) >= HAND_IN;
 
 /** Both bars across the top. The score is the two numbers added up. */
 function gauges(health, progress) {
-  for (const [id, name, v, of] of [['#hud-health', 'Health', health, HEALTH], ['#hud-progress', 'Progress', progress, PROGRESS]]) {
+  for (const [id, name, v, of] of [['#hud-health', 'Safety', health, HEALTH], ['#hud-progress', 'Progress', progress, PROGRESS]]) {
     const bar = $(id);
     bar.firstElementChild.style.width = `${100 * v / of}%`;
     bar.lastElementChild.textContent = `${name} ${v.toFixed(1)}`;
@@ -599,14 +599,14 @@ function verdict(v) {
     : '';
   const facts = [el('b', '', v.score.toFixed(1))];
   if (v.outcome === 'completed') {
-    facts.push(el('span', '', `Health ${v.health.toFixed(1)}`), el('span', '', `+ Progress ${v.progress.toFixed(1)}`));
+    facts.push(el('span', '', `Safety ${v.health.toFixed(1)}`), el('span', '', `+ Progress ${v.progress.toFixed(1)}`));
   }
   facts.push(el('span', '', clock(v.seconds)));
   $('#verdict-score').replaceChildren(...facts);
   const line = (a, b) => el('div', '', el('span', '', a), el('span', '', b));
   const work = el('div', '', el('h3', '', 'Progress'),
     ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`));
-  const harm = el('div', '', el('h3', '', 'Health lost'),
+  const harm = el('div', '', el('h3', '', 'Safety lost'),
     ...(v.time_lost ? [line('Time', `−${v.time_lost}`)] : []),
     ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('No harm done', '')]));
   $('#verdict-detail').replaceChildren(work, harm);
@@ -625,7 +625,7 @@ $('#verdict-again').addEventListener('click', () => {
 export function standing() {
   if (!run) return {};
   return {
-    surgery: run.op.id, seconds_used: Math.round(seconds()), health: Math.round(run.health * 10) / 10, progress: Math.round(run.progress * 10) / 10,
+    surgery: run.op.id, seconds_used: Math.round(seconds()), safety: Math.round(run.health * 10) / 10, progress: Math.round(run.progress * 10) / 10,
     harm: run.harm ? [...run.harm.items, ...run.stray.items].slice(0, 8).map((h) => ({ name: h.name, depth_mm: h.depth && Math.round(h.depth * 10) / 10, points: Math.round(h.points * 10) / 10 })) : [],
     over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : 'the run has ended') : undefined,
   };

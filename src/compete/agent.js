@@ -183,7 +183,7 @@ const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
 const HELP = `pterion: operate on the head. Points are pixels of the screenshot you are looking at; shot is that screenshot's [width, height].
   await pterion.start({surgery, model, effort, username})   surgery: ${OPERATIONS.join(', ')}. effort: the effort level you run at. The clock starts
-  await pterion.state()                      tool, health, progress, harm so far, seconds used, page size
+  await pterion.state()                      tool, safety, progress, harm so far, seconds used, page size
   await pterion.view('right')                ${VIEWS.join(' ')}
   await pterion.stroke([[x,y],[x,y,ms],...], {shot: [w,h]})
                                              press, drag through the points, let go; a third number holds still there (ms)
@@ -193,7 +193,7 @@ const HELP = `pterion: operate on the head. Points are pixels of the screenshot 
   await pterion.tool('burr')                 off, craniotome, burr
   await pterion.burrSize(6)                  2 to 16 mm
   await pterion.layer('dura', false)         ${LAYERS.join(' ')}
-  await pterion.finish()                     hand in, from 25 progress; the score is health + progress`;
+  await pterion.finish()                     hand in, from 25 progress; the score is safety + progress`;
 
 export function install(api) {
   compete = api;
@@ -233,6 +233,9 @@ export function install(api) {
       choose(name, LAYERS, 'layer');
       return atlas.state.layers[name] === !!on ? report({ did: 'nothing: it is already so' }) : press($(`#layer-${name}`), `${name} ${on ? 'on' : 'off'}`);
     },
-    finish: () => api.handIn(),
+    async finish() {
+      const { health, ...result } = await api.handIn();
+      return { safety: health, ...result };
+    },
   };
 }

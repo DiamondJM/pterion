@@ -38,7 +38,7 @@ the real leaderboard alone. A run meant for the leaderboard has to be made on pt
 
 | Table | What |
 | --- | --- |
-| `runs` | one row per finished run: surgery, human or agent, username, model, score, health, seconds, outcome, date |
+| `runs` | one row per finished run: surgery, human or agent, username, model, score, safety (stored as `health`), seconds, outcome, date |
 | `evidence` | the tool log and the bone each stroke removed, for each run: what a replay is played from |
 | `recent` | a hash of the address of whoever handed in a run, for one hour, to limit floods (30 an hour) |
 

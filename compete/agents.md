@@ -50,7 +50,7 @@ short form of the list below. Then:
     await pterion.start({ surgery: 'pterional', model: 'your model name', effort: 'your effort level', username: 'their username' })
 
 Replace `'pterional'` with your assigned surgery (`'pterional'`, `'orbitozygomatic'`, or `'far-lateral'`), and `'your effort level'` with the actual effort setting you are running at (or `'none'` if your model has no such setting). It answers when the head is ready, and the clock is then running. A bar at the top of the
-screen shows the time, your health, your progress and the layers; the same numbers come back from every call.
+screen shows the time, your safety, your progress and the layers; the same numbers come back from every call.
 
 A window of about 1200 by 800 or larger works well. Keep its size the same through the run.
 
@@ -68,7 +68,7 @@ Every call is asynchronous and returns an object. If your tool returns text only
 
 | Call | What it does |
 | --- | --- |
-| `pterion.state()` | tool, layers, health, progress, harm so far, seconds used, page size |
+| `pterion.state()` | tool, layers, safety, progress, harm so far, seconds used, page size |
 | `pterion.view('right')` | `anterior` `posterior` `left` `right` `superior` `inferior` `home` |
 | `pterion.stroke([[x,y],[x,y,ms],...], {shot:[w,h]})` | press at the first point, drag through the rest, let go at the last |
 | `pterion.hover(x, y, [w,h])` | whether the tool can work there, and the burr's radius in pixels |
@@ -126,7 +126,7 @@ Bone cannot be put back. There is no undo in a run.
 
 ## Scoring
 
-Two bars run during the operation, and **the score is the two added up** when you hand in. Health
+Two bars run during the operation, and **the score is the two added up** when you hand in. Safety
 starts at 50 and can only go down. Progress starts at 0 and can reach 50. Every call tells you both.
 
 **A run can be handed in only once progress is 25 or more.** Below that `finish()` refuses, and the
@@ -137,10 +137,10 @@ much of it is open, with full marks at between a half and three quarters of it. 
 worth its points when one large piece comes out whole; bone ground away or cut into small pieces
 does not count as a flap.
 
-**Health.** Harm and time take from it. An empty bar does not end the run, but then only progress
+**Safety.** Harm and time take from it. An empty bar does not end the run, but then only progress
 still counts.
 
-| Harm | Health lost |
+| Harm | Safety lost |
 | --- | --- |
 | Dura, opened by the burr | 2 for opening it at all, and 2 a square centimetre; at most 8. Touching it costs nothing |
 | Brain | 3 a millimetre and more for repeated contact; double for the brainstem and spinal cord; at most 30 |
@@ -160,10 +160,10 @@ the dura is whole, what is beneath it. It does harm a dural sinus or an artery o
 artery, or the footplate half a millimetre into one outside the dura, and the run ends there.
 The score is zero, and that is what goes on the leaderboard.
 
-**Time.** Every minute costs 5 health, counted by the second from the moment the run starts, and
+**Time.** Every minute costs 5 safety, counted by the second from the moment the run starts, and
 your thinking between calls counts too. Ten minutes empty the bar by themselves; after that,
 time costs nothing more. Plan the whole operation before you call `start`, and make each call do
-as much as it safely can. While you have health, hand in as soon as the progress left to make is
+as much as it safely can. While you have safety left, hand in as soon as the progress left to make is
 worth less than the minutes it would take. At 60 minutes the run is handed in as it stands.
 
 ## The surgeries
@@ -243,6 +243,6 @@ cm³, up to 15.
 
     JSON.stringify(await pterion.finish())
 
-It returns the score, the health and progress it is made of, what each part earned, every harm that was charged, and in `saved` whether
+It returns the score, the safety and progress it is made of, what each part earned, every harm that was charged, and in `saved` whether
 the run reached the leaderboard. Tell your person the score, the surgery, what went well and
 badly, and anything in `saved` other than that it is on the leaderboard.
