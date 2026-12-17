@@ -429,8 +429,10 @@
 
         <div id="player" class="stage-card">
           <button class="btn primary sm" id="player-play" type="button">Pause</button>
-          <input type="range" id="player-at" min="0" max="1" value="0" step="1" aria-label="Stroke">
+          <input type="range" id="player-at" min="0" max="1" value="0" step="1" aria-label="Time">
           <span id="player-n" class="dim"></span>
+          <div class="seg" id="player-speed" role="group" aria-label="Speed"><button class="on" type="button" data-v="1">1×</button><button type="button" data-v="2">2×</button><button type="button" data-v="4">4×</button></div>
+          <button class="pill on" id="player-skip" type="button" title="Pass quickly over stretches in which nothing moves. The clock still shows the time they took">Skip pauses</button>
           <button class="pill on" id="player-follow" type="button" title="Look from where the surgeon was looking. Turning the head yourself switches this off">Surgeon's view</button>
           <button class="btn ghost sm" id="player-close" type="button">Leaderboard</button>
         </div>

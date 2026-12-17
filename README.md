@@ -210,10 +210,13 @@ lateral. Each has its own leaderboard, for humans, agents or both.
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
   there is no cross-section. Cuts made in training are kept apart and are still there afterwards.
 
-Every run is recorded and can be watched from the leaderboard, stroke by stroke, on the head
-itself: the camera follows the surgeon's until the viewer turns the head. What is kept is the bone
-each stroke took, not video (`src/compete/film.js`), so it is small, and nothing but this head can
-be shown. The pictures of the best three are drawn from the same recordings. A replay also works
+Every run is recorded and can be watched from the leaderboard on the head itself, at the speed it
+was made or at two or four times that. Pauses are passed over unless the viewer asks for them; the
+clock still shows the time they took. The camera follows the surgeon's until the viewer turns the
+head. What is kept is not video but the bone each stroke took and how the tool and the camera moved
+(`src/compete/film.js`), so it is small, and nothing but this head can be shown. The movement only
+decides in which order the bone goes (`src/compete/wear.js`): every stroke ends with exactly the bone
+that was scored. The pictures of the best three are drawn from the same recordings. A replay also works
 the score out again, and says so if it is not the one that was handed in.
 
 The head behind the Compete page turns to the approach that is picked (`src/compete/turn.js`).
@@ -222,7 +225,8 @@ The head behind the Compete page turns to the approach that is picked (`src/comp
 The pterional scoring follows `arena/evaluate.py`; the zones of the other two are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
 The points for harm are in `src/compete/score.js`. Raise `RULES` there when any of it changes, so
-that old and new scores are not ranked together.
+that old and new scores are not ranked together. That also starts the boards empty: the runs made
+under earlier rules stay in the database but are no longer listed.
 
 Finished runs go to the score service in `server/` (see `server/README.md`). Until its address is
 in `src/config.js`, each browser keeps its own.

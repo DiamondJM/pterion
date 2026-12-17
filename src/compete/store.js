@@ -6,6 +6,7 @@
 
 import { SCORES } from '../config.js';
 import { RULES } from './score.js';
+import { still } from './film.js';
 
 const KEY = 'pterion-runs';
 export const shared = !!SCORES;
@@ -66,14 +67,17 @@ export async function leaderboard(surgery, player = 'both') {
  */
 export async function submit(run, evidence) {
   if (!shared) return keep(run, evidence);
+  let packed = await pack(evidence);
+  if (packed.length > ROOM) packed = await pack(still(evidence)); // better without its movement than not at all
   const res = await fetch(`${SCORES}/runs`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...run, evidence: await pack(evidence) }),
+    body: JSON.stringify({ ...run, evidence: packed }),
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `The leaderboard answered ${res.status}`);
   return res.json();
 }
 
+const ROOM = 1_890_000; // characters of recording the score service has room for (MAX_BODY in server/worker.js)
 /** JSON, gzipped, as base64. */
 async function pack(value) {
   const zipped = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'));

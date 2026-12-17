@@ -8,7 +8,7 @@
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, damage, strayBone, healthOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared } from './store.js';
-import { encode, apply, read } from './film.js';
+import { encode, apply, read, Recorder } from './film.js';
 import * as player from './watch.js';
 import { turnTo } from './turn.js';
 
@@ -391,26 +391,35 @@ export async function start({ surgery, player, username, model = null }) {
   await atlas.ready;
   chosen = surgery;
   stage(op, op.title);
-  run = { op, player, username, model, t0: performance.now(), ended: false, health: 100, harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], done: null };
+  run = { op, player, username, model, t0: performance.now(), ended: false, health: 100, harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], moves: new Recorder(), done: null };
   history.pushState(null, '', location.search + RUNNING);
   $('#hud-finish').disabled = $('#hud-leave').disabled = false;
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
   atlas.hooks.retract = op.retract;
+  atlas.hooks.tool = (tool, r, a, b, on) => { if (!run.moves.now) glance(true); run.moves.tool(ms(), tool, r, a, b, on); };
+  atlas.hooks.dura = (from, to, r) => run.moves.dura(ms(), from, to, r);
   atlas.hooks.stroke = (op_, holes) => { record(op_, holes); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
   weigh();
   tick();
   clearInterval(run.timer);
   run.timer = setInterval(tick, 250);
+  clearInterval(run.glances);
+  run.glances = setInterval(glance, 50);
   return run;
 }
 
-/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, and what the surgeon was looking at. */
+const ms = () => seconds() * 1000;
+/** Note where the surgeon is looking, for the replay. `sure` also between two looks. */
+function glance(sure) {
+  if (active()) run.moves.look(ms(), atlas.camera, atlas.controls.target, LAYERS.filter((l) => atlas.state.layers[l]), sure === true);
+}
+atlas.controls.addEventListener('change', () => glance()); // a page in the background has few timers, but this comes with every move
+
+/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, and how the tool moved. */
 function record(cut, holes) {
-  const { camera, controls, state, carve, torn } = atlas, round = (v) => Math.round(v * 1000) / 1000;
   run.film.push({
-    t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(carve, cut), ...(holes ? { dura: encode(torn, holes) } : {}),
-    view: [...camera.position.toArray(), ...camera.up.toArray(), ...controls.target.toArray()].map(round),
-    layers: LAYERS.filter((l) => state.layers[l]),
+    t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(atlas.carve, cut), ...(holes ? { dura: encode(atlas.torn, holes) } : {}),
+    ...run.moves.end(ms()),
   });
 }
 
@@ -458,6 +467,7 @@ function weigh() {
     else if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name);
   }
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
+  if (health !== run.health) run.moves.hurt(ms(), health);
   run.health = health;
   gauge(health);
   if (harm.critical) end('critical');
@@ -515,8 +525,9 @@ twice('#hud-leave', 'Give this run up?', () => {
 function stop() {
   run.ended = performance.now();
   clearInterval(run.timer);
+  clearInterval(run.glances);
   atlas.state.locked = true;
-  atlas.hooks.contact = atlas.hooks.stroke = null;
+  atlas.hooks.contact = atlas.hooks.stroke = atlas.hooks.tool = atlas.hooks.dura = null;
   $('#hud-finish').disabled = $('#hud-leave').disabled = true;
 }
 
@@ -543,7 +554,7 @@ export function end(outcome) {
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
     const { carve } = atlas;
-    const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film } };
+    const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film, live: r.moves.out() } };
     const said = $('#verdict-saved');
     try {
       mine = (await submit(row, evidence)).id;

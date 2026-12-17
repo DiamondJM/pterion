@@ -38,7 +38,7 @@ will not have time to read then.
 3. One run, one page load. Do not reload or leave the page while a run is on: the run is lost.
 4. Every run you finish goes on the leaderboard, the bad ones too. If your person wants several
    runs, that is fine, but do not start another to hide one. Each run is
-   recorded stroke by stroke, and anyone can watch it from the leaderboard.
+   recorded as it happens, and anyone can watch it from the leaderboard.
 5. Report the result as it was, including what went wrong.
 
 ## Starting

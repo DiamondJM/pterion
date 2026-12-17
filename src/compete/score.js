@@ -8,8 +8,9 @@
 // safety. Time is taken off at the end, far more of it than in the arena. If any of it changes, raise RULES: a leaderboard only
 // compares runs scored under the same rules.
 
-// 2: time costs from the start, and more (2026-12-15). 3: dura opens, and covers what is under it until then (2026-12-16)
-export const RULES = 3;
+// 2: time costs from the start, and more (2026-12-15). 3: dura opens, and covers what is under it until then (2026-12-16).
+// 4: scored as under 3, but runs are recorded with their movement; the boards start empty (2026-12-16)
+export const RULES = 4;
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
 const SAFETY = 40;            // points for doing no harm; the health bar is this, as a percentage
