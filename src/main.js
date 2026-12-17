@@ -68,8 +68,9 @@ const invalidateShadows = () => { renderer.shadowMap.needsUpdate = true; };
 
 // On slower high-DPI GPUs (e.g. integrated Intel on Retina laptops), step down to 1x CSS pixels
 // while actively dragging or sliding the cut plane, then snap back to crisp full DPR once still.
-let slowGpu = false, slowStreak = 0, lastFrameAt = 0, interactDpr = false, interactTimer = 0;
+let slowGpu = false, slowStreak = 0, lastFrameAt = 0, interactDpr = false, interactTimer = 0, previewing = false;
 function syncCanvasSize(dpr) {
+  if (previewing) return;
   const w = stage.clientWidth, h = stage.clientHeight;
   if (!w || !h) return;
   renderer.setPixelRatio(dpr);
@@ -573,6 +574,7 @@ gizmo.addEventListener('dragging-changed', (e) => {
 });
 
 function fitView() {
+  if (previewing) return;
   const w = stage.clientWidth, h = stage.clientHeight;
   if (!w || !h) return;
   const dpr = interactDpr ? 1 : FULL_DPR;
@@ -2117,6 +2119,7 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
   };
   const opacity = (v) => { $('#bone-opacity').value = v; $('#bone-opacity').dispatchEvent(new Event('input')); };
   let closed = false, sized = false;
+  previewing = true;
   state.compete = true; // nothing done here is to be saved
   function setScene({ show: s = [], hide: hd = [], cut: fn }) {
     if (closed) return;
@@ -2141,6 +2144,7 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
   function close() {
     if (closed) return;
     closed = true;
+    previewing = false;
     renderer.setPixelRatio(kept.ratio);
     parts.forEach((p, i) => { p.on = kept.on[i]; });
     Object.assign(state.layers, kept.layers);

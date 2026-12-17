@@ -177,7 +177,7 @@ const idleYield = (ms = 80) => new Promise((resolve) => {
   else setTimeout(resolve, ms);
 });
 
-const PREVIEW_W = 960, PREVIEW_H = 480;
+const PREVIEW_W = 1200, PREVIEW_H = 600;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const cutCache = new Map(); // op.id -> { box, data } precomputed fleck-free carve sub-volume
 let previewToken = 0, previewRaf = 0, previewSession = null, previewPose = null, previewOp = null;
@@ -702,10 +702,10 @@ function weigh() {
     // Name what was hurt just now, not the worst so far.
     const grew = (h) => h.points - (run.known[known(h)] || 0);
     const top = items.reduce((a, h) => (!a || grew(h) > grew(a) ? h : a), null);
-    if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name);
+    if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name, true);
   }
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
-  if (health <= 0 && run.health > 0) note('Safety is at 0. Only progress counts now.');
+  if (health <= 0 && run.health > 0) note('Safety is at 0. Only progress counts now.', true);
   if (left !== run.left) run.moves.hurt(ms(), left);
   run.left = left;
   run.health = harm.critical ? 0 : health;
@@ -730,10 +730,12 @@ function gauges(health, progress) {
 }
 
 let noteTimer = 0;
-function note(text) {
+function note(text, alert = false) {
   clearTimeout(noteTimer);
-  $('#hud-note').textContent = text;
-  if (text) noteTimer = setTimeout(() => { $('#hud-note').textContent = ''; }, 5000);
+  const elNote = $('#hud-note');
+  elNote.textContent = text;
+  elNote.classList.toggle('alert', !!alert);
+  if (text) noteTimer = setTimeout(() => { elNote.textContent = ''; elNote.classList.remove('alert'); }, 5000);
 }
 
 function tick() {
@@ -834,9 +836,13 @@ export function end(outcome) {
 function verdict(v) {
   const box = $('#verdict');
   box.classList.toggle('bleed', v.outcome === 'critical');
-  const suffix = run.dryRun ? ' · Dry run' : '';
-  $('#verdict-title').textContent = v.outcome === 'critical' ? `Critical bleeding encountered${suffix}`
-    : `${run.op.title} approach${run.dryRun ? ' · Dry run' : ', handed in'}`;
+  const kicker = $('#verdict-kicker');
+  if (kicker) {
+    kicker.textContent = v.outcome === 'critical' ? 'CRITICAL BLEEDING'
+      : run.dryRun ? 'DRY RUN · LOCAL VERDICT' : 'APPROACH VERDICT';
+  }
+  $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — critical bleeding`
+    : `${run.op.title} approach`;
   $('#verdict-text').textContent = v.outcome === 'critical'
     ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
     : '';
