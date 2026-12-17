@@ -265,9 +265,13 @@ body.watching .hud-actions, body.watching #info, body.watching #tool { display: 
 #hud-health.hit { animation: hit .35s; }
 @keyframes hit { 30% { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent); } }
 
-.hud-layers { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.hud-layers { display: flex; align-items: center; gap: 5px; }
+.hud-layers .eyebrow, .hud-layers .pill { flex: none; }
 .hud-layers .eyebrow { margin-right: 2px; }
-#hud-note { margin-left: 6px; color: var(--ink-secondary); font: 500 11px/1.3 var(--mono); }
+#hud-note {
+  min-width: 0; margin-left: 6px; color: var(--ink-secondary);
+  font: 500 11px/15px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 #hud-note.alert { color: var(--danger); }
 body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -308,13 +312,15 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
   #hud { padding: 6px 8px; gap: 5px; }
   .hud-top { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 6px; }
   #hud-op, .hud-layers .eyebrow { display: none; }
-  .hud-actions { order: 1; justify-self: end; margin-left: 0; }
-  .gauge { order: 2; width: auto; }
+  .hud-actions { justify-self: end; margin-left: 0; }
+  .gauge { grid-row: 2; width: auto; }
+  body.watching #hud-op { display: block; grid-area: 1 / 1 / 2 / -1; padding-right: 60px; max-width: none; }
+  body.watching #hud-clock { grid-area: 1 / 2 / 2 / 3; justify-self: end; }
+  .hud-layers { flex-wrap: wrap; }
   .hud-layers .pill { flex: 1 1 auto; text-align: center; padding: 1px 4px; }
-  #hud-note { flex-basis: 100%; margin-left: 0; }
+  #hud-note { flex: 1 0 100%; height: 15px; margin-left: 0; }
   #player { flex-wrap: wrap; padding: 6px 8px; }
   #player input { flex-basis: 55%; }
-  body.watching #hud-op { display: inline-flex; grid-column: 1 / -1; max-width: none; }
 }
 @media (max-width: 680px) {
   #ops { grid-template-columns: 1fr; gap: 7px; }
