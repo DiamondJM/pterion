@@ -226,9 +226,10 @@ The head behind the Compete page turns to the approach that is picked (`src/comp
 
 The pterional zones follow the textbook outline in `tools/pterional.py`; the zones of the other two are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
-The points for harm are in `src/compete/score.js`. Raise `RULES` there when any of it changes, so
-that old and new scores are not ranked together. That also starts the boards empty: the runs made
-under earlier rules stay in the database but are no longer listed.
+The points for harm are in `src/compete/score.js`. Each operation has its own number in `RULES` there: raise it when anything about that operation changes, so
+that old and new scores are not ranked together; a change to the harm that all three share raises all
+three. That also starts that operation's board empty: the runs made under earlier rules stay in the
+database but are no longer listed.
 
 Finished runs go to the score service in `server/` (see `server/README.md`). Until its address is
 in `src/config.js`, each browser keeps its own.

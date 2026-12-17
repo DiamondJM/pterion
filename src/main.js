@@ -2051,7 +2051,7 @@ function liftLoose() {
   if (!carve.op || !carve.op.box) return 0;
   let freed = 0;
   for (const piece of grid.freePieces(carve.op)) {
-    carve.removeCells(renderer, piece.cells, piece.box);
+    carve.removeCells(renderer, piece.cells, piece.box, piece.volume >= LIFT_MIN);
     freed += piece.volume;
   }
   const scraps = grid.scraps();
@@ -2542,6 +2542,7 @@ const ENTRY_WIDE = 10;  // mm: the least width of opening the footplate will go 
 const TIP_HOLD = 2200;  // ms a label saying why a cut could not start stays up
 let tipHold = 0;        // until when, on the performance.now() clock
 const FLAP_MIN = 1000;  // mm3: bone coming loose that counts as a flap rather than a chip
+const LIFT_MIN = 500;   // mm3: a piece that comes away counts as lifted rather than drilled (see LIFTED in carve.js)
 const ENTRY_RING = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [Math.cos(k * Math.PI / 4), Math.sin(k * Math.PI / 4)]);
 const vKerfA = new THREE.Vector3(), vKerfB = new THREE.Vector3();
 const mmPerPixel = (t) => 2 * t * Math.tan(rad(camera.fov) / 2) / canvas.clientHeight;

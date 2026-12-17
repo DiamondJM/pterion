@@ -136,7 +136,8 @@ run and its clock go on.
 **Progress.** Each part of the opening listed below is worth its points in proportion to how
 much of it is open, with full marks at between a half and three quarters of it. The flap is
 worth its points when one large piece comes out whole; bone ground away or cut into small pieces
-does not count as a flap.
+does not count as a flap. In the orbitozygomatic, most parts count only bone that came away in a
+piece (see below).
 
 **Safety.** Harm and time take from it. An empty bar does not end the run, but then only progress
 still counts.
@@ -201,23 +202,48 @@ is the lateral wall of the orbit.
 
 ### `orbitozygomatic`
 
-The pterional opening made larger, and with it the bone around the orbit and the zygoma, which
-opens the angle upward from below. The flap's frontal limb comes forward across the frontal bone
-and down to the orbital rim at the supraorbital foramen, where the supraorbital nerve leaves the
-orbit. Here the orbital bone is meant to come out. What lies in the orbit is still not to be
-touched.
+The pterional opening made larger, with the bone around the orbit and the zygoma taken off with it
+or after it, which opens the angle upward from below. The flap's frontal limb comes forward across
+the frontal bone and down to the orbital rim at the supraorbital foramen, where the supraorbital
+nerve leaves the orbit. What lies in the orbit is not to be touched.
+
+The orbital part is an osteotomy, not a drilling. These are the cuts, made with the burr or the
+craniotome as you like:
+
+1. A **McCarty keyhole**: a burr hole on the frontosphenoid suture about 1 cm behind the
+   frontozygomatic suture, opening the anterior fossa (frontal dura) above and the orbit
+   (periorbita) below in one hole.
+2. From the orbital side of the keyhole, down the **lateral orbital wall to the inferior orbital
+   fissure**.
+3. From the front end of the fissure, out across the **malar eminence**: the upper body of the
+   zygoma goes, the lower part stays.
+4. Through the **root of the zygomatic arch**.
+5. From the keyhole forward and medially across the **orbital roof**, to the **superior rim
+   lateral to the supraorbital foramen**.
+
+Then the bar of rim, roof, lateral wall, malar eminence and arch comes away, with the flap or as
+a second piece.
+
+**Only bone that comes away in a piece counts here.** Every part below except the keyhole and the
+ridge counts the bone that came away in pieces of 0.5 cm³ or more. Bone drilled away in a part,
+such as the cuts themselves, counts only up to as much again as came away in pieces: bone ground
+down instead of lifted earns nothing by itself.
 
 | Part | Points |
 | --- | --- |
-| The five parts of the pterional opening, in the order above | 3, 4, 3, 5, 4 |
-| Sphenoid ridge | 3 |
-| Frontal bone forward to the supraorbital foramen, above the rim | 6 |
-| Orbital rim: the upper rim lateral to the supraorbital notch, and the lateral rim | 7 |
-| Orbital roof and lateral wall: the front part of both, behind the rim | 5 |
-| Zygoma and arch: the upper body of the zygoma, and the arch back to its root | 5 |
-| Flap: one piece of 6 cm³ or more | 5 |
+| The five parts of the pterional opening, in the order above | 3, 3, 2, 4, 3 |
+| Sphenoid ridge (drilled is fine) | 3 |
+| Frontal bone forward to the supraorbital foramen, above the rim | 4 |
+| McCarty keyhole (drilled is fine) | 4 |
+| Superior orbital rim, from the frontozygomatic suture to the supraorbital foramen | 4 |
+| Lateral orbital rim: the frontal process of the zygoma | 3 |
+| Orbital roof lateral to a line from the keyhole forward to the rim at the foramen | 3 |
+| Lateral orbital wall, from the keyhole down, behind the rim | 3 |
+| Down to the inferior orbital fissure: the lowest 8 mm of the lateral wall | 4 |
+| Malar eminence: the upper body of the zygoma, above the cut from the fissure | 4 |
+| Zygomatic arch, back to its root | 3 |
 
-One piece or two both count: the largest piece is the flap.
+There are no separate points for the flap here: one piece or two both do.
 
 ### `far-lateral`
 

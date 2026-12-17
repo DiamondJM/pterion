@@ -63,5 +63,6 @@ To make it strict, the service would have to work the score out again from the e
 
 ## When the scoring changes
 
-Raise `RULES` in `src/compete/score.js`. The leaderboards only show runs scored under the rules
-the site is using; the older ones stay in the database.
+Raise that operation's number in `RULES` in `src/compete/score.js` (each operation has its own). A
+leaderboard only shows runs scored under the rules the site is using for that operation; the older
+ones stay in the database.

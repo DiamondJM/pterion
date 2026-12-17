@@ -7,6 +7,9 @@ import * as THREE from 'three';
 // a staircase. The same array is read on the CPU for picking and for the tools themselves.
 
 export const VOXEL = 0.8; // mm
+// A cell of bone that came away in a piece cut free, rather than drilled (255). It looks the same;
+// tools leave it as it is, and they never write it themselves.
+export const LIFTED = 254;
 
 export const carveUniforms = {
   uCarveTex: { value: null },
@@ -322,7 +325,7 @@ export class CarveVolume {
         for (let x = b.x0; x <= b.x1; x++, i++) {
           const dx = this.min.x + (x + 0.5) * VOXEL - c.x;
           const v = 127.5 + (r - Math.sqrt(dx * dx + dy * dy + dz * dz)) * (127.5 / VOXEL);
-          if (v > d[i]) d[i] = v > 255 ? 255 : v;
+          if (v > d[i] && d[i] !== LIFTED) d[i] = v >= LIFTED ? 255 : v;
         }
       }
     }
@@ -357,7 +360,7 @@ export class CarveVolume {
           t = t < 0 ? 0 : t > 1 ? 1 : t;
           const qx = px - t * ex, qy = py - t * ey, qz = pz - t * ez;
           const v = 127.5 + (r - Math.sqrt(qx * qx + qy * qy + qz * qz)) * k;
-          if (v > d[i]) d[i] = v > 255 ? 255 : v;
+          if (v > d[i] && d[i] !== LIFTED) d[i] = v >= LIFTED ? 255 : v;
         }
       }
     }
@@ -387,7 +390,7 @@ export class CarveVolume {
           const t = px * ex + py * ey + pz * ez;
           const out = Math.sqrt(Math.max(0, px * px + py * py + pz * pz - t * t));
           const v = 127.5 + Math.min(r - out, t, len - t) * k;
-          if (v > d[i]) d[i] = v > 255 ? 255 : v;
+          if (v > d[i] && d[i] !== LIFTED) d[i] = v >= LIFTED ? 255 : v;
         }
       }
     }
@@ -396,11 +399,18 @@ export class CarveVolume {
     return box;
   }
 
-  /** Remove the listed cells outright: a piece of bone that has been cut free. `box` bounds them. */
-  removeCells(renderer, cells, box) {
+  /**
+   * Remove the listed cells outright: a piece of bone that has been cut free. `box` bounds them.
+   * `lifted`: it came away as a piece worth the name, so the bone still standing in it is marked
+   * LIFTED rather than drilled (Compete scores the two apart).
+   */
+  removeCells(renderer, cells, box, lifted = false) {
     this.remember(box);
     const d = this.data;
-    for (let i = 0; i < cells.length; i++) d[cells[i]] = 255;
+    for (let i = 0; i < cells.length; i++) {
+      const k = cells[i];
+      if (d[k] !== LIFTED) d[k] = lifted && d[k] <= 127 ? LIFTED : 255;
+    }
     this.markChanged(box);
     this.upload(renderer, box);
   }
@@ -547,7 +557,7 @@ export class CarveVolume {
           if (side < -VOXEL) continue;
           const along = Math.min(depth - (gridAt(near, tx, ty) - FRONT), gridAt(far, tx, ty) + BACK - depth);
           const val = 127.5 + Math.min(side, along) * k;
-          if (val > d8[i]) { d8[i] = val > 255 ? 255 : val; wrote = true; }
+          if (val > d8[i] && d8[i] !== LIFTED) { d8[i] = val >= LIFTED ? 255 : val; wrote = true; }
         }
       }
     }

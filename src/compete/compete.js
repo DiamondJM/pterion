@@ -16,7 +16,7 @@ const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
 const ABOUT = {
   'pterional': 'A right frontotemporal craniotomy: one flap, in front of and below the pterion rather than centred on it, with the sphenoid ridge drilled flat and the orbit left closed.',
-  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and with it the orbital rim, the front of the orbital roof and lateral wall, and the zygoma with its arch.',
+  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and an osteotomy of the orbital bar: a McCarty keyhole, the lateral wall cut down to the inferior orbital fissure, the malar eminence and the arch root cut, and the roof and rim cut to the foramen. The bone has to come away in pieces.',
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
 };
 const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };
@@ -109,7 +109,7 @@ async function lobby() {
   try {
     const op = await operation(id);
     if (id !== chosen) return;
-    const goals = [...op.zones.map((z) => [z.title, z.points]), ['Bone flap in one piece', op.flap.points]];
+    const goals = [...op.zones.map((z) => [z.title, z.points]), ...(op.flap.points ? [['Bone flap in one piece', op.flap.points]] : [])];
     $('#op-goals').replaceChildren(...goals.map(([t, p]) => el('li', '', t, el('span', '', `${p} points`))));
   } catch (err) {
     $('#op-goals').replaceChildren(el('li', '', `This operation could not be loaded (${err.message}). Try reloading the page.`));
@@ -816,7 +816,7 @@ export function end(outcome) {
       return { ...result, dryRun: true, saved: said.textContent };
     }
     const row = {
-      surgery: result.surgery, rules: RULES, player: r.player, username: r.username, model: r.model,
+      surgery: result.surgery, rules: RULES[result.surgery], player: r.player, username: r.username, model: r.model,
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
     const { carve } = atlas;
@@ -854,7 +854,7 @@ function verdict(v) {
   $('#verdict-score').replaceChildren(...facts);
   const line = (a, b) => el('div', '', el('span', '', a), el('span', '', b));
   const work = el('div', '', el('h3', '', 'Progress'),
-    ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`));
+    ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), ...(v.flap.points ? [line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`)] : []));
   const harm = el('div', '', el('h3', '', 'Safety lost'),
     ...(v.time_lost ? [line('Time', `−${v.time_lost}`)] : []),
     ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('No harm done', '')]));
