@@ -8,6 +8,7 @@ html[data-theme='light'] {
   --surface-subtle: #F6F2E8;
   --surface-muted: #EAE4D5;
   --surface-hover: #DFD7C4;
+  --row-hover: #EDE7D9;
   --header-band: #EAE4D5;
   --ink: #171410;
   --ink-secondary: #595247;
@@ -23,6 +24,13 @@ html[data-theme='light'] {
   --control-bg: #FBF9F2;
   --control-hover: #EAE4D5;
   --control-border: #D4CAB6;
+  --code-bg: #161310;
+  --code-ink: #F1ECE1;
+  --code-border: #2C261F;
+  --dialog-bg: #FBF9F2;
+  --dialog-border: #241E17;
+  --backdrop: rgba(23, 20, 16, 0.56);
+  --shadow-dialog: 0 24px 64px rgba(23, 20, 16, 0.26);
   --scrollbar: rgba(89, 82, 71, 0.28);
   --drawer-backdrop: rgba(23, 20, 16, 0.48);
   --shadow-drawer: 12px 0 36px rgba(23, 20, 16, 0.24);
@@ -74,6 +82,7 @@ html[data-theme='dark'] {
   --surface-subtle: #121822;
   --surface-muted: #161E2B;
   --surface-hover: #1E2838;
+  --row-hover: #162234;
   --header-band: #131A25;
   --ink: #EEF2F8;
   --ink-secondary: #B4C0D2;
@@ -89,6 +98,13 @@ html[data-theme='dark'] {
   --control-bg: #141B26;
   --control-hover: #1D2736;
   --control-border: #2A3649;
+  --code-bg: #05080D;
+  --code-ink: #E6EEF8;
+  --code-border: #222D3E;
+  --dialog-bg: #0E141E;
+  --dialog-border: #324156;
+  --backdrop: rgba(2, 4, 9, 0.76);
+  --shadow-dialog: 0 28px 72px rgba(0, 0, 0, 0.76);
   --scrollbar: rgba(130, 145, 166, 0.28);
   --drawer-backdrop: rgba(3, 5, 9, 0.72);
   --shadow-drawer: 12px 0 40px rgba(0, 0, 0, 0.65);
@@ -148,17 +164,19 @@ kbd {
   background: var(--bg);
 }
 
-/* ---------- Topbar ---------- */
-#topbar {
+/* ---------- Unified Topbar (shared by Train & Compete) ---------- */
+.app-topbar {
   height: var(--topbar-h); flex: none; z-index: 30;
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 0 12px;
   background: var(--surface); border-bottom: 1px solid var(--rule-strong);
 }
-.topbar-left, .topbar-center, .topbar-right {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
+.topbar-left, .topbar-right {
+  display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 0;
 }
-.topbar-center { justify-content: center; }
+.topbar-center {
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex: none;
+}
 .topbar-right { justify-content: flex-end; }
 
 .topbar-brand {
@@ -419,19 +437,20 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
   display: inline-flex; background: var(--surface-muted); border: 1px solid var(--control-border);
   border-radius: var(--radius); padding: 2px; gap: 2px;
 }
-.seg button {
+.seg a, .seg button {
   flex: 1; background: none; border: 0; border-radius: 2px; padding: 4px 10px;
   color: var(--ink-secondary); font-size: 12px; font-weight: 500; white-space: nowrap;
+  text-decoration: none; display: inline-flex; align-items: center; justify-content: center;
   transition: background 0.12s ease, color 0.12s ease;
 }
-.seg button:hover { color: var(--ink); background: var(--surface-hover); }
-.seg button.on { background: var(--ink); color: var(--surface); font-weight: 600; }
+.seg a:hover, .seg button:hover { color: var(--ink); background: var(--surface-hover); }
+.seg a.on, .seg button.on { background: var(--ink); color: var(--surface); font-weight: 600; }
 
-#topbar #tool { height: 30px; align-items: stretch; }
-#topbar #tool button {
+.app-topbar #tool, .app-topbar .mode-switch { height: 30px; align-items: stretch; }
+.app-topbar #tool button, .app-topbar .mode-switch a {
   font-family: var(--mono); font-size: 11px; padding: 0 11px; display: inline-flex; align-items: center;
 }
-#topbar #tool button.on { background: var(--accent); color: var(--accent-ink); }
+.app-topbar #tool button.on, .app-topbar .mode-switch a.on { background: var(--accent); color: var(--accent-ink); }
 
 .check { display: flex; align-items: center; gap: 7px; cursor: pointer; min-height: 22px; user-select: none; }
 .field { display: flex; align-items: center; gap: 8px; }
@@ -642,9 +661,15 @@ details.fine .field { margin-top: 7px; }
   box-shadow: var(--shadow-card); white-space: nowrap; color: var(--ink);
 }
 
-/* ---------- Responsive Breakpoints ---------- */
+/* ---------- Responsive Breakpoints (progressive topbar compaction, zero overlap at any width) ---------- */
 @media (max-width: 1180px) {
   .stage-status-hint { display: none; }
+}
+
+@media (max-width: 1080px) {
+  .topbar-left, .topbar-right { flex: 0 1 auto; }
+  .topbar-sub { display: none; }
+  .topbar-toggle kbd { display: none; }
 }
 
 @media (max-width: 960px) {
@@ -660,7 +685,8 @@ details.fine .field { margin-top: 7px; }
     transition: transform 0.2s ease, visibility 0s linear 0.2s;
   }
   #app:not(.no-sidebar) #sidebar-backdrop { display: block; }
-  .topbar-sub { display: none; }
+  .theme-option span { display: none; }
+  .theme-option { padding: 0 6px; }
 }
 
 @media (max-width: 900px) {
@@ -684,18 +710,17 @@ details.fine .field { margin-top: 7px; }
   #section .hint { display: none; }
 }
 
-@media (max-width: 720px) {
-  #topbar {
-    grid-template-columns: auto 1fr auto; gap: 6px; padding: 0 8px;
-  }
+@media (max-width: 800px) {
+  .app-topbar { padding: 0 8px; gap: 6px; }
+  .topbar-toggle .topbar-label { display: none; }
+  .topbar-toggle { padding: 0 7px; }
+  .app-topbar #tool button { padding: 0 9px; font-size: 10.5px; }
+}
+
+@media (max-width: 680px) {
   .topbar-brand { padding: 2px; gap: 6px; }
   .topbar-title { display: none; }
-  .topbar-toggle .topbar-label, .topbar-toggle kbd { display: none; }
-  .topbar-toggle { padding: 0 7px; }
   .topbar-link { padding: 0 7px; font-size: 10.5px; }
-  .theme-option span { display: none; }
-  .theme-option { padding: 0 6px; }
-  #topbar #tool button { padding: 0 8px; font-size: 10.5px; }
 
   #stage-bar {
     flex-direction: column; align-items: stretch; gap: 5px; padding: 6px 8px;
@@ -711,7 +736,8 @@ details.fine .field { margin-top: 7px; }
   #info { top: 8px; left: 8px; width: calc(100% - 16px); padding: 8px 10px; }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .topbar-link { display: none; }
-  #topbar #tool button { padding: 0 6px; font-size: 10px; }
+  .topbar-left, .topbar-right { gap: 5px; }
+  .app-topbar #tool button { padding: 0 7px; font-size: 10px; }
 }

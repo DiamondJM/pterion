@@ -2867,15 +2867,17 @@ function applyTheme(theme) {
   try { localStorage.setItem('pterion-theme', theme); } catch { /* private window */ }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', theme === 'dark' ? '#080B10' : '#F3EFE4');
-  for (const b of document.querySelectorAll('#theme-switch [data-theme-value]')) {
+  for (const b of document.querySelectorAll('.theme-switch [data-theme-value]')) {
     b.setAttribute('aria-pressed', String(b.dataset.themeValue === theme));
   }
 }
 applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
-$('#theme-switch')?.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-theme-value]');
-  if (b) applyTheme(b.dataset.themeValue);
-});
+for (const sw of document.querySelectorAll('.theme-switch')) {
+  sw.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-theme-value]');
+    if (b) applyTheme(b.dataset.themeValue);
+  });
+}
 
 window.addEventListener('keydown', (e) => {
   if (e.target.matches('input:not([type=checkbox]):not([type=range]), textarea') || document.body.dataset.screen !== 'app') return;
