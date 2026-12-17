@@ -94,8 +94,6 @@ for (const id of OPERATIONS) {
 async function lobby() {
   const id = chosen;
   for (const b of $('#ops').children) b.setAttribute('aria-selected', b.dataset.id === id);
-  const badge = $('#approach-badge');
-  if (badge) badge.textContent = `RIGHT ${TITLES[id].toUpperCase()}`;
   $('#op-about').textContent = ABOUT[id];
   turnTo(id);
   board();
@@ -261,12 +259,32 @@ async function copyText(text, btn, idleText) {
   return true;
 }
 
+/** Unwrap hard-wrapped intra-paragraph & list continuation newlines so <pre> wraps cleanly at any width. */
+function unwrapMarkdown(md) {
+  const out = [];
+  let inPara = false, inFence = false;
+  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
+    if (/^```/.test(raw)) { inFence = !inFence; out.push(raw); inPara = false; continue; }
+    if (inFence) { out.push(raw); continue; }
+    if (!raw.trim()) { out.push(''); inPara = false; continue; }
+    if (/^(?:#|\||>|---+$)/.test(raw) || (!inPara && /^ {4}/.test(raw))) {
+      out.push(raw); inPara = false; continue;
+    }
+    if (/^\s*(?:[-*]|\d+\.)\s/.test(raw)) {
+      out.push(raw); inPara = true; continue;
+    }
+    if (inPara && out.length) out[out.length - 1] += ` ${raw.trim()}`;
+    else { out.push(raw); inPara = true; }
+  }
+  return out.join('\n');
+}
+
 let manualCache = null;
 async function loadManualText(name) {
   if (!manualCache) {
     const res = await fetch('compete/agents.md', { cache: 'no-cache' });
     if (!res.ok) throw new Error(res.status);
-    manualCache = await res.text();
+    manualCache = unwrapMarkdown(await res.text());
   }
   return `> **Your task:** ${task(name)}. ${EFFORT}\n\n${manualCache}`;
 }

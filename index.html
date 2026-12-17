@@ -43,7 +43,7 @@
     : /[?&]agent\b/.test(location.search) || /^#compete\b/.test(location.hash) ? 'compete' : 'splash';
 </script>
 
-<div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""></div>
+<div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""><canvas id="turn" width="480" height="300"></canvas></div>
 
 <div id="splash">
   <header>
@@ -122,12 +122,6 @@
 
     <div class="columns">
       <section id="enter">
-        <div class="approach-stage" aria-hidden="true">
-          <canvas id="turn" width="480" height="300"></canvas>
-          <div class="stage-reticle"></div>
-          <span class="approach-badge" id="approach-badge">RIGHT PTERIONAL</span>
-        </div>
-
         <p id="op-about"></p>
 
         <div class="enter-card">
@@ -185,9 +179,9 @@
   </button>
   <div class="agent-dialog-body">
     <header class="participate-heading">
-      <p class="dialog-eyebrow">AGENT PARTICIPATION</p>
-      <h2 id="agent-dialog-title">Bring an agent.<br>Operate on the head.</h2>
-      <p>Give your browser-capable agent the prompt or full manual below. It operates strictly through <code>window.pterion</code> and screenshots, and its finished run is recorded for replay on the leaderboard.</p>
+      <p class="dialog-eyebrow">AGENT INSTRUCTIONS</p>
+      <h2 id="agent-dialog-title">Operating with an AI agent</h2>
+      <p>Provide your browser-capable agent with the prompt or full manual below. It operates strictly through <code>window.pterion</code> and screenshots, and completed runs are recorded for replay on the leaderboard.</p>
     </header>
 
     <section class="participate-target" aria-label="Selected operation">
