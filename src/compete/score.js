@@ -16,10 +16,12 @@
 //    over the sphenoid and zygoma; the one run listed by then had not used that, so still rule 5.
 // 6: the orbitozygomatic flap reaches forward across the frontal bone to the supraorbital foramen (2026-12-16)
 // From 7 on, each operation has its own number, so that a change to one empties only its own board.
-// 7: (orbitozygomatic only) scored by its cuts: a McCarty keyhole, the lateral wall down to the inferior orbital
+// 7: (pterional) the five parts of the craniotomy count only as far as their bone came away in a piece
+//    rather than ground down, as in the orbitozygomatic below (2026-12-17)
+// 7: (orbitozygomatic) scored by its cuts: a McCarty keyhole, the lateral wall down to the inferior orbital
 //    fissure, the malar eminence, the arch, roof and rims, each counted only as far as its bone came away in a
 //    piece rather than ground down (2026-12-17)
-export const RULES = { 'pterional': 6, 'orbitozygomatic': 7, 'far-lateral': 6 };
+export const RULES = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
 export const HEALTH = 50;     // what the health bar starts at: a point of harm takes one off it

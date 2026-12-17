@@ -109,6 +109,11 @@ def pterional_zones(H, weights):
 
 def pterional(H):
     zones, masks = pterional_zones(H, (7, 8, 5, 9, 7, 7))
+    # The craniotomy counts bone that came away in a flap, and drilled bone only up to as much again
+    # (rules 7, 2026-12-17): grinding the opening away earns nothing by itself. The ridge is drilled.
+    for q in zones:
+        if q['id'] != 'ridge':
+            q['lift'] = True
     vault = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone')
     near = outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 8
     allowed = vault & near & (H.x < -12)

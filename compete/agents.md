@@ -136,8 +136,8 @@ run and its clock go on.
 **Progress.** Each part of the opening listed below is worth its points in proportion to how
 much of it is open, with full marks at between a half and three quarters of it. The flap is
 worth its points when one large piece comes out whole; bone ground away or cut into small pieces
-does not count as a flap. In the orbitozygomatic, most parts count only bone that came away in a
-piece (see below).
+does not count as a flap. In the pterional and the orbitozygomatic, most parts count only bone
+that came away in a piece (see below).
 
 **Safety.** Harm and time take from it. **If it reaches 0 the run ends there, with a score of
 zero**, as for critical bleeding, and that goes on the leaderboard.
@@ -186,6 +186,12 @@ of what matters is in front of and below it.
 | Over the temporal pole: just below the pterion, from 8 mm behind it forward | 7 |
 | Sphenoid ridge: the lateral ridge, 8 to 26 mm deep to the pterion, drilled away | 7 |
 | Flap: one piece of 6 cm³ or more | 7 |
+
+**Only bone that comes away in a piece counts for the first five parts.** They count the bone
+that came away in pieces of 0.5 cm³ or more, burr or craniotome alike. Bone drilled away in them,
+such as the burr holes and the cuts, counts only up to as much again as came away in pieces:
+bone ground down instead of lifted earns nothing by itself. The ridge is drilled, and counts
+however it goes.
 
 The outline runs from the keyhole, on the frontal bone just behind the joint in the lateral
 orbital rim, forward over the orbit and flush with the floor of the anterior fossa; back below
