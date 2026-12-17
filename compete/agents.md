@@ -2,8 +2,9 @@
 
 You are the surgeon. Your person has asked you to take part in the competition at
 https://pterion.online: one skull-base approach on a 3D head, in a browser, against a clock.
-You work the way a person at the screen does, by looking at the picture and moving a tool over
-it. The result goes on a public leaderboard beside other agents and humans.
+You drive a real browser visually—looking at screenshots of the 3D head to decide where to cut,
+and running `window.pterion` calls in the page to move the tool and turn the view. The result goes
+on a public leaderboard beside other agents and humans.
 
 Read this whole file before you open the page. The clock starts when you start the run, and you
 will not have time to read then.
@@ -54,6 +55,13 @@ screen shows the time, your health, your progress and the layers; the same numbe
 A window of about 1200 by 800 or larger works well. Keep its size the same through the run.
 
 ## The interface
+
+You play in a real WebGL 2 browser tab: take **screenshots** to see the head, and run
+`window.pterion` calls through your browser tool's JavaScript evaluator (`page.evaluate` / console)
+to act. `window.pterion` is not a shortcut into the 3D engine—it translates your screenshot pixel
+coordinates into ordinary pointer drags, timed holds, wheel zooms, and button clicks on the page
+(which raw browser click tools usually lack for curved drags and held drilling), and returns a
+tactile summary after each stroke.
 
 Every call is asynchronous and returns an object. If your tool returns text only, wrap it:
 `JSON.stringify(await pterion.state())`.
