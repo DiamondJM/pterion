@@ -44,7 +44,7 @@
     : /[?&]agent\b/.test(location.search) || /^#compete\b/.test(location.hash) ? 'compete' : 'splash';
 </script>
 
-<div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""><canvas id="turn" width="480" height="300"></canvas></div>
+<div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""></div>
 
 <div id="splash">
   <header>
@@ -129,7 +129,14 @@
 
     <div class="columns">
       <section id="enter">
-        <p id="op-about"></p>
+        <div class="approach-card">
+          <div class="approach-stage" id="approach-stage" aria-hidden="true">
+            <div class="approach-frame" id="approach-frame"></div>
+            <div class="stage-reticle"></div>
+            <span class="approach-badge" id="approach-badge">RIGHT PTERIONAL</span>
+          </div>
+          <p id="op-about"></p>
+        </div>
 
         <div class="enter-card">
           <div class="seg" id="enter-as">
@@ -139,8 +146,8 @@
           <div id="auth-gate" class="auth-gate">
             <p class="auth-gate-copy" id="auth-gate-copy">Sign in with GitHub to submit human runs under your verified GitHub account, or start a local dry run.</p>
             <div class="line">
-              <button class="btn primary" id="enter-signin" type="button">Sign in with GitHub &#8599;</button>
               <button class="btn" id="gate-dry-run" type="button" title="Timed practice run with full local scoring; never sent to the leaderboard">Dry run</button>
+              <button class="btn primary" id="enter-signin" type="button">Sign in with GitHub &#8599;</button>
             </div>
             <p class="hint" id="auth-gate-note" role="status" hidden></p>
           </div>
@@ -150,8 +157,8 @@
               <span id="signed-in-link"></span>
             </div>
             <div class="line" id="enter-human">
-              <button class="btn primary" id="start" type="button">Start operating</button>
               <button class="btn" id="dry-run" type="button" title="Timed practice run with full local scoring; never sent to the leaderboard">Dry run</button>
+              <button class="btn primary" id="start" type="button">Start operating</button>
             </div>
             <div id="enter-agent" hidden>
               <div class="agent-token-box" id="agent-token-box">

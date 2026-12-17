@@ -5,45 +5,16 @@
 #splash, #lobby, #backdrop { position: fixed; inset: 0; z-index: 60; }
 body:not([data-screen=splash]) #splash,
 body:not([data-screen=compete]) #lobby,
-body[data-screen=app] #backdrop { display: none; }
+body:not([data-screen=splash]) #backdrop { display: none; }
 
 #backdrop { overflow: hidden; background: #140f0d; contain: strict; transform: translateZ(0); }
 #backdrop img {
   position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; object-position: 76% 50%;
   filter: blur(8px) saturate(1.12); animation: drift 48s ease-in-out infinite alternate;
 }
-/* data/turn.jpg stores 480x300 frames blurred directly on the small 2D canvas in turn.js (30x fewer
-   pixels than a full-Retina CSS blur) and kept static between approach transitions so scrolling
-   and tab switching stay at a locked 60 fps. */
-#turn {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: contain; object-position: 56% 52%;
-  transform: scale(0.94) translateZ(0);
-  opacity: 0; transition: opacity .3s;
-}
-#turn:not(.canvas-blurred) { filter: blur(5.5px) saturate(1.12); }
-body[data-screen=compete] #turn.on { opacity: 1; }
-body[data-screen=compete] #backdrop img { display: none; }
 #backdrop::after {
   content: ''; position: absolute; inset: 0;
   background: linear-gradient(90deg, rgba(10, 8, 8, .84) 0%, rgba(10, 8, 8, .48) 48%, rgba(10, 8, 8, .12) 100%);
-}
-body[data-screen=compete] #backdrop::after {
-  background: linear-gradient(
-    180deg,
-    rgba(243, 239, 228, 0.86) 0%,
-    rgba(243, 239, 228, 0.62) 22%,
-    rgba(243, 239, 228, 0.30) 60%,
-    rgba(243, 239, 228, 0.48) 100%
-  );
-}
-html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
-  background: radial-gradient(
-    ellipse at 56% 52%,
-    rgba(8, 11, 16, 0.20) 0%,
-    rgba(8, 11, 16, 0.46) 68%,
-    rgba(8, 11, 16, 0.68) 100%
-  );
 }
 @keyframes drift { from { transform: scale(1) translate(0, 0); } to { transform: scale(1.09) translate(-1.6%, 1.4%); } }
 @media (prefers-reduced-motion: reduce) { #backdrop img { animation: none; } }
@@ -97,24 +68,24 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 .door:hover .door-arrow { transform: translateX(4px); }
 #splash .small { margin: 0; max-width: 640px; font-size: 11.5px; line-height: 1.5; color: rgba(245, 241, 232, .54); }
 
-/* ---------- lobby (harmonized Parchment Light & Obsidian Dark over blurred turning head) ---------- */
+/* ---------- lobby (harmonized Parchment Light & Obsidian Dark with framed specimen window) ---------- */
 #lobby {
   display: flex; flex-direction: column; overflow: hidden;
-  background: transparent; color: var(--ink);
+  background: var(--bg); color: var(--ink);
 }
 .lobby-topbar {
   position: sticky; top: 0;
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  background: var(--surface);
 }
 .lobby-main {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding: 26px clamp(16px, 4vw, 52px) 52px; font-size: 13.5px;
-  scrollbar-color: var(--scrollbar) transparent; will-change: scroll-position;
+  padding: 18px clamp(16px, 4vw, 52px) 48px; font-size: 13.5px;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 .lobby-main > * { max-width: 1180px; margin-left: auto; margin-right: auto; }
 
 .lobby-head {
-  padding-bottom: 18px; border-bottom: 2px solid var(--rule-strong); margin-bottom: 20px;
+  padding-bottom: 12px; border-bottom: 2px solid var(--rule-strong); margin-bottom: 14px;
 }
 .lobby-head .eyebrow { color: var(--accent); margin: 0 0 6px; }
 .lobby-head h1 {
@@ -122,44 +93,65 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
   font-weight: 500; letter-spacing: -0.025em; line-height: 1.05; color: var(--ink);
 }
 .lobby-deck {
-  margin: 8px 0 0; color: var(--ink); font-size: 14px; line-height: 1.55;
+  margin: 8px 0 0; color: var(--ink-secondary); font-size: 14px; line-height: 1.55;
 }
 
 #ops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 #ops button {
   padding: 13px 16px; text-align: left; font-family: var(--display); font-size: 18px; font-weight: 500;
   border-radius: var(--radius); color: var(--ink-secondary);
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  border: 1px solid var(--rule);
+  background: var(--surface); border: 1px solid var(--rule);
   transition: border-color .14s, background .14s, color .14s;
 }
 #ops button small {
   display: block; margin-top: 3px; font-family: var(--mono); font-size: 10px;
   letter-spacing: 0.1em; text-transform: uppercase; font-weight: 500; color: var(--muted);
 }
-#ops button:hover { color: var(--ink); border-color: var(--muted); background: color-mix(in srgb, var(--surface) 94%, transparent); }
+#ops button:hover { color: var(--ink); border-color: var(--muted); background: var(--surface-subtle); }
 #ops button[aria-selected=true] {
-  color: var(--ink); border-color: var(--accent);
-  background: color-mix(in srgb, var(--surface) 84%, var(--accent) 16%);
+  color: var(--ink); border-color: var(--accent); background: var(--accent-tint);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 #ops button[aria-selected=true] small { color: var(--accent); }
 
 #lobby .columns {
   display: grid; grid-template-columns: minmax(320px, 5fr) minmax(360px, 7fr);
-  gap: 32px; margin-top: 22px; align-items: start;
+  gap: 28px; margin-top: 16px; align-items: start;
 }
 
-#enter { display: flex; flex-direction: column; gap: 14px; }
-#enter > p {
-  margin: 0; padding: 11px 14px; line-height: 1.55; color: var(--ink);
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  border: 1px solid var(--rule); border-radius: var(--radius);
+#enter { display: flex; flex-direction: column; gap: 12px; }
+
+/* Unified framed Retina WebGL specimen window + approach description */
+.approach-card {
+  background: var(--surface); border: 1px solid var(--rule);
+  border-top: 2px solid var(--rule-strong); border-radius: var(--radius); overflow: hidden;
+}
+.approach-stage {
+  position: relative; aspect-ratio: 2 / 1;
+  background: radial-gradient(ellipse at 50% 48%, var(--stage-radial) 0%, var(--stage-bg) 74%);
+  border-bottom: 1px solid var(--rule); overflow: hidden;
+}
+.approach-frame { position: absolute; inset: 0; }
+.approach-frame canvas {
+  display: block; width: 100%; height: 100%; object-fit: contain;
+  animation: preview-in .2s ease both;
+}
+@keyframes preview-in { from { opacity: 0; } to { opacity: 1; } }
+.approach-stage .stage-reticle { z-index: 2; }
+.approach-badge {
+  position: absolute; left: 20px; bottom: 18px; z-index: 2; padding: 3px 8px;
+  font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: 0.1em;
+  color: var(--stage-ink); background: var(--stage-hud-bg);
+  border: 1px solid var(--stage-hud-border); border-radius: var(--radius);
+  pointer-events: none;
+}
+#op-about {
+  margin: 0; padding: 11px 15px 12px; line-height: 1.5; color: var(--ink-secondary);
+  background: var(--surface);
 }
 #op-goals {
   margin: 0; padding: 0; list-style: none; line-height: 1.35;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  border: 1px solid var(--rule); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius);
 }
 #op-goals li {
   display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
@@ -170,8 +162,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 
 .enter-card {
   display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  border: 1px solid var(--rule); border-top: 2px solid var(--rule-strong);
+  background: var(--surface); border: 1px solid var(--rule); border-top: 2px solid var(--rule-strong);
   border-radius: var(--radius);
 }
 #enter .seg { width: 100%; }
@@ -183,8 +174,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 #enter .btn.btn-compact { flex: none; padding: 5px 10px; font-family: var(--mono); font-size: 11px; }
 #enter .btn:disabled, #enter .btn[aria-disabled="true"] { opacity: .65; }
 #enter details {
-  padding: 10px 14px;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  padding: 10px 14px; background: var(--surface);
   border: 1px solid var(--rule); border-radius: var(--radius);
 }
 #enter details p { margin-top: 8px; color: var(--ink-secondary); font-size: 12.5px; line-height: 1.55; }
@@ -217,10 +207,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 
 /* Hodge-inspired Leaderboard Panel */
 .board-head {
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 10px;
-  padding: 10px 14px;
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  border: 1px solid var(--rule); border-radius: var(--radius);
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px;
 }
 .board-head .eyebrow { margin: 0 0 2px; }
 .board-head h2 {
@@ -230,8 +217,7 @@ html[data-theme='dark'] body[data-screen=compete] #backdrop::after {
 .board-head .seg button { padding: 5px 12px; font-family: var(--mono); font-size: 11px; }
 
 .leaderboard-panel {
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  border: 1px solid var(--rule); border-top: 2px solid var(--rule-strong);
+  background: var(--surface); border: 1px solid var(--rule); border-top: 2px solid var(--rule-strong);
   border-radius: var(--radius); overflow: hidden;
 }
 #board-rows { overflow-x: auto; }
@@ -275,9 +261,7 @@ html[data-theme='dark'] #board .fate { color: #ff8d7e; }
 #board td.watch-cell a:hover { text-decoration: underline; }
 #board .empty { padding: 28px 18px; color: var(--muted); line-height: 1.5; margin: 0; }
 #board-note:not([hidden]) {
-  margin-top: 8px; padding: 8px 12px; color: var(--ink-secondary);
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  border: 1px solid var(--rule); border-radius: var(--radius);
+  margin-top: 10px; color: var(--muted);
 }
 
 .shot {

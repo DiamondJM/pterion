@@ -12,7 +12,6 @@ import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
 import { account, githubLink } from './account.js';
 import { encode, apply, read, Recorder } from './film.js';
 import * as player from './watch.js';
-import { turnTo } from './turn.js';
 
 const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
@@ -27,6 +26,12 @@ const PICTURES = {
   'pterional': { az: 84, el: 8, target: [-45, 8, 24], dist: 200 },
   'orbitozygomatic': { az: 62, el: 8, target: [-40, 0, 34], dist: 230 },
   'far-lateral': { az: 150, el: -24, target: [-14, -38, -30], dist: 220 },
+};
+// Framed 2x-Retina WebGL preview angles for the lobby's specimen window (aspect 2:1).
+const PREVIEW_VIEWS = {
+  'pterional': { az: 78, el: 10, target: [-18, -6, 16], dist: 420 },
+  'orbitozygomatic': { az: 56, el: 10, target: [-18, -6, 20], dist: 420 },
+  'far-lateral': { az: 150, el: -22, target: [-12, -22, -20], dist: 390 },
 };
 const SURFACE = ['group:Cortical veins', 'group:Middle cerebral artery'];
 const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
@@ -77,7 +82,7 @@ function route() {
     show('compete');
     return lobby();
   }
-  if (!/[?&]attempt=/.test(location.search)) { show('splash'); turnTo('profile'); } // the arena has the bare simulator
+  if (!/[?&]attempt=/.test(location.search)) show('splash'); // the arena has the bare simulator
 }
 function show(screen) {
   document.body.dataset.screen = screen;
@@ -101,9 +106,11 @@ async function lobby() {
   const id = chosen;
   for (const b of $('#ops').children) b.setAttribute('aria-selected', b.dataset.id === id);
   $('#op-about').textContent = ABOUT[id];
+  const badge = $('#approach-badge');
+  if (badge) badge.textContent = `RIGHT ${TITLES[id].toUpperCase()}`;
   if (mintedToken && mintedToken.surgery !== id) mintedToken = null;
   renderAuthUI();
-  turnTo(id);
+  showApproachPreview(id);
   board();
   try {
     const op = await operation(id);
@@ -179,10 +186,93 @@ const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#
 
 /** Small pictures of the best three, as each left the head, drawn here from the recordings. */
 const pictures = new Map();
+const approachPreviews = new Map();
 const idleYield = (ms = 80) => new Promise((resolve) => {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: ms + 250 });
   else setTimeout(resolve, ms);
 });
+
+/** Carve an operation's target bone zones (labels 2..99) into `carve` with a smooth 1-voxel boundary ramp. */
+function cutApproach(carve, renderer, op) {
+  const label = op.label, d = carve.data;
+  const nx = carve.nx, ny = carve.ny, nz = carve.nz, sl = nx * ny;
+  let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
+  for (let z = 1; z < nz - 1; z++) {
+    for (let y = 1; y < ny - 1; y++) {
+      let i = 1 + y * nx + z * sl;
+      for (let x = 1; x < nx - 1; x++, i++) {
+        const v = label[i];
+        if (v >= 2 && v < 100) {
+          d[i] = 255;
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+      }
+    }
+  }
+  if (x0 > x1) return;
+  const b = {
+    x0: Math.max(1, x0 - 2), y0: Math.max(1, y0 - 2), z0: Math.max(1, z0 - 2),
+    x1: Math.min(nx - 2, x1 + 2), y1: Math.min(ny - 2, y1 + 2), z1: Math.min(nz - 2, z1 + 2),
+  };
+  for (let z = b.z0; z <= b.z1; z++) {
+    for (let y = b.y0; y <= b.y1; y++) {
+      let i = b.x0 + y * nx + z * sl;
+      for (let x = b.x0; x <= b.x1; x++, i++) {
+        if (d[i]) continue;
+        let n = 0;
+        if (d[i - 1] === 255) n++;
+        if (d[i + 1] === 255) n++;
+        if (d[i - nx] === 255) n++;
+        if (d[i + nx] === 255) n++;
+        if (d[i - sl] === 255) n++;
+        if (d[i + sl] === 255) n++;
+        if (n) d[i] = Math.min(126, 42 + n * 28);
+      }
+    }
+  }
+  carve.markChanged(b);
+  carve.upload(renderer, b);
+}
+
+let prewarming = false;
+async function renderApproachPreview(id) {
+  if (approachPreviews.has(id)) return approachPreviews.get(id);
+  const [op] = await Promise.all([operation(id), atlas.ready]);
+  if (approachPreviews.has(id)) return approachPreviews.get(id);
+  const picture = atlas.photograph({
+    show: [...op.show, ...SURFACE], hide: ['dura'],
+    place: () => look(PREVIEW_VIEWS[id] || op.view),
+    cut: (carve) => cutApproach(carve, atlas.renderer, op),
+  }, 960, 480);
+  approachPreviews.set(id, picture);
+  return picture;
+}
+
+async function showApproachPreview(id) {
+  const frame = $('#approach-frame');
+  if (!frame) return;
+  try {
+    const picture = await renderApproachPreview(id);
+    if (id !== chosen || document.body.dataset.screen !== 'compete') return;
+    if (frame.firstElementChild !== picture) frame.replaceChildren(picture);
+    if (!prewarming) {
+      prewarming = true;
+      (async () => {
+        for (const other of OPERATIONS) {
+          if (approachPreviews.has(other)) continue;
+          await idleYield(150);
+          if (document.body.dataset.screen !== 'compete' || active()) break;
+          await renderApproachPreview(other).catch(() => {});
+        }
+        prewarming = false;
+      })();
+    }
+  } catch (err) {
+    console.warn(`No preview for ${id}`, err);
+  }
+}
 function photographs(rows) {
   rows.reduce((before, [r, frame]) => before.then(async () => {
     if (pictures.has(r.id)) return;
