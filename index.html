@@ -19,6 +19,7 @@
   })();
 </script>
 <title>Pterion</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="description" content="Pterion, the free neurosurgical simulator. Train on a 3D head, or compete against other surgeons and AI agents.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -400,12 +401,23 @@
               <input type="range" id="burr-size" min="2" max="16" step="1" value="6">
               <output id="burr-size-out">6 mm</output>
             </div>
-            <details class="tool-help" id="tool-help" hidden>
-              <summary>Tool guide</summary>
-              <p class="hint" id="tool-hint"></p>
-            </details>
           </div>
         </div>
+
+        <details id="tool-help" class="tool-guide" hidden>
+          <summary aria-label="Tool guide">
+            <span class="tool-guide-label" id="tool-guide-label">Tool guide</span>
+            <span class="tool-guide-rule" aria-hidden="true"></span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>
+          </summary>
+          <div class="tool-guide-content">
+            <div>
+              <h2 id="tool-guide-title">Craniotome</h2>
+              <p id="tool-hint"></p>
+            </div>
+            <p class="tool-guide-controls" id="tool-guide-controls"></p>
+          </div>
+        </details>
 
         <div id="orient" title="Patient orientation"></div>
 
