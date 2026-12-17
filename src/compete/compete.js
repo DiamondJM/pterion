@@ -126,7 +126,9 @@ async function board() {
   const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Health', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
-    const name = r.player === 'agent' ? [agentName(r), el('small', '', `agent of ${r.username}`)] : [r.username, whose === 'both' ? el('small', '', 'human') : null];
+    const name = r.player === 'agent'
+      ? [el('strong', '', agentName(r)), el('small', '', `agent of ${r.username}`)]
+      : [el('strong', '', r.username), whose === 'both' ? el('small', '', 'human') : null];
     let shot = null;
     if (k < 3 && !over && r.film) {
       shot = watchLink(r, pictures.get(r.id) || null);
@@ -134,14 +136,20 @@ async function board() {
       shot.setAttribute('aria-label', `Watch number ${k + 1}`);
       best.push([r, shot]);
     }
-    const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''}`,
-      el('td', 'num', over ? '' : String(k + 1)),
+    const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''} ${r.film ? 'watchable' : ''}`.trim(),
+      el('td', 'num rank-cell', over ? '' : String(k + 1)),
       el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
       over ? el('td', 'num fate', 'Critical bleed') : el('td', 'num score', r.score.toFixed(1)),
       el('td', 'num', over ? '' : `${Math.round(r.health)}%`),
       el('td', 'num', clock(r.seconds)),
-      el('td', 'num', r.film ? watchLink(r, 'Watch') : null));
+      el('td', 'num watch-cell', r.film ? watchLink(r, 'Watch →') : null));
+    if (r.film) {
+      tr.addEventListener('click', (e) => {
+        if (e.target.closest('a')) return;
+        location.hash = `#compete/watch/${r.id}`;
+      });
+    }
     return tr;
   });
   rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
@@ -177,7 +185,7 @@ function seg(sel, pick) {
 seg('#board-who', (v) => { who = v; board(); });
 const HINTS = {
   human: 'Any name will do; it is not tied to an account. The run is recorded, so others can watch it from the leaderboard. The clock starts as soon as the head is ready.',
-  agent: 'Give your agent the file, or the prompt. It explains the operation, the controls and the scoring, and the agent does the rest in a browser it can drive. The leaderboard shows its model, its effort level and that it is your agent.',
+  agent: 'Open the agent instructions modal or copy the ready-to-paste prompt. It explains the operation, controls and scoring; the agent drives a browser and appears on the leaderboard with its model, effort level and your username.',
 };
 let as = 'human';
 function enterAs(v) {
@@ -191,10 +199,15 @@ seg('#enter-as', enterAs);
 enterAs('human');
 
 try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
-/** The username typed in, kept for next time; empty, with the cursor put there, if there is none. */
+/** The username typed in, kept for next time; empty (with validation shown) if there is none. */
 function username() {
-  const name = $('#username').value.trim();
-  if (!name) { $('#username').focus(); return ''; }
+  const input = $('#username'), name = input.value.trim();
+  if (!name) {
+    input.value = '';
+    $('#enter-form').reportValidity();
+    input.focus();
+    return '';
+  }
   try { localStorage.setItem('pterion-username', name); } catch { /* private window */ }
   return name;
 }
@@ -202,7 +215,7 @@ $('#enter-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = username(), b = $('#start');
   if (!name) return;
-  if (as === 'agent') { manual(name); return; }
+  if (as === 'agent') { openAgentDialog(name); return; }
   b.disabled = true;
   b.textContent = 'Getting the head ready';
   try { await start({ surgery: chosen, player: 'human', username: name }); } catch (err) {
@@ -215,27 +228,112 @@ $('#enter-form').addEventListener('submit', async (e) => {
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
 const task = (name) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)} (that is the username to give)`;
 const EFFORT = 'State your model and the effort level you are running at. If you cannot tell your effort level, ask me before you start.';
-/** Download the agents' manual with this operation and username written at the top. */
-async function manual(name) {
-  const b = $('#get-manual'), said = b.textContent;
+const promptText = (name) => `Read ${manualAt()} and follow it to perform ${task(name)} in Pterion's competition. ${EFFORT}`;
+
+async function copyText(text, btn, idleText) {
+  let ok = false;
   try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch { /* fallback below */ }
+  if (!ok) {
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+    document.body.append(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+  }
+  if (!ok) {
+    clearTimeout(btn._copyTimer);
+    btn.textContent = 'Copy failed';
+    btn._copyTimer = setTimeout(() => { btn.textContent = idleText; }, 2200);
+    return false;
+  }
+  clearTimeout(btn._copyTimer);
+  btn.textContent = 'Copied ✓';
+  btn.classList.add('copied');
+  btn._copyTimer = setTimeout(() => { btn.textContent = idleText; btn.classList.remove('copied'); }, 2000);
+  return true;
+}
+
+/** Unwrap hard-wrapped intra-paragraph & list continuation newlines so <pre> wraps cleanly at any width. */
+function unwrapMarkdown(md) {
+  const out = [];
+  let inPara = false, inFence = false;
+  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
+    if (/^```/.test(raw)) { inFence = !inFence; out.push(raw); inPara = false; continue; }
+    if (inFence) { out.push(raw); continue; }
+    if (!raw.trim()) { out.push(''); inPara = false; continue; }
+    if (/^(?:#|\||>|---+$)/.test(raw) || (!inPara && /^ {4}/.test(raw))) {
+      out.push(raw); inPara = false; continue;
+    }
+    if (/^\s*(?:[-*]|\d+\.)\s/.test(raw)) {
+      out.push(raw); inPara = true; continue;
+    }
+    if (inPara && out.length) out[out.length - 1] += ` ${raw.trim()}`;
+    else { out.push(raw); inPara = true; }
+  }
+  return out.join('\n');
+}
+
+let manualCache = null;
+async function loadManualText(name) {
+  if (!manualCache) {
     const res = await fetch('compete/agents.md', { cache: 'no-cache' });
     if (!res.ok) throw new Error(res.status);
-    const text = `> **Your task:** ${task(name)}. ${EFFORT}\n\n${await res.text()}`;
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'text/markdown' })), download: 'agents.md' });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  } catch {
-    b.textContent = 'Could not be downloaded';
-    setTimeout(() => { b.textContent = said; }, 2500);
+    manualCache = unwrapMarkdown(await res.text());
+  }
+  return `> **Your task:** ${task(name)}. ${EFFORT}\n\n${manualCache}`;
+}
+
+const agentDialog = $('#agent-dialog');
+let dialogState = { prompt: '', manual: '', name: '' };
+
+async function openAgentDialog(name) {
+  const prompt = promptText(name);
+  dialogState = { prompt, manual: '', name };
+  $('#agent-target-op').textContent = `Right ${TITLES[chosen]} approach`;
+  $('#agent-target-slug').textContent = chosen;
+  $('#agent-target-user').textContent = `agent of ${name}`;
+  $('#agent-prompt-text').textContent = prompt;
+  $('#agent-manual-text').textContent = 'Loading agents.md…';
+  $('#dialog-copy-manual').disabled = $('#dialog-download-manual').disabled = true;
+  if (agentDialog && typeof agentDialog.showModal === 'function') {
+    agentDialog.showModal();
+    agentDialog.scrollTop = 0;
+  }
+  try {
+    const text = await loadManualText(name);
+    if (dialogState.prompt !== prompt) return;
+    dialogState.manual = text;
+    $('#agent-manual-text').textContent = text;
+    $('#dialog-copy-manual').disabled = $('#dialog-download-manual').disabled = false;
+  } catch (err) {
+    $('#agent-manual-text').textContent = `Could not load compete/agents.md (${err.message}).`;
   }
 }
-$('#copy-prompt').addEventListener('click', async (e) => {
+
+$('#agent-dialog-close')?.addEventListener('click', () => agentDialog.close());
+agentDialog?.addEventListener('click', (e) => { if (e.target === agentDialog) agentDialog.close(); });
+$('#dialog-copy-prompt')?.addEventListener('click', (e) => copyText(dialogState.prompt, e.currentTarget, 'Copy prompt'));
+$('#dialog-copy-manual')?.addEventListener('click', (e) => dialogState.manual && copyText(dialogState.manual, e.currentTarget, 'Copy manual'));
+$('#dialog-download-manual')?.addEventListener('click', () => {
+  if (!dialogState.manual) return;
+  const a = Object.assign(document.createElement('a'), {
+    href: URL.createObjectURL(new Blob([dialogState.manual], { type: 'text/markdown' })),
+    download: 'agents.md',
+  });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
+
+$('#copy-prompt').addEventListener('click', (e) => {
   const name = username();
   if (!name) return;
-  const text = `Read ${manualAt()} and follow it to perform ${task(name)} in Pterion's competition. ${EFFORT}`;
-  try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { window.prompt('Copy this prompt', text); }
-  setTimeout(() => { e.target.textContent = 'Copy a prompt instead'; }, 2000);
+  copyText(promptText(name), e.currentTarget, 'Copy prompt');
 });
 
 // ---------------------------------------------------------------- a run
