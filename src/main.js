@@ -124,7 +124,7 @@ let grid = null;  // where the bone is, cell by cell (see bonegrid.js)
 let boneKey = ''; // the bones the grid was last built for
 let loaded = false;
 let barriers = []; // displayed dura, brain and ventricle parts: what stops a bone tool (see reachable)
-const hooks = { contact: null, stroke: null, retract: null, tool: null, dura: null }; // what a scored run listens to (see src/compete/compete.js)
+const hooks = { contact: null, stroke: null, tool: null, dura: null }; // what a scored run listens to (see src/compete/compete.js)
 let barrierShown = false; // whether any of them is dura or brain
 
 // ---------------------------------------------------------------- materials
@@ -2193,8 +2193,8 @@ const inside = (p) => p.kind === 'brain' || p.kind === 'ventricle' || INSIDE.has
 const DURA_OVER = 4; // mm
 /**
  * Dura that counts as being there. In training, dura that is switched off has been held back and
- * is out of it altogether. In a run it is still there, but where it has been held back to
- * reach the deep bone (hooks.retract) the burr does not open it (see heldBack).
+ * is out of it altogether. In a run it is there whether it is displayed or not: hiding it lets the
+ * surgeon see and reach the bone behind, and the burr opens it just the same.
  */
 const duraHere = () => softParts.filter((p) => p.kind === 'dura' && (state.compete || p.shown));
 
@@ -2213,15 +2213,6 @@ function covered(dura, a, x, y, z) {
 function lidOn(dura, x, y, z) {
   const p = dura.find((q) => q.name === 'Dura mater of the cranial vault');
   return !!p && bvhOf(p).nearest(x, y, z, DURA_OVER) < DURA_OVER && !(torn.active && torn.sample(...p.bvh.at) > 0.5);
-}
-
-/** In a run: whether hidden dura counts as held back, because the stroke is in bone that is reached that way. */
-function heldBack() {
-  const bones = hooks.retract;
-  if (!bones || !bones.length) return false;
-  const took = carve.op && carve.op.box ? grid.removed(carve.op) : {};
-  const all = Object.values(took).reduce((a, v) => a + v, 0);
-  return bones.reduce((a, n) => a + (took[n] || 0), 0) >= all / 2;
 }
 
 /** The burr is in the dura at a point of `p`, found by its bvh: that much of it will give way. */
@@ -2308,7 +2299,7 @@ function touch(drag, c, r, dir, footplate = false) {
       dist = p.bvh.nearest(c.x, c.y, c.z, r, isDura ? whole : reached);
       if (dist >= r) continue;
     }
-    if (isDura && r - dist > duraStands(r) && (p.shown || !heldBack())) duraStrained(drag, p, c, r);
+    if (isDura && r - dist > duraStands(r)) duraStrained(drag, p, c, r);
     let hit = drag.contacts.get(p);
     if (!hit) drag.contacts.set(p, hit = { depth: 0, samples: 0, shown: false });
     hit.depth = Math.max(hit.depth, r - dist);

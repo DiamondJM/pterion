@@ -99,8 +99,8 @@ Pressed in more than half a millimetre further than that (`duraStands` in `src/m
 a 6 mm burr, 3 mm for a 10 mm one), it opens the dura right through, as wide as the ball is there,
 0.4 seconds later or when the stroke ends. Bare dura with no bone beside it is never drilled,
 however long the burr is held over it. The holes are kept in a second voxel volume and are undone,
-saved and put back with the bone. Dura whose layer is off has been held back and is not opened. The
-craniotome does not open dura.
+saved and put back with the bone. In training, dura whose layer is off has been held back and is not
+opened; in a Compete run it is there whether it is displayed or not. The craniotome does not open dura.
 
 If the files change while the page is open (after an update), a note at the bottom offers a
 reload.

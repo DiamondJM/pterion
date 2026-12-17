@@ -110,7 +110,8 @@ last of the bone, to half the burr's radius and half a millimetre more (3 mm for
 2 mm for a 6 mm one). Further in, it opens over the width of the ball, 0.4 seconds later or when
 you let go, and `dura_opened_mm2` in the report says how much went. Brain and the vessels on it
 cannot be harmed through dura that is whole, only where it is open. Dura and brain that are shown and lie in front of bone
-stop the burr; hide the layer to reach the bone behind, as if it were retracted.
+stop the burr. Hide the layer to see and reach the bone behind, but hiding protects nothing: hidden dura
+is still there, and the burr opens it just the same.
 
 **Craniotome.** It cuts a line 2.4 mm wide right through the bone along the path you drag.
 
@@ -149,9 +150,8 @@ still counts.
 | Structures in the orbit | 1 for touching one, and 3 a millimetre; at most 20 |
 | Bone taken outside the field | the first 1.5 cm³ is free, then 2 a cm³; at most 20 |
 
-Structures count whether they are shown or hidden. The one exception: dura that you have hidden
-is taken as retracted while you drill the sphenoid or, in an orbitozygomatic, the zygoma: the
-burr does not open it there, and it still covers what is under it. The far lateral has no dura
+Structures count whether they are shown or hidden, dura included. The sphenoid ridge lies right
+against the dura: drill it with a small burr and short presses. The far lateral has no dura
 over the vertebral artery outside the skull, or over the cord and medulla at C1: both are bare.
 The craniotome's footplate runs between bone and dura, so it harms neither the dura nor, where
 the dura is whole, what is beneath it. It does harm a dural sinus or an artery outside the dura.
@@ -219,7 +219,7 @@ One piece or two both count: the largest piece is the flap.
 ### `far-lateral`
 
 A suboccipital opening carried down through the foramen magnum and out to the condyle, with half
-of the arch of C1 removed. The cervical spine is shown for this one. The run opens looking from
+of the arch of C1 removed. The cervical spine and spinal cord are shown for this one. The run opens looking from
 behind, to the right and below.
 
 | Part | Points |
