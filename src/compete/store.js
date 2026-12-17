@@ -2,14 +2,18 @@
 //
 // A run is { id, surgery, rules, player: 'human' | 'agent', username, model, score, health,
 // seconds, outcome, at }. With a score service set in src/config.js they are shared by everyone;
-// without one, or when it cannot be reached, they are kept in this browser.
+// without one, or when it cannot be reached, they are kept in this browser. So are those made on
+// a copy of the site on someone's own computer: trying things out should not reach the real board.
 
 import { SCORES } from '../config.js';
 import { RULES } from './score.js';
 import { still } from './film.js';
 
 const KEY = 'pterion-runs';
-export const shared = !!SCORES;
+const LOCAL = /^(|localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(location.hostname); // empty for a file
+export const shared = !!SCORES && !LOCAL;
+/** Why runs are kept here, when they are. */
+export const unshared = SCORES ? 'This is a local copy, so its runs stay off the shared leaderboard.' : 'The shared leaderboard is not open yet.';
 
 function kept() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
