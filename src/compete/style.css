@@ -131,12 +131,11 @@ body:not([data-screen=splash]) #backdrop { display: none; }
   background: radial-gradient(ellipse at 50% 48%, var(--stage-radial) 0%, var(--stage-bg) 74%);
   border-bottom: 1px solid var(--rule); overflow: hidden;
 }
-.approach-frame { position: absolute; inset: 0; }
-.approach-frame canvas {
+#approach-canvas {
   display: block; width: 100%; height: 100%; object-fit: contain;
-  animation: preview-in .2s ease both;
+  opacity: 0; transition: opacity .24s ease;
 }
-@keyframes preview-in { from { opacity: 0; } to { opacity: 1; } }
+#approach-canvas.on { opacity: 1; }
 .approach-stage .stage-reticle { z-index: 2; }
 .approach-badge {
   position: absolute; left: 20px; bottom: 18px; z-index: 2; padding: 3px 8px;

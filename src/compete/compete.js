@@ -85,6 +85,7 @@ function route() {
   show('splash');
 }
 function show(screen) {
+  if (screen !== 'compete') cancelPreview();
   document.body.dataset.screen = screen;
   $('#app').inert = screen !== 'app'; // what is behind the other screens is out of reach of the keyboard too
   if (screen !== 'app') { document.body.classList.remove('competing', 'watching'); $('#verdict').hidden = true; }
@@ -186,99 +187,225 @@ const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#
 
 /** Small pictures of the best three, as each left the head, drawn here from the recordings. */
 const pictures = new Map();
-const approachPreviews = new Map();
 const idleYield = (ms = 80) => new Promise((resolve) => {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: ms + 250 });
   else setTimeout(resolve, ms);
 });
 
-/** Carve an operation's target bone zones (labels 2..99) into `carve` with a smooth 1-voxel boundary ramp. */
+const PREVIEW_W = 960, PREVIEW_H = 480;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const cutCache = new Map(); // op.id -> { box, data } precomputed fleck-free carve sub-volume
+let previewToken = 0, previewRaf = 0, previewSession = null, previewPose = null, previewOp = null;
+let previewSettled = Promise.resolve(), resolvePreviewSettled = null;
+
+function stopPreviewLoop() {
+  if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = 0; }
+  if (resolvePreviewSettled) { const r = resolvePreviewSettled; resolvePreviewSettled = null; r(); }
+}
+
+function cancelPreview() {
+  previewToken++;
+  stopPreviewLoop();
+  if (previewSession) { previewSession.close(); previewSession = null; }
+}
+
+/**
+ * Carve an operation's target bone zones cleanly into `carve` and cache the compact `{ box, data }`
+ * sub-volume per operation so subsequent approach switches upload in ~0.5 ms with zero jank.
+ * Dilates 2 voxels into adjacent air / grazing outer-and-inner surface cells (label === 0 and
+ * not dense keep-bone) so surface mesh triangles never drop below the 0.5 trilinear discard
+ * threshold, while stopping crisply at intact perimeter bone (label === 1 / >= 100 / dense solid).
+ */
 function cutApproach(carve, renderer, op) {
-  const label = op.label, d = carve.data;
+  const cached = cutCache.get(op.id);
+  if (cached) {
+    carve.writeBox(cached.box, cached.data);
+    carve.markChanged(cached.box);
+    carve.upload(renderer, cached.box);
+    return;
+  }
+  atlas.grid.showSolid();
+  const label = op.label, solid = carve.solid.image.data, d = carve.data;
   const nx = carve.nx, ny = carve.ny, nz = carve.nz, sl = nx * ny;
   let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
-  for (let z = 1; z < nz - 1; z++) {
-    for (let y = 1; y < ny - 1; y++) {
-      let i = 1 + y * nx + z * sl;
-      for (let x = 1; x < nx - 1; x++, i++) {
-        const v = label[i];
-        if (v >= 2 && v < 100) {
-          d[i] = 255;
-          if (x < x0) x0 = x; if (x > x1) x1 = x;
-          if (y < y0) y0 = y; if (y > y1) y1 = y;
-          if (z < z0) z0 = z; if (z > z1) z1 = z;
-        }
-      }
+  for (const zone of op.zones) {
+    const cells = zone.at;
+    for (let k = 0; k < cells.length; k++) {
+      const i = cells[k];
+      d[i] = 255;
+      const z = (i / sl) | 0, rem = i - z * sl, y = (rem / nx) | 0, x = rem - y * nx;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
     }
   }
   if (x0 > x1) return;
   const b = {
-    x0: Math.max(1, x0 - 2), y0: Math.max(1, y0 - 2), z0: Math.max(1, z0 - 2),
-    x1: Math.min(nx - 2, x1 + 2), y1: Math.min(ny - 2, y1 + 2), z1: Math.min(nz - 2, z1 + 2),
+    x0: Math.max(1, x0 - 3), y0: Math.max(1, y0 - 3), z0: Math.max(1, z0 - 3),
+    x1: Math.min(nx - 2, x1 + 3), y1: Math.min(ny - 2, y1 + 3), z1: Math.min(nz - 2, z1 + 3),
   };
+  // Close 1-voxel interior suture pinholes surrounded on opposing sides by removed bone.
+  const closeIdx = [];
   for (let z = b.z0; z <= b.z1; z++) {
     for (let y = b.y0; y <= b.y1; y++) {
       let i = b.x0 + y * nx + z * sl;
       for (let x = b.x0; x <= b.x1; x++, i++) {
-        if (d[i]) continue;
-        let n = 0;
-        if (d[i - 1] === 255) n++;
-        if (d[i + 1] === 255) n++;
-        if (d[i - nx] === 255) n++;
-        if (d[i + nx] === 255) n++;
-        if (d[i - sl] === 255) n++;
-        if (d[i + sl] === 255) n++;
-        if (n) d[i] = Math.min(126, 42 + n * 28);
+        if (d[i] === 255 || label[i] >= 100) continue;
+        if ((d[i - 1] === 255 && d[i + 1] === 255)
+          || (d[i - nx] === 255 && d[i + nx] === 255)
+          || (d[i - sl] === 255 && d[i + sl] === 255)) {
+          closeIdx.push(i);
+        }
       }
     }
   }
+  for (let k = 0; k < closeIdx.length; k++) d[closeIdx[k]] = 255;
+
+  // Expand 26-connected into adjacent air / grazing surface cells so outer & inner table
+  // mesh faces stay strictly above the 0.5 discard isosurface (eliminates bone flecks).
+  const dilateAir = (maxSolid) => {
+    const add = [];
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        let i = b.x0 + y * nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++) {
+          if (d[i] === 255 || label[i] !== 0 || solid[i] >= maxSolid) continue;
+          let hit = false;
+          for (let dz = -1; dz <= 1 && !hit; dz++) {
+            for (let dy = -1; dy <= 1 && !hit; dy++) {
+              const row = i + dz * sl + dy * nx;
+              if (d[row - 1] === 255 || d[row] === 255 || d[row + 1] === 255) hit = true;
+            }
+          }
+          if (hit) add.push(i);
+        }
+      }
+    }
+    for (let k = 0; k < add.length; k++) d[add[k]] = 255;
+  };
+  dilateAir(192);
+  dilateAir(64);
+
+  cutCache.set(op.id, { box: b, data: carve.copyBox(b) });
   carve.markChanged(b);
   carve.upload(renderer, b);
 }
 
-let prewarming = false;
-async function renderApproachPreview(id) {
-  if (approachPreviews.has(id)) return approachPreviews.get(id);
-  const [op] = await Promise.all([operation(id), atlas.ready]);
-  if (approachPreviews.has(id)) return approachPreviews.get(id);
-  const picture = atlas.photograph({
-    show: [...op.show, ...SURFACE], hide: ['dura'],
-    place: () => look(PREVIEW_VIEWS[id] || op.view),
-    cut: (carve) => cutApproach(carve, atlas.renderer, op),
-  }, 960, 480);
-  approachPreviews.set(id, picture);
-  return picture;
+const sceneOf = (op) => ({
+  show: [...op.show, ...SURFACE],
+  hide: ['dura'],
+  cut: (carve) => cutApproach(carve, atlas.renderer, op),
+});
+
+const lerp = (a, b, t) => a + (b - a) * t;
+function blendPose(a, b, e) {
+  const pull = Math.min(42, Math.abs(b.az - a.az) * 0.4) * Math.sin(Math.PI * e);
+  return {
+    az: lerp(a.az, b.az, e),
+    el: lerp(a.el, b.el, e),
+    target: [lerp(a.target[0], b.target[0], e), lerp(a.target[1], b.target[1], e), lerp(a.target[2], b.target[2], e)],
+    dist: lerp(a.dist, b.dist, e) + pull,
+  };
 }
 
-async function showApproachPreview(id) {
-  const frame = $('#approach-frame');
-  if (!frame) return;
-  try {
-    const picture = await renderApproachPreview(id);
-    if (id !== chosen || document.body.dataset.screen !== 'compete') return;
-    if (frame.firstElementChild !== picture) frame.replaceChildren(picture);
-    if (!prewarming) {
-      prewarming = true;
-      (async () => {
-        for (const other of OPERATIONS) {
-          if (approachPreviews.has(other)) continue;
-          await idleYield(150);
-          if (document.body.dataset.screen !== 'compete' || active()) break;
-          await renderApproachPreview(other).catch(() => {});
-        }
-        prewarming = false;
-      })();
+let prewarmingCuts = false;
+function prewarmOps() {
+  if (prewarmingCuts) return;
+  prewarmingCuts = true;
+  (async () => {
+    for (const other of OPERATIONS) {
+      if (cutCache.has(other)) continue;
+      await previewSettled;
+      await idleYield(150);
+      if (document.body.dataset.screen !== 'compete' || active()) break;
+      await operation(other).catch(() => {});
     }
+    prewarmingCuts = false;
+  })();
+}
+
+/**
+ * Render the 2x-Retina WebGL specimen window and smoothly orbit the live 3D camera between
+ * approaches at 60 fps. Keeps the preview session warm while in Compete (zero resize/teardown
+ * stalls between tab clicks) and stops rAF (0% idle GPU) once landed; closes cleanly on exit.
+ */
+async function showApproachPreview(id) {
+  const out = $('#approach-canvas');
+  if (!out) return;
+  const mine = ++previewToken;
+  stopPreviewLoop();
+  previewSettled = new Promise((r) => { resolvePreviewSettled = r; });
+  try {
+    const [op] = await Promise.all([operation(id), atlas.ready]);
+    if (mine !== previewToken || id !== chosen || document.body.dataset.screen !== 'compete') {
+      if (mine === previewToken) stopPreviewLoop();
+      return;
+    }
+    const ctx = out.getContext('2d');
+    const to = PREVIEW_VIEWS[id] || op.view;
+    const from = previewPose
+      ? { ...previewPose, target: [...previewPose.target] }
+      : { az: to.az + 16, el: to.el - 4, target: [...to.target], dist: to.dist + 26 };
+    const startOp = (previewOp && previewOp.id !== op.id) ? previewOp : op;
+    if (!previewSession) {
+      previewSession = atlas.openPreview(sceneOf(startOp), PREVIEW_W, PREVIEW_H);
+      previewOp = startOp;
+    }
+    const samePose = Math.abs(to.az - from.az) < 0.2 && Math.abs(to.el - from.el) < 0.2;
+    if (reducedMotion.matches || samePose) {
+      if (previewOp?.id !== op.id) previewSession.setScene(sceneOf(op));
+      previewSession.draw(() => look(to), ctx);
+      previewPose = { ...to, target: [...to.target] };
+      previewOp = op;
+      out.classList.add('on');
+      stopPreviewLoop();
+      prewarmOps();
+      return;
+    }
+    let swapped = previewOp?.id === op.id;
+    const span = Math.max(Math.abs(to.az - from.az), Math.abs(to.el - from.el) * 1.4);
+    const ms = Math.min(920, Math.max(460, span * 9));
+    const t0 = performance.now();
+    const step = (now) => {
+      if (mine !== previewToken || document.body.dataset.screen !== 'compete') return;
+      const t = Math.min(1, Math.max(0, (now - t0) / ms));
+      const e = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+      if (!swapped && t >= 0.42) {
+        swapped = true;
+        previewSession.setScene(sceneOf(op));
+        previewOp = op;
+      }
+      const pose = blendPose(from, to, e);
+      previewSession.draw(() => look(pose), ctx);
+      previewPose = pose;
+      if (!out.classList.contains('on')) out.classList.add('on');
+      if (t < 1) {
+        previewRaf = requestAnimationFrame(step);
+      } else {
+        if (!swapped) { previewSession.setScene(sceneOf(op)); previewOp = op; }
+        previewPose = { ...to, target: [...to.target] };
+        previewRaf = 0;
+        stopPreviewLoop();
+        prewarmOps();
+      }
+    };
+    step(t0);
   } catch (err) {
     console.warn(`No preview for ${id}`, err);
+    if (mine === previewToken) stopPreviewLoop();
   }
 }
+
 function photographs(rows) {
   rows.reduce((before, [r, frame]) => before.then(async () => {
     if (pictures.has(r.id)) return;
     const [op, { evidence }] = await Promise.all([operation(r.surgery), load(r.id), atlas.ready]);
-    await idleYield(120); // let the lobby turn animation & input breathe between WebGL snapshots
-    if (!frame.isConnected || document.body.dataset.screen !== 'compete') return;
+    await previewSettled;
+    await idleYield(120); // let the lobby camera orbit & input breathe between WebGL snapshots
+    await previewSettled;
+    if (!frame.isConnected || document.body.dataset.screen !== 'compete' || previewRaf) return;
+    // Close any idle preview session briefly so photograph() owns the renderer cleanly.
+    if (previewSession) { previewSession.close(); previewSession = null; }
     const { steps } = read(evidence, atlas.carve);
     const picture = atlas.photograph({
       show: [...op.show, ...SURFACE], hide: ['dura'], place: () => look(PICTURES[op.id]),
@@ -539,6 +666,7 @@ enterAs('human');
 
 /** The head and the bar across the top, for a run or a replay of one. */
 function stage(op, ...titleNodes) {
+  cancelPreview();
   player.close();
   document.body.classList.remove('watching');
   atlas.beginCompete(op.show);

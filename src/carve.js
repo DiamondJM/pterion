@@ -227,12 +227,34 @@ export class CarveVolume {
   }
 
   clear(renderer) {
-    this.data.fill(0);
+    const props = renderer.properties.get(this.texture);
+    const hasTex = !!(props && props.__webglTexture && this.texture.version === props.__version);
+    if (hasTex && this.active && !this.bounds.isEmpty()) {
+      const lo = this.bounds.min, hi = this.bounds.max;
+      const b = {
+        x0: Math.max(0, Math.floor((lo.x - this.min.x) / VOXEL) - 2),
+        y0: Math.max(0, Math.floor((lo.y - this.min.y) / VOXEL) - 2),
+        z0: Math.max(0, Math.floor((lo.z - this.min.z) / VOXEL) - 2),
+        x1: Math.min(this.nx - 1, Math.ceil((hi.x - this.min.x) / VOXEL) + 2),
+        y1: Math.min(this.ny - 1, Math.ceil((hi.y - this.min.y) / VOXEL) + 2),
+        z1: Math.min(this.nz - 1, Math.ceil((hi.z - this.min.z) / VOXEL) + 2),
+      };
+      const w = b.x1 - b.x0 + 1, sl = this.nx * this.ny;
+      for (let z = b.z0; z <= b.z1; z++) {
+        for (let y = b.y0; y <= b.y1; y++) {
+          const i = b.x0 + y * this.nx + z * sl;
+          this.data.fill(0, i, i + w);
+        }
+      }
+      this.upload(renderer, b);
+    } else if (this.active || !hasTex) {
+      this.data.fill(0);
+      this.texture.needsUpdate = true;
+      renderer.initTexture(this.texture);
+    }
     this.active = false;
     this.bounds.makeEmpty();
     this.on.value = 0;
-    this.texture.needsUpdate = true;
-    renderer.initTexture(this.texture);
   }
 
   // ---- keeping cuts between visits: only the part of the volume that has been cut is stored
