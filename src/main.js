@@ -98,6 +98,7 @@ function noteInteractiveMove() {
 const state = {
   hovered: null,
   selected: null,
+  isolated: null,  // { part, on: boolean[], layers: object } while Isolate is toggled on
   undo: [],
   layers: { bone: true, vessels: true, brain: true, ventricles: true, dura: true, nerves: true },
   boneOpacity: 1,
@@ -836,11 +837,35 @@ function setHovered(p) {
 }
 
 function syncInfoCard() {
-  const showSel = !$('#info-body').hidden;
-  const showTools = state.tool === 'burr' || (state.tool === 'craniotome' && !state.compete);
-  const opts = $('#tool-options');
-  if (opts) opts.hidden = !showTools;
-  $('#info').hidden = !showSel && !showTools;
+  $('#info').hidden = $('#info-body').hidden;
+}
+
+function syncIsolateUI() {
+  const btn = $('#btn-isolate');
+  if (!btn) return;
+  const active = !!state.isolated && state.isolated.part === state.selected;
+  btn.setAttribute('aria-pressed', String(active));
+  btn.classList.toggle('is-active', active);
+  btn.title = active ? 'Restore structures hidden by Isolate' : 'Hide everything else';
+}
+
+function toggleIsolate(part = state.selected) {
+  if (!part || state.compete) return;
+  if (state.isolated && state.isolated.part === part) {
+    const { on, layers } = state.isolated;
+    for (let i = 0; i < parts.length; i++) parts[i].on = on[i];
+    Object.assign(state.layers, layers);
+    state.isolated = null;
+    refreshVisibility();
+    syncIsolateUI();
+    return;
+  }
+  const snapshot = state.isolated || { on: parts.map((q) => q.on), layers: { ...state.layers } };
+  state.isolated = { part, on: snapshot.on, layers: snapshot.layers };
+  for (const q of parts) q.on = q === part;
+  state.layers[LAYER_OF[part.kind]] = true;
+  refreshVisibility();
+  syncIsolateUI();
 }
 
 function setSelected(p, { reveal = false } = {}) {
@@ -860,16 +885,19 @@ function setSelected(p, { reveal = false } = {}) {
       p.row.scrollIntoView({ block: 'nearest' });
     }
   }
+  syncIsolateUI();
 }
 
 function removeParts(list) {
   const changed = list.filter((p) => p.on && !(state.compete && p.kind === 'bone')); // in a run, bone goes only by the tools
   if (!changed.length) return;
+  if (state.isolated && changed.includes(state.isolated.part)) state.isolated = null;
   for (const p of changed) p.on = false;
   state.undo.push(changed);
   if (state.selected && !state.selected.on) setSelected(null);
   $('#btn-undo').disabled = false;
   refreshVisibility();
+  syncIsolateUI();
 }
 
 // Bone cuts are kept in the browser (IndexedDB) so they are still there after a reload. Only
@@ -937,11 +965,13 @@ function undoRemove() {
 
 function restoreAll() {
   if (state.compete) return;
+  state.isolated = null;
   for (const p of parts) p.on = startsOn(p);
   state.undo.length = 0;
   $('#btn-undo').disabled = true;
   if (carve) { carve.clear(renderer); torn.clear(renderer); syncCarve(); saveCuts(); bonePutBack('all'); }
   refreshVisibility();
+  syncIsolateUI();
 }
 
 /** Put back all bone taken with the craniotome and burr, and close the dura. */
@@ -1834,6 +1864,8 @@ function syncToolUI() {
   $('#burr-size-out').textContent = `${(state.burrRadius * 2).toFixed(0)} mm`;
   const advRow = $('#tool-advanced-row');
   if (advRow) advRow.hidden = state.tool !== 'craniotome';
+  const opts = $('#tool-options');
+  if (opts) opts.hidden = !(state.tool === 'burr' || (state.tool === 'craniotome' && !state.compete));
   $('#tool-advanced').checked = state.advanced;
   const hint = $('#tool-hint'), help = $('#tool-help');
   if (help) {
@@ -2051,6 +2083,7 @@ function endStroke() {
  */
 function beginCompete(show = []) {
   state.compete = state.locked = false;
+  state.isolated = null;
   endStroke();
   setSection(false);
   setTool('pointer');
@@ -2823,10 +2856,7 @@ function updateOrient() {
 // ---------------------------------------------------------------- buttons, keyboard
 
 $('#btn-remove').addEventListener('click', () => state.selected && removeParts([state.selected]));
-$('#btn-isolate').addEventListener('click', () => {
-  const keep = state.selected;
-  if (keep) removeParts(parts.filter((p) => p !== keep && p.shown));
-});
+$('#btn-isolate').addEventListener('click', () => toggleIsolate());
 $('#btn-deselect').addEventListener('click', () => setSelected(null));
 $('#btn-undo').addEventListener('click', undoRemove);
 $('#carve-reset').addEventListener('click', restoreBone);

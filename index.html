@@ -246,6 +246,17 @@
         <button type="button" data-v="craniotome" title="Craniotome: drag on exposed bone to cut a flap (K)">Craniotome</button>
         <button type="button" data-v="burr" title="Burr: press and drag on bone to drill it away (B)">Burr</button>
       </div>
+      <div class="topbar-tool-mod" id="tool-options" hidden>
+        <label class="topbar-mod-check" id="tool-advanced-row" hidden title="The craniotome starts at a burr hole, an earlier cut or a natural bone edge and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
+          <input type="checkbox" id="tool-advanced">
+          <span>Advanced<span class="mod-label-full"> craniotome</span></span>
+        </label>
+        <div class="topbar-mod-slider" id="burr-size-row" hidden>
+          <span class="topbar-mod-label">Burr<span class="mod-label-full"> size</span></span>
+          <input type="range" id="burr-size" min="2" max="16" step="1" value="6" aria-label="Burr size">
+          <output id="burr-size-out">6 mm</output>
+        </div>
+      </div>
     </div>
 
     <div class="topbar-right">
@@ -388,18 +399,7 @@
             </div>
             <div class="btn-row">
               <button id="btn-remove" class="btn primary sm" type="button" title="Remove the selected structure (Delete)">Remove</button>
-              <button id="btn-isolate" class="btn sm" type="button" title="Hide everything else">Isolate</button>
-            </div>
-          </div>
-
-          <div class="tools" id="tool-options" hidden>
-            <label class="check" id="tool-advanced-row" hidden title="The craniotome starts at a burr hole, an earlier cut or a natural bone edge and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
-              <input type="checkbox" id="tool-advanced"> Advanced craniotome
-            </label>
-            <div class="field slider-row" id="burr-size-row" hidden>
-              <span class="dim">Burr size</span>
-              <input type="range" id="burr-size" min="2" max="16" step="1" value="6">
-              <output id="burr-size-out">6 mm</output>
+              <button id="btn-isolate" class="btn sm" type="button" aria-pressed="false" title="Hide everything else">Isolate</button>
             </div>
           </div>
         </div>
