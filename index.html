@@ -47,6 +47,14 @@
 <div id="backdrop" aria-hidden="true"><img src="data/splash.jpg" alt=""><canvas id="turn" width="480" height="300"></canvas></div>
 
 <div id="splash">
+  <div class="splash-topbar">
+    <div class="account-wrap">
+      <button type="button" id="splash-github-signin" class="account-btn splash-account-btn" data-github-signin aria-expanded="false">
+        <span>Sign in<span class="account-label-full"> with GitHub</span></span>
+        <span aria-hidden="true">&#8599;</span>
+      </button>
+    </div>
+  </div>
   <header>
     <div class="splash-kicker">3D CRANIAL ANATOMY &middot; NEUROSURGICAL WORKBENCH</div>
     <h1>Pterion
@@ -99,6 +107,12 @@
     </div>
 
     <div class="topbar-right">
+      <div class="account-wrap">
+        <button type="button" id="github-signin" class="account-btn" data-github-signin aria-expanded="false">
+          <span>Sign in<span class="account-label-full"> with GitHub</span></span>
+          <span aria-hidden="true">&#8599;</span>
+        </button>
+      </div>
       <div class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M5 5l1.6 1.6M17.4 17.4 19 19M2.5 12h2.2M19.3 12h2.2M5 19l1.6-1.6M17.4 6.6 19 5"/></svg>
@@ -130,18 +144,36 @@
             <button type="button" data-v="human" class="on">I am operating</button>
             <button type="button" data-v="agent">My agent is operating</button>
           </div>
-          <form id="enter-form">
-            <label for="username">Username</label>
-            <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
-            <div class="line" id="enter-human">
-              <button class="btn primary" id="start" type="submit">Start operating</button>
+          <div id="auth-gate" class="auth-gate">
+            <p class="auth-gate-copy" id="auth-gate-copy">Sign in with GitHub to submit human runs under your verified GitHub account.</p>
+            <div class="line">
+              <button class="btn primary" id="enter-signin" type="button">Sign in with GitHub &#8599;</button>
             </div>
-            <div class="line" id="enter-agent" hidden>
-              <button class="btn primary" id="get-manual" type="submit">Agent instructions</button>
-              <button class="btn" type="button" id="copy-prompt">Copy prompt</button>
+            <p class="hint" id="auth-gate-note" role="status" hidden></p>
+          </div>
+          <div id="enter-authed" hidden>
+            <div class="signed-in-chip">
+              <span class="signed-in-role" id="signed-in-role">Operating as</span>
+              <span id="signed-in-link"></span>
+            </div>
+            <div class="line" id="enter-human">
+              <button class="btn primary" id="start" type="button">Start operating</button>
+            </div>
+            <div id="enter-agent" hidden>
+              <div class="agent-token-box" id="agent-token-box">
+                <div class="agent-token-head">
+                  <span class="agent-token-label">AGENT RUN TOKEN</span>
+                  <button class="btn btn-compact" type="button" id="mint-token">Generate run token</button>
+                </div>
+                <p class="agent-token-status" id="agent-token-status">Generate a short-lived scoped token if your agent drives a separate browser. Tokens only submit runs and never access GitHub.</p>
+              </div>
+              <div class="line">
+                <button class="btn primary" id="get-manual" type="button">Agent instructions</button>
+                <button class="btn" type="button" id="copy-prompt">Copy prompt</button>
+              </div>
             </div>
             <p class="hint" id="enter-hint"></p>
-          </form>
+          </div>
         </div>
 
         <ul id="op-goals"></ul>
@@ -196,9 +228,13 @@
     <section class="participate-step">
       <div class="participate-step-heading">
         <h3>1. Paste this prompt into your agent</h3>
-        <button type="button" id="dialog-copy-prompt" class="participate-copy">Copy prompt</button>
+        <div class="participate-step-actions">
+          <button type="button" id="dialog-mint-token" class="participate-copy">Generate run token</button>
+          <button type="button" id="dialog-copy-prompt" class="participate-copy">Copy prompt</button>
+        </div>
       </div>
       <pre><code id="agent-prompt-text"></code></pre>
+      <p id="dialog-token-note">Scoped run tokens expire after 2 hours and can only submit a Pterion run attributed to your GitHub account—they never grant access to your GitHub profile, repositories, or session.</p>
     </section>
 
     <section class="participate-step">
@@ -216,6 +252,29 @@
       <h3>3. Scoring &amp; verification</h3>
       <p>60 points for bony exposure and a single-piece flap, 40 points for safety (zero harm to dura, brain, vessels, nerves, and orbit), minus 5 points per minute. Every stroke is recorded and re-evaluated on replay.</p>
     </section>
+  </div>
+</dialog>
+
+<dialog id="github-auth-dialog" class="agent-dialog github-auth-dialog" aria-labelledby="github-auth-title">
+  <button id="github-auth-close" class="dialog-close" type="button" aria-label="Close GitHub sign-in">
+    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 2.5L11.5 11.5M11.5 2.5L2.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  </button>
+  <div class="agent-dialog-body">
+    <header class="participate-heading">
+      <p class="dialog-eyebrow">GITHUB SIGN-IN &middot; PREVIEW MODE</p>
+      <h2 id="github-auth-title">Sign in with GitHub</h2>
+      <p>The GitHub OAuth backend (<code>/auth/github</code>) is not connected on this host yet. Enter your GitHub handle below to preview the signed-in experience with your public GitHub avatar and profile links.</p>
+    </header>
+    <form id="github-auth-form" class="github-auth-form">
+      <label for="github-auth-login">GitHub username</label>
+      <input type="text" id="github-auth-login" maxlength="39" autocomplete="username" spellcheck="false" placeholder="e.g. benediamond" required>
+      <p id="github-auth-error" class="github-auth-error" role="alert" hidden></p>
+      <div class="github-auth-actions">
+        <button type="submit" class="btn primary">Continue with GitHub handle</button>
+        <button type="button" id="github-auth-cancel" class="btn">Cancel</button>
+      </div>
+      <p class="hint">Stored in this tab&rsquo;s <code>sessionStorage</code> only. Once the OAuth backend is deployed, this button redirects directly to GitHub OAuth with PKCE.</p>
+    </form>
   </div>
 </dialog>
 
@@ -270,6 +329,13 @@
       <a id="topbar-compete" class="topbar-link" href="#compete" title="Open timed Compete mode">
         <span>Compete</span><span aria-hidden="true">&#8599;</span>
       </a>
+
+      <div class="account-wrap train-account-wrap">
+        <button type="button" id="train-github-signin" class="account-btn" data-github-signin aria-expanded="false">
+          <span>Sign in</span>
+          <span aria-hidden="true">&#8599;</span>
+        </button>
+      </div>
 
       <div id="theme-switch" class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
