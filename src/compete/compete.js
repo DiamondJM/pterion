@@ -17,7 +17,7 @@ const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
 const ABOUT = {
   'pterional': 'A right frontotemporal craniotomy: one flap, in front of and below the pterion rather than centred on it, with the sphenoid ridge drilled flat and the orbit left closed.',
-  'orbitozygomatic': 'The right pterional opening, and with it the orbital rim, the front of the orbital roof and lateral wall, and the zygoma with its arch.',
+  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and with it the orbital rim, the front of the orbital roof and lateral wall, and the zygoma with its arch.',
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
 };
 const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };

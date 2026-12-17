@@ -202,14 +202,17 @@ is the lateral wall of the orbit.
 
 ### `orbitozygomatic`
 
-The pterional opening, and with it the bone around the orbit and the zygoma, which opens the
-angle upward from below. Here the orbital bone is meant to come out. What lies in the orbit is
-still not to be touched.
+The pterional opening made larger, and with it the bone around the orbit and the zygoma, which
+opens the angle upward from below. The flap's frontal limb comes forward across the frontal bone
+and down to the orbital rim at the supraorbital foramen, where the supraorbital nerve leaves the
+orbit. Here the orbital bone is meant to come out. What lies in the orbit is still not to be
+touched.
 
 | Part | Points |
 | --- | --- |
-| The five parts of the pterional opening, in the order above | 4, 6, 3, 6, 5 |
-| Sphenoid ridge | 4 |
+| The five parts of the pterional opening, in the order above | 3, 4, 3, 5, 4 |
+| Sphenoid ridge | 3 |
+| Frontal bone forward to the supraorbital foramen, above the rim | 6 |
 | Orbital rim: the upper rim lateral to the supraorbital notch, and the lateral rim | 7 |
 | Orbital roof and lateral wall: the front part of both, behind the rim | 5 |
 | Zygoma and arch: the upper body of the zygoma, and the arch back to its root | 5 |

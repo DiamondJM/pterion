@@ -119,12 +119,22 @@ def pterional(H):
 
 
 def orbitozygomatic(H):
-    zones, masks = pterional_zones(H, (4, 6, 3, 6, 5, 4))
+    zones, masks = pterional_zones(H, (3, 4, 3, 5, 4, 3))
     L, x, y, z = H.L, H.x, H.y, H.z
     frontal, zyg, sph, temp = (H.bone(n) for n in ('Frontal bone', 'Right zygomatic bone', 'Sphenoid bone', 'Right temporal bone'))
     orbit = H.cells(L['orbit'])
     by_orbit = dilate(orbit, 9)          # bone within 7 mm of the orbital cavity
     notch = -25.0                        # the supraorbital notch: the rim is cut lateral to it
+    # The flap is larger than a pterional one: its frontal limb comes forward across the frontal
+    # bone and down to the rim at the supraorbital foramen, where the supraorbital nerve leaves
+    # the orbit (its lowest point in the atlas). Above the rim the medial edge leans out a little,
+    # and the flap is as high as the pterional outline. What the pterional zones already have
+    # stays theirs.
+    nerve, _ = H.atlas.named('Right supra-orbital nerve')
+    fx, fy = nerve[np.argmin(nerve[:, 1])][:2]
+    taken = np.logical_or.reduce(masks)
+    top = L['pterion'][1] + max(v for _, v in E.OUTLINE)
+    medial = frontal & ~taken & ~by_orbit & (x < fx - 0.25 * np.clip(y - fy, 0, None)) & (y > fy - 2) & (y < top) & (z > L['pterion'][2] + 8)
     # The rim: frontal bone over the front of the orbit, and the frontal process of the zygoma.
     rim = (frontal & by_orbit & (x < notch) & (z > 62) & (y > -2)) | (zyg & (y > -18) & (y < 8))
     # The roof and lateral wall behind the rim, as far back as the two osteotomies meet.
@@ -134,6 +144,7 @@ def orbitozygomatic(H):
     body = zyg & ~rim & ~walls & (y > -38 + 0.45 * np.clip(z - 50, 0, 30))
     arch = temp & (x < -55) & (y < -18) & (y > -36) & (z > 16)
     extra = [
+        (zone('medial_frontal', 'Frontal bone to the supraorbital foramen', 6, 0.65, None, 'forward across the frontal bone and down to the rim at the supraorbital foramen'), medial),
         (zone('rim', 'Orbital rim', 7, 0.65, None, 'the superior rim lateral to the supraorbital notch, and the lateral rim'), rim),
         (zone('walls', 'Orbital roof and lateral wall', 5, 0.55, None, 'the front part of both, behind the rim'), walls),
         (zone('zygoma', 'Zygoma and arch', 5, 0.60, None, 'the upper body of the zygoma and the arch, back to its root'), body | arch),
@@ -141,7 +152,7 @@ def orbitozygomatic(H):
     for q, m in extra:
         zones.append(q); masks.append(m)
     allowed = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone', 'Right zygomatic bone')
-    near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(rim | walls | body | arch, 8)
+    near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(medial | rim | walls | body | arch, 8)
     return dict(title='Orbitozygomatic', side='right', flap=dict(points=5, full_cm3=6.0),
                 view=dict(az=58, el=10, target=[-30, 0, 35], dist=470), show=[],
                 retract=['Sphenoid bone', 'Right zygomatic bone'], zones=zones, masks=masks, allowed=allowed & near & (x < -12), guards=[])

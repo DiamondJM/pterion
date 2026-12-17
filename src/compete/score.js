@@ -13,7 +13,8 @@
 // 4: scored as under 3, but runs are recorded with their movement; the boards start empty (2026-12-16)
 // 5: the score is health (50, drained by harm and time) plus progress (up to 50) (2026-12-16). Dura that is hidden is no longer let off
 //    over the sphenoid and zygoma; the one run listed by then had not used that, so still rule 5.
-export const RULES = 5;
+// 6: the orbitozygomatic flap reaches forward across the frontal bone to the supraorbital foramen (2026-12-16)
+export const RULES = 6;
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
 export const HEALTH = 50;     // what the health bar starts at: a point of harm takes one off it
