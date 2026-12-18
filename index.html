@@ -98,6 +98,7 @@
     </div>
 
     <div class="topbar-right">
+      <div class="account-slot" id="account-slot" hidden></div>
       <div class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M5 5l1.6 1.6M17.4 17.4 19 19M2.5 12h2.2M19.3 12h2.2M5 19l1.6-1.6M17.4 6.6 19 5"/></svg>
@@ -111,7 +112,7 @@
     </div>
   </header>
 
-  <div class="lobby-main">
+  <div class="lobby-main" id="lobby-home">
     <div class="lobby-head">
       <p class="eyebrow">TIMED SURGICAL CHALLENGES</p>
       <h1>Compete</h1>
@@ -149,6 +150,7 @@
           <form id="enter-form">
             <label for="username">Username</label>
             <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
+            <div class="signed-as" id="signed-as" hidden></div>
             <div class="line" id="enter-human">
               <button class="btn" id="dry-run" type="button" title="Timed practice run with full local scoring; never sent to the leaderboard">Dry run</button>
               <button class="btn primary" id="start" type="submit">Start operating</button>
@@ -158,6 +160,7 @@
               <button class="btn" type="button" id="copy-prompt">Copy prompt</button>
             </div>
             <p class="hint" id="enter-hint"></p>
+            <p class="hint account-hint" id="account-hint" hidden>Want a <span class="tick-inline" aria-label="check mark">✓</span> by your name? <button type="button" class="linkish" id="account-hint-in">Sign in or create an account</button>, with Google or your email. Nobody else can then use your username.</p>
           </form>
         </div>
 
@@ -193,7 +196,78 @@
       </section>
     </div>
   </div>
+  <div class="lobby-main" id="me-page" hidden>
+    <div class="lobby-head me-head">
+      <div>
+        <p class="eyebrow">MY ACCOUNT</p>
+        <h1 id="me-name"></h1>
+        <p class="lobby-deck" id="me-about"></p>
+      </div>
+      <div class="me-actions">
+        <button class="btn" type="button" id="me-rename">Change username</button>
+        <button class="btn" type="button" id="me-manage">Email and sign-in</button>
+        <button class="btn" type="button" id="me-signout">Sign out</button>
+      </div>
+    </div>
+
+    <div class="me-bar">
+      <div id="me-ops" class="ops" role="tablist" aria-label="Operation"></div>
+      <div class="seg" id="me-who">
+        <button type="button" data-v="human" class="on">You</button>
+        <button type="button" data-v="agent">Your agents</button>
+      </div>
+    </div>
+
+    <p class="hint me-status" id="me-status" hidden></p>
+    <div class="me-tiles" id="me-tiles"></div>
+
+    <section class="me-card">
+      <div class="me-card-head"><h2>Score over time</h2><span class="hint" id="me-chart-note"></span></div>
+      <div id="me-chart" class="me-chart"></div>
+    </section>
+
+    <div class="me-columns">
+      <section class="me-card">
+        <div class="me-card-head"><h2>Top runs</h2></div>
+        <div id="me-top" class="me-table"></div>
+      </section>
+      <section class="me-card">
+        <div class="me-card-head"><h2>Recent runs</h2></div>
+        <div id="me-recent" class="me-table"></div>
+      </section>
+    </div>
+
+    <section class="me-card" id="me-agent">
+      <div class="me-card-head"><h2>Agent key</h2></div>
+      <p>An agent given this key hands in its runs under your account, as "agent of" you with the check mark. Copy prompt in the lobby puts it in the prompt for you. Making a new key stops the old one working.</p>
+      <div class="me-key-row">
+        <code id="me-key" class="me-key">No key yet</code>
+        <button class="btn" type="button" id="me-key-new">Make a key</button>
+        <button class="btn" type="button" id="me-key-copy" hidden>Copy</button>
+      </div>
+    </section>
+
+    <details class="fine me-danger">
+      <summary>Delete account</summary>
+      <p>Deleting your account frees your username and signs you out of Clerk for good. Your runs stay on the leaderboards under the name, without the check mark, and anyone may then use that name.</p>
+      <button class="btn danger" type="button" id="me-forget">Delete my account</button>
+    </details>
+  </div>
 </div>
+
+<dialog id="name-dialog" class="agent-dialog name-dialog" aria-labelledby="name-dialog-title">
+  <form method="dialog" class="agent-dialog-body" id="name-form">
+    <p class="dialog-eyebrow">YOUR ACCOUNT</p>
+    <h2 id="name-dialog-title">Choose your username</h2>
+    <p id="name-dialog-text">It is shown on the leaderboards with a check mark, and nobody else can use it. You can change it later.</p>
+    <input type="text" id="name-input" maxlength="32" minlength="2" autocomplete="nickname" spellcheck="false" required>
+    <p class="hint name-error" id="name-error" role="alert"></p>
+    <div class="line">
+      <button class="btn" type="button" id="name-cancel">Not now</button>
+      <button class="btn primary" type="submit" id="name-save">Save</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-dialog-title">
   <button id="agent-dialog-close" class="dialog-close" type="button" aria-label="Close agent instructions">

@@ -1,24 +1,51 @@
 // The score service: a Cloudflare Worker with a D1 database (schema.sql), bound as DB.
 //
-//   GET  /runs?surgery=pterional&player=both&rules=2   { runs: [...] }, best first, at most 100
-//   GET  /runs/<id>                                    { run, evidence }: one run with its recording
-//   POST /runs                                         one run, as src/compete/store.js sends it
+//   GET    /runs?surgery=pterional&player=both&rules=2   { runs: [...] }, best first, at most 100
+//   GET    /runs/<id>                                    { run, evidence }: one run with its recording
+//   POST   /runs                                         one run, as src/compete/store.js sends it
+//   GET    /name?username=…                              { account }: whether an account holds that name
+//
+// Accounts. Signing in is Clerk's (src/compete/account.js); the browser sends Clerk's session
+// token as "Authorization: Bearer …" and it is checked here against Clerk's public keys. The
+// username belongs to this database, not to Clerk.
+//
+//   GET    /me                                           { username, key, since }; username is null until chosen
+//   PUT    /me          { username }                     choose or change it
+//   DELETE /me                                           forget the account; its runs stay, without the check mark
+//   GET    /me/runs                                      { runs }: every run of the account and its agents
+//   POST   /me/key                                       { key }: a new agent key, replacing the last one
+//   GET    /key         (Authorization: Agent …)         { username }: whose agent key it is
+//
+// A run handed in while signed in, or by an agent with its person's key, is tied to the account,
+// and shows with a check mark under the account's name. Nobody else can hand in a run under a
+// name an account holds.
 //
 // The browser works out the score, so a run is only as honest as whoever sent it. The service
 // refuses what cannot be a run, limits how many one address can send, and keeps the evidence
 // with each, so that a doubtful score can be checked and hidden.
+//
+// Settings (Variables and secrets): SALT, any long random text; CLERK_ISSUER, the address of
+// the Clerk instance's Frontend API, such as https://clerk.pterion.online (several may be given,
+// separated by commas, to let a development instance in too).
 
 const SURGERIES = ['pterional', 'orbitozygomatic', 'far-lateral'];
 const PLAYERS = ['human', 'agent'];
 const OUTCOMES = ['completed', 'critical'];
 const ORIGINS = ['https://pterion.online', 'https://www.pterion.online'];
+const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const PER_HOUR = 30;              // runs from one address
 const MAX_BODY = 1_900_000;       // bytes; D1 takes at most 2 MB in a row
 
-const COLUMNS = 'id, at, rules, surgery, player, username, model, outcome, score, health, seconds';
+// A run as the boards show it: under the account's present name when it has one.
+const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, COALESCE(u.username, r.username) AS username, r.model,
+  r.outcome, r.score, r.health, r.seconds, u.id IS NOT NULL AS verified`;
+const JOINED = 'runs r LEFT JOIN users u ON u.id = r.account';
 
 const reply = (value, status, headers) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
-class Refusal extends Error {}
+class Refusal extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+const known = (origin) => ORIGINS.includes(origin) || LOCAL.test(origin);
 
 /** One line of ordinary text: no control or direction-changing characters. */
 function line(v, what, max) {
@@ -34,6 +61,89 @@ function one(v, what, of) {
   if (!of.includes(v)) throw new Refusal(`${what} has to be one of ${of.join(', ')}`);
   return v;
 }
+/** What makes two usernames the same: case, width and accents of the same letter do not count. */
+const handle = (name) => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
+
+async function json(request) {
+  const body = await request.text();
+  if (body.length > MAX_BODY) throw new Refusal('the request is too large');
+  try {
+    const b = JSON.parse(body);
+    if (b && typeof b === 'object') return b;
+  } catch { /* below */ }
+  throw new Refusal('not JSON');
+}
+
+// ---------------------------------------------------------------- who is asking
+
+const bytes = (s) => new TextEncoder().encode(s);
+const unbase64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+const hex = (buf) => [...new Uint8Array(buf)].map((v) => v.toString(16).padStart(2, '0')).join('');
+const sha256 = async (s) => hex(await crypto.subtle.digest('SHA-256', bytes(s)));
+
+/** Clerk's public keys, by instance, fetched again at most once a minute when a new one turns up. */
+const keyrings = new Map();
+async function publicKey(issuer, kid) {
+  let ring = keyrings.get(issuer);
+  if (!ring || (!ring.keys.has(kid) && Date.now() - ring.at > 60_000) || Date.now() - ring.at > 86_400_000) {
+    const res = await fetch(`${issuer}/.well-known/jwks.json`);
+    if (!res.ok) throw new Error(`Clerk's keys could not be fetched (${res.status})`);
+    const keys = new Map();
+    for (const k of (await res.json()).keys || []) {
+      if (k.kty !== 'RSA' || !k.kid) continue;
+      keys.set(k.kid, await crypto.subtle.importKey('jwk', { kty: k.kty, n: k.n, e: k.e }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']));
+    }
+    keyrings.set(issuer, ring = { keys, at: Date.now() });
+  }
+  return ring.keys.get(kid);
+}
+
+/** The Clerk user id a session token stands for, or a refusal. */
+async function signedIn(token, env) {
+  const parts = token.split('.');
+  const refuse = () => new Refusal('the sign-in has expired: sign in again', 401);
+  if (parts.length !== 3) throw refuse();
+  let head, claims;
+  try {
+    head = JSON.parse(new TextDecoder().decode(unbase64url(parts[0])));
+    claims = JSON.parse(new TextDecoder().decode(unbase64url(parts[1])));
+  } catch { throw refuse(); }
+  const issuers = String(env.CLERK_ISSUER || '').split(/[\s,]+/).filter(Boolean).map((s) => s.replace(/\/$/, ''));
+  if (!issuers.length) throw new Refusal('accounts are not set up on this service', 501);
+  const now = Date.now() / 1000;
+  if (head.alg !== 'RS256' || !issuers.includes(claims.iss) || typeof claims.sub !== 'string' || !claims.sub
+    || !(claims.exp > now - 10) || (claims.nbf && claims.nbf > now + 10) || (claims.azp && !known(claims.azp))) throw refuse();
+  const key = await publicKey(claims.iss, head.kid);
+  if (!key || !await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, unbase64url(parts[2]), bytes(`${parts[0]}.${parts[1]}`))) throw refuse();
+  return claims.sub;
+}
+
+/**
+ * Who sent the request: { id } for a signed-in person, { id, agent: true } for an agent with its
+ * person's key, or null. The row in users comes with it when there is one.
+ */
+async function caller(request, env) {
+  const [kind, value] = (request.headers.get('Authorization') || '').split(/\s+/);
+  if (!value) return null;
+  if (kind === 'Bearer') {
+    const id = await signedIn(value, env);
+    const { results } = await env.DB.prepare('SELECT id, username, agent_key, at FROM users WHERE id = ?1').bind(id).all();
+    return { id, user: results[0] || null };
+  }
+  if (kind === 'Agent') {
+    const { results } = await env.DB.prepare('SELECT id, username FROM users WHERE agent_key = ?1').bind(await sha256(value)).all();
+    if (!results.length) throw new Refusal('that agent key is not, or is no longer, any account\'s: ask your person for theirs', 401);
+    return { id: results[0].id, user: results[0], agent: true };
+  }
+  throw new Refusal('unknown authorization', 401);
+}
+
+async function holder(name, env) {
+  const { results } = await env.DB.prepare('SELECT id FROM users WHERE handle = ?1').bind(handle(name)).all();
+  return results[0] ? results[0].id : null;
+}
+
+// ---------------------------------------------------------------- runs
 
 async function list(url, env) {
   const q = url.searchParams;
@@ -41,79 +151,150 @@ async function list(url, env) {
   const player = one(q.get('player') || 'both', 'player', ['both', ...PLAYERS]);
   const rules = number(Number(q.get('rules')), 'rules', 1, 1000);
   const { results } = await env.DB.prepare(
-    `SELECT ${COLUMNS} FROM runs
-     WHERE surgery = ?1 AND rules = ?2 AND hidden = 0 AND (?3 = 'both' OR player = ?3)
-     ORDER BY score DESC, outcome <> 'completed', seconds LIMIT 100`,
+    `SELECT ${COLUMNS} FROM ${JOINED}
+     WHERE r.surgery = ?1 AND r.rules = ?2 AND r.hidden = 0 AND (?3 = 'both' OR r.player = ?3)
+     ORDER BY r.score DESC, r.outcome <> 'completed', r.seconds LIMIT 100`,
   ).bind(surgery, rules, player).all();
-  return { runs: results };
+  return { runs: results.map(flags) };
 }
+const flags = (r) => ({ ...r, verified: !!r.verified });
 
 async function single(id, env) {
   const { results } = await env.DB.prepare(
-    `SELECT ${COLUMNS}, data FROM runs JOIN evidence ON run = id WHERE id = ?1 AND hidden = 0`,
+    `SELECT ${COLUMNS}, e.data FROM ${JOINED} JOIN evidence e ON e.run = r.id WHERE r.id = ?1 AND r.hidden = 0`,
   ).bind(id).all();
   if (!results.length) return null;
   const { data, ...run } = results[0];
-  return { run, evidence: data };
+  return { run: flags(run), evidence: data };
 }
 
 async function add(request, env) {
-  const body = await request.text();
-  if (body.length > MAX_BODY) throw new Refusal('the run is too large');
-  let b;
-  try { b = JSON.parse(body); } catch { throw new Refusal('not JSON'); }
-  if (!b || typeof b !== 'object') throw new Refusal('not a run');
+  const who = await caller(request, env);
+  const b = await json(request);
   const player = one(b.player, 'player', PLAYERS), outcome = one(b.outcome, 'outcome', OUTCOMES);
+  if (who && !who.user) throw new Refusal('choose a username for your account first', 409);
+  if (who && who.agent && player !== 'agent') throw new Refusal('an agent key hands in agent runs only', 403);
   const run = {
     id: crypto.randomUUID(), at: new Date().toISOString(), rules: number(b.rules, 'rules', 1, 1000),
     surgery: one(b.surgery, 'surgery', SURGERIES), player,
-    username: line(b.username, 'username', 32), model: player === 'agent' ? line(b.model, 'model', 60) : null, outcome,
+    username: who ? who.user.username : line(b.username, 'username', 32), model: player === 'agent' ? line(b.model, 'model', 60) : null, outcome,
     score: outcome === 'completed' ? number(b.score, 'score', 0, 100) : 0,
     health: number(b.health, 'health', 0, 100), seconds: Math.round(number(b.seconds, 'seconds', 1, 3700)),
   };
   if (typeof b.evidence !== 'string' || !/^[A-Za-z0-9+/]+=*$/.test(b.evidence)) throw new Refusal('the evidence is missing');
+  if (!who && await holder(run.username, env)) throw new Refusal(`the username ${run.username} belongs to an account: sign in to use it`, 409);
 
   // Slow down floods without keeping addresses: only a hash, and only for an hour.
   const now = Date.now();
-  const bytes = new TextEncoder().encode(`${env.SALT || 'pterion'} ${request.headers.get('CF-Connecting-IP') || ''}`);
-  const who = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].slice(0, 12).map((v) => v.toString(16).padStart(2, '0')).join('');
+  const from = (await sha256(`${env.SALT || 'pterion'} ${request.headers.get('CF-Connecting-IP') || ''}`)).slice(0, 24);
   await env.DB.prepare('DELETE FROM recent WHERE at < ?1').bind(now - 3_600_000).run();
-  const { results } = await env.DB.prepare('SELECT COUNT(*) AS n FROM recent WHERE who = ?1').bind(who).all();
+  const { results } = await env.DB.prepare('SELECT COUNT(*) AS n FROM recent WHERE who = ?1').bind(from).all();
   if (results[0].n >= PER_HOUR) return { status: 429, value: { error: 'too many runs from here in the last hour' } };
 
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO recent (who, at) VALUES (?1, ?2)').bind(who, now),
+    env.DB.prepare('INSERT INTO recent (who, at) VALUES (?1, ?2)').bind(from, now),
     env.DB.prepare(
-      `INSERT INTO runs (id, at, rules, surgery, player, username, model, outcome, score, health, seconds)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
-    ).bind(run.id, run.at, run.rules, run.surgery, run.player, run.username, run.model, run.outcome, run.score, run.health, run.seconds),
+      `INSERT INTO runs (id, at, rules, surgery, player, username, model, outcome, score, health, seconds, account)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+    ).bind(run.id, run.at, run.rules, run.surgery, run.player, run.username, run.model, run.outcome, run.score, run.health, run.seconds, who ? who.id : null),
     env.DB.prepare('INSERT INTO evidence (run, data) VALUES (?1, ?2)').bind(run.id, b.evidence),
   ]);
-  return { status: 201, value: run };
+  return { status: 201, value: { ...run, verified: !!who } };
 }
+
+// ---------------------------------------------------------------- accounts
+
+async function me(request, env) {
+  const who = await caller(request, env);
+  if (!who || who.agent) throw new Refusal('sign in first', 401);
+  const id = who.id, user = who.user;
+  if (request.method === 'GET') {
+    return { status: 200, value: user ? { username: user.username, key: !!user.agent_key, since: user.at } : { username: null, key: false, since: null } };
+  }
+  if (request.method === 'PUT') {
+    const name = line((await json(request)).username, 'username', 32);
+    if (name.length < 2) throw new Refusal('a username needs at least 2 characters');
+    const other = await holder(name, env);
+    if (other && other !== id) throw new Refusal(`${name} is taken by another account`, 409);
+    // The runs take the new name too, so that they keep it if the account is deleted.
+    if (user) {
+      await env.DB.batch([
+        env.DB.prepare('UPDATE users SET username = ?2, handle = ?3 WHERE id = ?1').bind(id, name, handle(name)),
+        env.DB.prepare('UPDATE runs SET username = ?2 WHERE account = ?1').bind(id, name),
+      ]);
+    }
+    else await env.DB.prepare('INSERT INTO users (id, username, handle, at) VALUES (?1, ?2, ?3, ?4)').bind(id, name, handle(name), new Date().toISOString()).run();
+    return { status: 200, value: { username: name, key: !!(user && user.agent_key), since: user ? user.at : new Date().toISOString() } };
+  }
+  if (request.method === 'DELETE') {
+    await env.DB.batch([
+      env.DB.prepare('UPDATE runs SET account = NULL WHERE account = ?1').bind(id),
+      env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(id),
+    ]);
+    return { status: 200, value: { deleted: true } };
+  }
+  throw new Refusal('GET, PUT or DELETE', 405);
+}
+
+async function mine(request, env) {
+  const who = await caller(request, env);
+  if (!who || who.agent) throw new Refusal('sign in first', 401);
+  const { results } = await env.DB.prepare(
+    `SELECT ${COLUMNS} FROM ${JOINED} WHERE r.account = ?1 AND r.hidden = 0 ORDER BY r.at DESC LIMIT 2000`,
+  ).bind(who.id).all();
+  return { runs: results.map(flags) };
+}
+
+async function newKey(request, env) {
+  const who = await caller(request, env);
+  if (!who || who.agent) throw new Refusal('sign in first', 401);
+  if (!who.user) throw new Refusal('choose a username for your account first', 409);
+  const key = `pterion_${hex(crypto.getRandomValues(new Uint8Array(20)))}`;
+  await env.DB.prepare('UPDATE users SET agent_key = ?2 WHERE id = ?1').bind(who.id, await sha256(key)).run();
+  return { key };
+}
+
+// ---------------------------------------------------------------- the door
+
+const ROUTES = {
+  '/runs': { GET: (rq, env, url) => list(url, env), POST: (rq, env) => add(rq, env) },
+  '/name': { GET: async (rq, env, url) => ({ account: !!await holder(line(url.searchParams.get('username'), 'username', 32), env) }) },
+  '/me': { GET: me, PUT: me, DELETE: me },
+  '/me/runs': { GET: mine },
+  '/me/key': { POST: newKey },
+  '/key': {
+    GET: async (rq, env) => {
+      const who = await caller(rq, env);
+      if (!who || !who.agent) throw new Refusal('send the agent key as "Authorization: Agent <key>"', 401);
+      return { username: who.user.username };
+    },
+  },
+};
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url), origin = request.headers.get('Origin') || '';
-    const known = ORIGINS.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
     const cors = {
-      'Access-Control-Allow-Origin': known ? origin : ORIGINS[0], 'Access-Control-Allow-Methods': 'GET, POST',
-      'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin',
+      'Access-Control-Allow-Origin': known(origin) ? origin : ORIGINS[0], 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Max-Age': '86400', Vary: 'Origin',
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const id = (/^\/runs\/([0-9a-f-]{36})$/.exec(url.pathname) || [])[1];
-    if (url.pathname !== '/runs' && !id) return reply({ error: 'not found' }, 404, cors);
     try {
       if (id) {
         if (request.method !== 'GET') return reply({ error: 'GET' }, 405, cors);
         const found = await single(id, env);
         return found ? reply(found, 200, { ...cors, 'Cache-Control': 'public, max-age=3600' }) : reply({ error: 'not found' }, 404, cors);
       }
-      if (request.method === 'GET') return reply(await list(url, env), 200, { ...cors, 'Cache-Control': 'no-store' });
-      if (request.method === 'POST') { const { status, value } = await add(request, env); return reply(value, status, cors); }
-      return reply({ error: 'GET or POST' }, 405, cors);
+      const route = ROUTES[url.pathname];
+      if (!route) return reply({ error: 'not found' }, 404, cors);
+      const handler = route[request.method];
+      if (!handler) return reply({ error: Object.keys(route).join(' or ') }, 405, cors);
+      const out = await handler(request, env, url);
+      const { status, value } = out && 'status' in out && 'value' in out ? out : { status: 200, value: out };
+      return reply(value, status, { ...cors, 'Cache-Control': 'no-store' });
     } catch (err) {
-      if (err instanceof Refusal) return reply({ error: err.message }, 400, cors);
+      if (err instanceof Refusal) return reply({ error: err.message }, err.status, { ...cors, 'Cache-Control': 'no-store' });
       console.error(err);
       return reply({ error: 'the score service failed' }, 500, cors);
     }

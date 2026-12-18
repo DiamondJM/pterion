@@ -6,15 +6,27 @@ CREATE TABLE IF NOT EXISTS runs (
   rules     INTEGER NOT NULL,         /* RULES in src/compete/score.js when it was scored */
   surgery   TEXT NOT NULL,            /* pterional, orbitozygomatic, far-lateral */
   player    TEXT NOT NULL,            /* human or agent */
-  username  TEXT NOT NULL,            /* free text, not an account; for an agent, the person who ran it */
+  username  TEXT NOT NULL,            /* as typed, or the account's name when account is set. For an agent, its person's */
   model     TEXT,                     /* the agent's model and effort level, as in 'Claude Opus 5.5 · high effort'; null for a human */
   outcome   TEXT NOT NULL,            /* completed, or critical (a great artery was opened) */
   score     REAL NOT NULL,
   health    REAL NOT NULL,
   seconds   INTEGER NOT NULL,
-  hidden    INTEGER NOT NULL DEFAULT 0 /* 1 takes a run off the boards without deleting it */
+  hidden    INTEGER NOT NULL DEFAULT 0, /* 1 takes a run off the boards without deleting it */
+  account   TEXT                      /* users.id when handed in while signed in or with an agent key, shown with a check mark */
 );
 CREATE INDEX IF NOT EXISTS runs_board ON runs (surgery, rules, hidden, score DESC, seconds);
+CREATE INDEX IF NOT EXISTS runs_account ON runs (account, at);
+
+/* Accounts. Signing in is Clerk's, and the id is Clerk's user id. The username is this database's. */
+CREATE TABLE IF NOT EXISTS users (
+  id        TEXT PRIMARY KEY,         /* Clerk's user id, as user_2abc... */
+  username  TEXT NOT NULL,            /* as shown on the boards, at most 32 characters */
+  handle    TEXT NOT NULL UNIQUE,     /* the username without case or accents: no two accounts share one */
+  at        TEXT NOT NULL,            /* when the username was first chosen, ISO 8601, UTC */
+  agent_key TEXT                      /* SHA-256 of the account's agent key, in hex, or null when it has none */
+);
+CREATE INDEX IF NOT EXISTS users_agent_key ON users (agent_key);
 
 /* What each score was worked out from: the tool log and the bone removed, gzipped JSON in base64. */
 CREATE TABLE IF NOT EXISTS evidence (
@@ -28,3 +40,7 @@ CREATE TABLE IF NOT EXISTS recent (
   at        INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS recent_who ON recent (who, at);
+
+/* A database made before accounts (December 2026) needs four statements, run once each:
+     ALTER TABLE runs ADD COLUMN account TEXT;
+   and the three above that make runs_account, users and users_agent_key. */

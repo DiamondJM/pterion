@@ -12,6 +12,8 @@ import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
 import { encode, apply, read, Recorder } from './film.js';
 import * as player from './watch.js';
+import * as account from './account.js';
+import * as mePage from './me.js';
 
 const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
@@ -80,11 +82,23 @@ function route() {
   if (hash.startsWith('#compete') || (!hash && /[?&]agent\b/.test(location.search))) {
     const id = hash.split('/')[1];
     if (id === 'watch') return replay(hash.split('/')[2]);
+    if (id === 'me') {
+      show('compete');
+      cancelPreview();
+      page('me');
+      return mePage.show();
+    }
     if (OPERATIONS.includes(id)) chosen = id;
     show('compete');
+    page('home');
     return lobby();
   }
   show('splash');
+}
+/** The lobby's two pages: the operations and leaderboards, or My Account. */
+function page(which) {
+  $('#lobby-home').hidden = which !== 'home';
+  $('#me-page').hidden = which !== 'me';
 }
 function show(screen) {
   if (screen !== 'compete') cancelPreview();
@@ -206,8 +220,8 @@ async function board() {
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const name = r.player === 'agent'
-      ? [el('strong', '', agentName(r)), el('small', 'who-sub', `agent of ${r.username}`)]
-      : [el('strong', '', r.username), whose === 'both' ? el('small', 'who-sub', 'human') : null];
+      ? [el('strong', '', agentName(r)), el('small', 'who-sub', `agent of ${r.username}`, checkMark(r))]
+      : [el('strong', '', r.username, checkMark(r)), whose === 'both' ? el('small', 'who-sub', 'human') : null];
     let shot = null;
     if (k < 3 && !over && r.film) {
       shot = watchLink(r, pictures.get(r.id) || null);
@@ -238,10 +252,19 @@ async function board() {
   photographs(best);
 }
 
-/** An agent's model and effort level. They are stored as one text (see start in agent.js). */
+/** The check mark of a run handed in under an account: whose it says it is, it is. */
+export function checkMark(r) {
+  if (!r.verified) return null;
+  const t = el('span', 'tick', '✓');
+  t.title = 'Handed in from a signed-in account';
+  t.setAttribute('aria-label', 'signed-in account');
+  return t;
+}
+
 /** Why a run ended with zero: a critical-bleed row keeps the safety it had left; an empty bar left none. */
-const fate = (r) => (r.health > 0 ? 'Critical bleed' : 'Safety ran out');
-const agentName = (r) => (/ · .*effort/.test(r.model) ? r.model : `${r.model} · effort not stated`);
+export const fate = (r) => (r.health > 0 ? 'Critical bleed' : 'Safety ran out');
+/** An agent's model and effort level. They are stored as one text (see start in agent.js). */
+export const agentName = (r) => (/ · .*effort/.test(r.model) ? r.model : `${r.model} · effort not stated`);
 
 const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
 
@@ -513,7 +536,7 @@ function seg(sel, pick) {
 }
 seg('#board-who', (v) => { who = v; board(); });
 const HINTS = {
-  human: 'Any name will do; it is not tied to an account. The run is recorded, so others can watch it from the leaderboard. Dry run scores the same way but sends nothing to the leaderboard.',
+  human: 'The run is recorded, so others can watch it from the leaderboard. Dry run scores the same way but sends nothing to the leaderboard.',
   agent: 'Open the agent instructions or copy the ready-to-paste prompt. Your agent operates through window.pterion and appears on the leaderboard with its model, effort level and your username.',
 };
 let as = 'human';
@@ -524,11 +547,82 @@ function enterAs(v) {
   $('#enter-agent').hidden = v !== 'agent';
   $('#enter-hint').textContent = HINTS[v];
 }
+
+// ---------------------------------------------------------------- accounts in the lobby
+
+const signedUp = () => account.me.signedIn && !!account.me.username;
+/** The top right corner and the username line follow whoever is signed in. */
+function accountShown(m) {
+  const slot = $('#account-slot');
+  slot.hidden = !account.accounts;
+  $('#account-hint').hidden = !account.accounts || !m.ready || m.signedIn;
+  const input = $('#username'), as_ = $('#signed-as');
+  input.hidden = signedUp();
+  input.required = !signedUp();
+  as_.hidden = !signedUp();
+  $('label[for=username]').textContent = signedUp() ? 'Operating as' : 'Username';
+  if (signedUp()) {
+    as_.replaceChildren(el('strong', '', m.username, checkMark({ verified: true })), el('span', 'hint', 'Your account'));
+  }
+  if (!account.accounts) return;
+  if (!m.ready) { slot.replaceChildren(); return; }
+  if (!m.signedIn) {
+    const b = el('button', 'btn sm account-in', 'Sign in');
+    b.type = 'button';
+    b.onclick = () => account.signIn();
+    slot.replaceChildren(b);
+    return;
+  }
+  const face = m.image ? Object.assign(el('img', 'account-face'), { src: m.image, alt: '', referrerPolicy: 'no-referrer' })
+    : el('span', 'account-face', (m.username || m.email || '?').trim().charAt(0).toUpperCase());
+  const a = el('a', 'account-button', face, el('span', 'account-name', m.username || 'Choose a username'));
+  a.href = '#compete/me';
+  a.title = 'My account';
+  slot.replaceChildren(a);
+  if (m.error) a.title = m.error;
+}
+account.onChange(accountShown);
+account.onChange((m) => { if (m.ready && m.signedIn && m.username === null && !m.error) askName(); });
+accountShown(account.me);
+$('#account-hint-in').addEventListener('click', () => account.signIn());
+
+// Choosing a username: right after signing up, and from My Account.
+const nameDialog = $('#name-dialog');
+let asked_ = false;
+export function askName({ change = false } = {}) {
+  if (nameDialog.open || (!change && asked_)) return;
+  asked_ = true;
+  const guess = (() => { try { return localStorage.getItem('pterion-username') || ''; } catch { return ''; } })();
+  $('#name-dialog-title').textContent = change ? 'Change your username' : 'Choose your username';
+  $('#name-dialog-text').textContent = change
+    ? 'Your runs move with you: the leaderboards show them under the new name. The old one is free for others.'
+    : 'It is shown on the leaderboards with a check mark, and nobody else can use it. You can change it later.';
+  $('#name-input').value = account.me.username || guess;
+  $('#name-error').textContent = '';
+  nameDialog.showModal();
+  $('#name-input').select();
+}
+$('#name-cancel').addEventListener('click', () => nameDialog.close());
+$('#name-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#name-save'), name = $('#name-input').value.trim();
+  btn.disabled = true;
+  try {
+    await account.claim(name);
+    nameDialog.close();
+    board();
+  } catch (err) {
+    $('#name-error').textContent = `${err.message.charAt(0).toUpperCase()}${err.message.slice(1)}.`;
+  }
+  btn.disabled = false;
+});
+mePage.install({ titles: TITLES, askName, board, tick: checkMark, fate: (r) => fate(r), agentName: (r) => agentName(r) });
 seg('#enter-as', enterAs);
 
 try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
 /** The username typed in, kept for next time; empty (with validation shown) if there is none. */
 function username() {
+  if (signedUp()) return account.me.username;
   const input = $('#username'), name = input.value.trim();
   if (!name) {
     input.value = '';
@@ -540,12 +634,21 @@ function username() {
   return name;
 }
 
+/** False, with the reason shown, when a guest has typed a name an account holds. */
+async function free(name) {
+  if (signedUp() || !(await account.taken(name))) return true;
+  $('#enter-hint').textContent = `${name} belongs to an account. Sign in to use it, or choose another name.`;
+  $('#username').focus();
+  return false;
+}
+
 async function launchHuman(btn, { dryRun = false } = {}) {
   // A dry run is not listed anywhere, so it needs no name.
-  const name = dryRun ? ($('#username').value.trim() || 'dry run') : username();
+  const name = dryRun ? (username.typed() || 'dry run') : username();
   if (!name) return;
   const idle = btn.textContent;
   btn.disabled = true;
+  if (!dryRun && !(await free(name))) { btn.disabled = false; return; }
   btn.textContent = 'Getting the head ready';
   try { await start({ surgery: chosen, player: 'human', username: name, dryRun }); } catch (err) {
     $('#op-about').textContent = `The run could not start: ${err.message}`;
@@ -553,17 +656,30 @@ async function launchHuman(btn, { dryRun = false } = {}) {
   btn.disabled = false;
   btn.textContent = idle;
 }
-$('#enter-form').addEventListener('submit', (e) => {
+username.typed = () => (signedUp() ? account.me.username : $('#username').value.trim());
+/** The account's agent key, for prompts, when someone signed in is sending an agent. */
+async function keyFor() {
+  if (!signedUp()) return null;
+  try { return await account.agentKey(); } catch (err) {
+    $('#enter-hint').textContent = `No agent key could be made (${err.message}). The prompt goes without one.`;
+    return null;
+  }
+}
+$('#enter-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (as === 'agent') { const name = username(); if (name) openAgentDialog(name); return; }
+  if (as === 'agent') {
+    const name = username();
+    if (name && await free(name)) openAgentDialog(name, await keyFor());
+    return;
+  }
   launchHuman($('#start'));
 });
 $('#dry-run').addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
 
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
-const task = (name) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)} (that is the username to give)`;
+const task = (name, key) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}${key ? `, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key, in place of a username)` : ' (that is the username to give)'}`;
 const EFFORT = 'State your model and the effort level you are running at. If you cannot tell your effort level, ask me before you start.';
-const promptText = (name) => `Read ${manualAt()} and follow it to perform ${task(name)} in Pterion's competition. ${EFFORT}`;
+const promptText = (name, key) => `Read ${manualAt()} and follow it to perform ${task(name, key)} in Pterion's competition. ${EFFORT}`;
 
 async function copyText(text, btn, idleText) {
   let ok = false;
@@ -615,20 +731,20 @@ function unwrapMarkdown(md) {
 }
 
 let manualCache = null;
-async function loadManualText(name) {
+async function loadManualText(name, key) {
   if (!manualCache) {
     const res = await fetch('compete/agents.md', { cache: 'no-cache' });
     if (!res.ok) throw new Error(res.status);
     manualCache = unwrapMarkdown(await res.text());
   }
-  return `> **Your task:** ${task(name)}. ${EFFORT}\n\n${manualCache}`;
+  return `> **Your task:** ${task(name, key)}. ${EFFORT}\n\n${manualCache}`;
 }
 
 const agentDialog = $('#agent-dialog');
 let dialogState = { prompt: '', manual: '', name: '' };
 
-async function refreshAgentDialog(name) {
-  const prompt = promptText(name);
+async function refreshAgentDialog(name, key) {
+  const prompt = promptText(name, key);
   dialogState = { prompt, manual: '', name };
   $('#agent-target-op').textContent = `Right ${TITLES[chosen]} approach`;
   $('#agent-target-slug').textContent = chosen;
@@ -637,7 +753,7 @@ async function refreshAgentDialog(name) {
   $('#agent-manual-text').textContent = 'Loading agents.md…';
   $('#dialog-copy-manual').disabled = $('#dialog-download-manual').disabled = true;
   try {
-    const text = await loadManualText(name);
+    const text = await loadManualText(name, key);
     if (dialogState.prompt !== prompt) return;
     dialogState.manual = text;
     $('#agent-manual-text').textContent = text;
@@ -647,12 +763,12 @@ async function refreshAgentDialog(name) {
   }
 }
 
-async function openAgentDialog(name) {
+async function openAgentDialog(name, key) {
   if (agentDialog && typeof agentDialog.showModal === 'function') {
     agentDialog.showModal();
     agentDialog.scrollTop = 0;
   }
-  await refreshAgentDialog(name);
+  await refreshAgentDialog(name, key);
 }
 
 $('#agent-dialog-close')?.addEventListener('click', () => agentDialog.close());
@@ -669,10 +785,10 @@ $('#dialog-download-manual')?.addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 });
 
-$('#copy-prompt').addEventListener('click', (e) => {
-  const name = username();
-  if (!name) return;
-  copyText(promptText(name), e.currentTarget, 'Copy prompt');
+$('#copy-prompt').addEventListener('click', async (e) => {
+  const btn = e.currentTarget, name = username();
+  if (!name || !(await free(name))) return;
+  copyText(promptText(name, await keyFor()), btn, 'Copy prompt');
 });
 enterAs('human');
 
@@ -725,8 +841,11 @@ async function replay(id) {
 }
 $('#player-close').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 
-/** Begin a run. `player` is 'human' or 'agent'; `dryRun` runs full local scoring without submission. */
-export async function start({ surgery, player, username, model = null, dryRun = false }) {
+/**
+ * Begin a run. `player` is 'human' or 'agent'; `dryRun` runs full local scoring without
+ * submission. `key` is an agent's key to its person's account (agent.js has checked it).
+ */
+export async function start({ surgery, player, username, model = null, dryRun = false, key = null }) {
   if (active()) throw new Error('A run is already on.');
   const op = await operation(surgery);
   await atlas.ready;
@@ -734,7 +853,9 @@ export async function start({ surgery, player, username, model = null, dryRun = 
   if (dryRun) stage(op, op.title, el('span', 'hud-dry-badge', 'Dry run'));
   else stage(op, op.title);
   run = {
-    op, player, username, model, dryRun: !!dryRun,
+    op, player, username, model, dryRun: !!dryRun, key,
+    // A run handed in while signed in goes under the account; one with a key under the key's.
+    account: !key && signedUp() ? account.me.id : null,
     t0: performance.now(), ended: false, left: HEALTH, health: HEALTH, progress: 0,
     harm: null, stray: { lost: {}, items: [] }, known: {}, film: [], moves: new Recorder(), done: null,
   };
@@ -935,8 +1056,14 @@ export function end(outcome) {
     if (result.critical) row.health = Math.max(0.1, Math.round((r.lastSafety ?? HEALTH) * 10) / 10);
     const { carve } = atlas;
     const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film, live: r.moves.out() } };
+    let as_ = {};
+    if (r.key) as_ = { key: r.key };
+    else if (r.account) {
+      const token = account.me.id === r.account ? await account.token().catch(() => null) : null;
+      if (token) as_ = { token, id: r.account };
+    }
     try {
-      mine = (await submit(row, evidence)).id;
+      mine = (await submit(row, evidence, as_)).id;
       said.textContent = shared ? 'On the leaderboard.' : `Kept in this browser. ${unshared}`;
     } catch (err) {
       mine = (await keep(row, evidence)).id;
@@ -981,8 +1108,8 @@ function verdict(v) {
 $('#verdict-look').addEventListener('click', () => { $('#verdict').hidden = true; note('The run is over. Leave takes you back.'); $('#hud-leave').disabled = false; });
 $('#verdict-board').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 $('#verdict-again').addEventListener('click', () => {
-  const { op, player, username, model, dryRun } = run;
-  start({ surgery: op.id, player, username, model, dryRun }).catch((err) => note(err.message));
+  const { op, player, username, model, dryRun, key } = run;
+  start({ surgery: op.id, player, username, model, dryRun, key }).catch((err) => note(err.message));
 });
 
 /** What an agent is told after each action (see agent.js). */

@@ -21,6 +21,7 @@ all be done on dash.cloudflare.com. The names of the menus may have moved since 
    `DB`, database `pterion`.
 4. **Salt.** In the same settings, under Variables and secrets, add a secret called `SALT` with
    any long random text. It keeps the hashed addresses in `recent` from being worked back.
+   For accounts, see Accounts below.
 5. **Try it.** Open `https://pterion-scores.<account's subdomain>.workers.dev/runs?surgery=pterional&rules=3`.
    A new address takes a few minutes to answer. The subdomain is on the Workers & Pages page.
    It should say `{"runs":[]}`.
@@ -41,13 +42,53 @@ the real leaderboard alone. A run meant for the leaderboard has to be made on pt
 | `runs` | one row per finished run: surgery, human or agent, username, model, score, safety (stored as `health`), seconds, outcome, date |
 | `evidence` | the tool log and the bone each stroke removed, for each run: what a replay is played from |
 | `recent` | a hash of the address of whoever handed in a run, for one hour, to limit floods (30 an hour) |
+| `users` | one row per account that has chosen a username: Clerk's user id, the username, when it was chosen, and a hash of its agent key |
 
 Cloudflare's own request log is separate, and does record each visitor's address and rough location.
 It can be turned off in the Worker's settings: Observability, Logs, "Include Invocation logs".
 
-A username is free text and belongs to nobody: two people can use the same one. When there are
-accounts, add a `user` column to `runs` and fill it for runs handed in while signed in; the old
-rows stay as they are.
+A guest's username is free text: two guests can use the same one. A run handed in while signed
+in, or by an agent with its person's key, has the account in `runs.account`, and the boards show it
+under the account's present name with a check mark. A guest cannot hand in a run under a name an
+account holds (case and accents do not count). Email addresses stay with Clerk; this database
+never sees them.
+
+## Accounts
+
+Signing in is done by [Clerk](https://clerk.com) (free up to 50,000 retained users, December
+2026): Google, a code sent by email, or whatever else is switched on there. Clerk keeps the
+email addresses and the sign-in; this service keeps the usernames, and checks Clerk's session
+token, signed with Clerk's keys, on every call. While `CLERK` in `src/config.js` is empty, the
+site has no accounts and everyone types a username, as before.
+
+To set them up, in this order (the first two can be done at any time: guests go on as before):
+
+1. **Database.** In the D1 console, run once each: `ALTER TABLE runs ADD COLUMN account TEXT;`,
+   then the three statements in `schema.sql` that make `runs_account`, `users` and
+   `users_agent_key`.
+2. **Program.** Replace the Worker's code with `worker.js` and deploy. Run step 1 first: the
+   new code reads the new column.
+3. **Clerk application.** On dashboard.clerk.com, create an application. Under the ways to sign
+   in, switch on Email with an email verification code, and Google; switch passwords and Clerk's
+   own username off (the username is chosen on the site). It starts as a development instance:
+   its publishable key (`pk_test_…`) goes in `CLERK_TEST`, for trying accounts on localhost.
+4. **Production.** In Clerk, create the production instance for `pterion.online`. It lists DNS
+   records (CNAMEs, `clerk.` among them, and some for its email): add them at Hover, the domain's
+   DNS host, and wait until Clerk says they are verified. Google sign-in in production needs the
+   site's own Google credentials: in Google Cloud Console, make an OAuth client (web
+   application), give it the redirect address Clerk shows, and paste its id and secret into Clerk.
+5. **Tell the service which Clerk to trust.** In the Worker's settings, Variables and secrets,
+   add `CLERK_ISSUER`: the production instance's Frontend API address,
+   `https://clerk.pterion.online`. To try accounts on localhost, add the development instance's
+   too (`https://….clerk.accounts.dev`), separated by a comma. Usernames chosen while trying are
+   real ones, in the real database: take the development address away when done.
+6. **Point the site at it.** Put the production publishable key (`pk_live_…`) in `CLERK` in
+   `src/config.js`, and publish the site.
+
+Deleting an account from My Account frees its username and deletes the Clerk user; its runs stay,
+under the last name, without the check mark. Someone who deletes their Clerk user from Clerk's own
+window instead leaves the username held. It can be freed in the D1 console:
+`UPDATE runs SET account = NULL WHERE account = 'user_…';` then `DELETE FROM users WHERE id = 'user_…';`.
 
 ## Scores are taken on trust
 
