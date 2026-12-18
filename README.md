@@ -20,7 +20,7 @@ described further down. `#train` and `#compete` in the address go straight to ei
 
 | Action | How |
 | --- | --- |
-| Rotate / pan / zoom | Drag / right-drag / scroll or pinch |
+| Rotate / pan / zoom | Drag / Space-drag or right-drag / scroll or pinch |
 | Select a structure | Click it, or click its name in the list; click again to deselect |
 | Remove the selection | Remove button, Delete or H |
 | Bring it back | Undo remove (Z), its checkbox in the list, or Restore all |
