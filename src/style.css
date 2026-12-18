@@ -759,36 +759,55 @@ body.competing #train-note { display: none; }
 
 @media (max-width: 640px) {
   .topbar-link { display: none; }
-  #topbar .topbar-center { border-left: 0; padding-left: 0; margin-left: 0; }
-  #topbar .topbar-tool-mod { border-left: 0; padding-left: 0; }
-}
-
-@media (max-width: 540px) {
-  .app-topbar { padding: 0 5px; gap: 4px; }
-  .app-topbar .topbar-left, .app-topbar .topbar-right { gap: 3px; }
+  .app-topbar { padding: 0 7px; gap: 5px; }
+  .app-topbar .topbar-left, .app-topbar .topbar-right { gap: 4px; }
   .app-topbar .topbar-brand { padding: 0; }
-  .app-topbar .icon-btn, .app-topbar .topbar-toggle { width: 26px; height: 26px; padding: 0; justify-content: center; }
-  .app-topbar .topbar-mark { width: 26px; height: 26px; }
-  .app-topbar .theme-switch { padding: 0; border: 0; background: transparent; height: 26px; }
+  .app-topbar .icon-btn, .app-topbar .topbar-toggle { width: 30px; height: 30px; padding: 0; justify-content: center; }
+  .app-topbar .theme-switch { padding: 0; border: 0; background: transparent; height: 30px; }
   .app-topbar .theme-option[aria-pressed='true'] { display: none; }
   .app-topbar .theme-option[aria-pressed='false'] {
-    width: 26px; height: 26px; padding: 0; justify-content: center;
+    width: 30px; height: 30px; padding: 0; justify-content: center;
     background: var(--control-bg); border: 1px solid var(--control-border);
     border-radius: var(--radius); color: var(--ink-secondary);
   }
-  .app-topbar .topbar-center { gap: 4px; }
-  .app-topbar #tool, .app-topbar .mode-switch { height: 26px; }
-  .app-topbar #tool button { padding: 0 5px; font-size: 9.5px; }
-  .app-topbar .mode-switch a { padding: 0 8px; font-size: 9.5px; }
-  #topbar .topbar-tool-mod { flex: 1 1 auto; }
-  #topbar .topbar-mod-check { height: 26px; padding: 0 6px; gap: 4px; font-size: 9.5px; }
-  #topbar .topbar-mod-check input { width: 11px; height: 11px; }
-  #topbar .topbar-mod-slider { flex: 1 1 auto; max-width: 144px; height: 26px; padding: 0 6px; gap: 4px; }
-  #topbar .topbar-mod-label { font-size: 9.5px; }
-  #topbar .topbar-mod-slider input[type=range] { flex: 1 1 32px; width: 0; min-width: 28px; }
-  #topbar .topbar-mod-slider output { min-width: 26px; font-size: 9.5px; }
+  #topbar .topbar-center { border-left: 0; padding-left: 0; margin-left: 0; gap: 5px; }
+  #topbar .topbar-tool-mod { flex: 1 1 auto; border-left: 0; padding-left: 0; }
+  #topbar .topbar-mod-slider { flex: 1 1 auto; max-width: 168px; }
+  #topbar .topbar-mod-slider input[type=range] { flex: 1 1 36px; width: 0; min-width: 32px; }
 }
 
-@media (max-width: 405px) {
+@media (max-width: 470px) {
+  .app-topbar { padding: 0 6px; gap: 4px; }
+  .app-topbar .topbar-left, .app-topbar .topbar-right { gap: 3px; }
+  .app-topbar #tool button { padding: 0 5.5px; font-size: 10.5px; }
+  .app-topbar .mode-switch a { padding: 0 9px; font-size: 10.5px; }
+  #topbar .topbar-mod-check { padding: 0 6px; gap: 4px; font-size: 10.5px; }
+  #topbar .topbar-mod-slider { padding: 0 6px; gap: 5px; }
   #topbar .topbar-mod-label { display: none; }
+  #topbar .topbar-mod-slider output { min-width: 28px; font-size: 10.5px; }
+}
+
+@media (max-width: 409px) {
+  .app-topbar { padding: 0 5px; gap: 4px; }
+  .app-topbar .icon-btn, .app-topbar .topbar-toggle,
+  .app-topbar .topbar-mark, .app-topbar .theme-option[aria-pressed='false'] { width: 28px; height: 28px; }
+  .app-topbar .theme-switch, .app-topbar #tool, .app-topbar .mode-switch,
+  #topbar .topbar-mod-check, #topbar .topbar-mod-slider { height: 28px; }
+  .app-topbar #tool button { padding: 0 5px; font-size: 10px; }
+  .app-topbar .mode-switch a { padding: 0 8.5px; font-size: 10px; }
+  #topbar .topbar-mod-check { padding: 0 5.5px; gap: 3.5px; font-size: 10px; }
+  #topbar .topbar-mod-check input { width: 11px; height: 11px; }
+  #topbar .topbar-mod-slider { padding: 0 5.5px; gap: 4px; }
+  #topbar .topbar-mod-slider output { min-width: 26px; font-size: 10px; }
+}
+
+@media (max-width: 385px) {
+  .app-topbar .icon-btn, .app-topbar .topbar-toggle,
+  .app-topbar .topbar-mark, .app-topbar .theme-option[aria-pressed='false'] { width: 26px; height: 26px; }
+  .app-topbar .theme-switch, .app-topbar #tool, .app-topbar .mode-switch,
+  #topbar .topbar-mod-check, #topbar .topbar-mod-slider { height: 26px; }
+  .app-topbar #tool button { padding: 0 4.5px; font-size: 9.5px; }
+  .app-topbar .mode-switch a { padding: 0 8px; font-size: 9.5px; }
+  #topbar .topbar-mod-check { padding: 0 5px; gap: 3px; font-size: 9.5px; }
+  #topbar .topbar-mod-slider output { font-size: 9.5px; }
 }
