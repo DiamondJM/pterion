@@ -357,10 +357,6 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
   .approach-card { min-height: 0; }
   .approach-stage { aspect-ratio: 2 / 1; border-right: 0; border-bottom: 1px solid var(--rule); }
 }
-@media (max-width: 760px) {
-  .lobby-topbar .topbar-left, .lobby-topbar .topbar-right { flex: 0 0 auto; }
-  .lobby-topbar .topbar-center { flex: 1 1 auto; justify-content: flex-start; }
-}
 @media (max-width: 720px) {
   #hud { padding: 6px 8px; gap: 5px; }
   .hud-top { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 6px; }
