@@ -656,6 +656,7 @@ body.competing #train-note { display: none; }
 }
 .section-head-actions { display: flex; align-items: center; gap: 6px; }
 .mobile-only { display: none; }
+@media (pointer: coarse) { .desktop-only { display: none !important; } }
 
 #sec-body { display: flex; flex-direction: column; gap: 11px; padding: 12px 14px 16px; }
 .sec-primary, .sec-more { display: flex; flex-direction: column; gap: 10px; }
