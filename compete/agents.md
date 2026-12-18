@@ -116,8 +116,8 @@ is still there, and the burr opens it just the same.
 **Craniotome.** It cuts a line 2.4 mm wide right through the bone along the path you drag.
 
 - It has to start at a burr hole, a cut that runs from one, or a natural edge of the bone, where
-  the bone is open right through. A burr hole has to be at least 1 cm wide: make it with a 10 mm
-  burr or larger.
+  the bone is open right through. A burr hole has to be at least 6 mm wide and 8 mm long: an
+  8 mm burr makes one in a press, and a 6 mm burr moved 2 mm makes one too.
 - The blade is 1 cm long. Where the bone is thicker than that along your line of sight, it stops
   and cuts nothing. Look at the bone square-on, and drill the thick parts with the burr.
 - A flap comes away by itself once it is cut free all the way round. If it does not, something

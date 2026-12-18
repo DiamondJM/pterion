@@ -69,7 +69,8 @@ function route() {
   if (hash.startsWith('#train')) {
     // The cuts and the view from training come back with a fresh page.
     if (lent) location.reload();
-    return show('app');
+    show('app');
+    return training().catch((err) => console.warn('Training cannot name what is hurt', err));
   }
   if (hash.startsWith('#compete') || (!hash && /[?&]agent\b/.test(location.search))) {
     const id = hash.split('/')[1];
@@ -88,6 +89,69 @@ function show(screen) {
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('beforeunload', (e) => { if (active()) e.preventDefault(); });
+
+// ---------------------------------------------------------------- training
+//
+// Training keeps no score and has no Safety bar, but what the tools hurt is named as it happens,
+// as in a run. A structure counts as it does in the operation that treats it most seriously,
+// and the left side as the right.
+
+const SEVERITY = ['critical+', 'critical', 'major+', 'major', 'orbital', 'minor+', 'minor'];
+const NO_CAPS = { dura: Infinity, brain: Infinity, vessels: Infinity, orbit: Infinity };
+const mirror = (n) => n.replace(/\b(Left|left|Right|right)\b/g, (w) => ({ Left: 'Right', left: 'right', Right: 'Left', right: 'left' })[w]);
+let trainer = null;
+
+async function training() {
+  if (trainer) return;
+  trainer = { n0: strokes().length, drag: null, dragAt: 0, known: {}, bled: new Set(), waiting: 0, timer: 0 };
+  const ops = await Promise.all(OPERATIONS.map(operation));
+  const worst = (n) => ops.map((o) => o.structures[n] || 'free').filter((v) => v !== 'free')
+    .sort((a, b) => SEVERITY.indexOf(a) - SEVERITY.indexOf(b))[0];
+  const structures = {};
+  for (const o of ops) for (const n of Object.keys(o.structures)) structures[n] = worst(n) || worst(mirror(n)) || 'free';
+  const t = trainer;
+  t.op = { id: 'training', structures, retract: [] };
+  t.known = harmNow(t).known;
+  if (!atlas.hooks.contact) {
+    atlas.hooks.contact = (drag) => {
+      if (active()) return;
+      if (drag !== t.drag) { t.drag = drag; t.dragAt = strokes().length; }
+      if (!t.waiting) t.waiting = setTimeout(() => { t.waiting = 0; if (!active()) feel(t); }, 60);
+    };
+  }
+}
+
+/** The harm done in training since it began, and the drag under way if it is not yet logged. */
+function harmNow(t) {
+  const all = strokes();
+  if (all.length < t.n0) { t.n0 = 0; t.known = {}; } // the log was cleared
+  const mine = all.slice(t.n0);
+  if (t.drag && all.length === t.dragAt) mine.push(live(t.drag));
+  const harm = damage(t.op, mine, RULES.pterional, NO_CAPS);
+  return { harm, known: Object.fromEntries(harm.items.map((h) => [known(h), h.points])) };
+}
+
+/** Name what was hurt just now, if anything was. */
+function feel(t) {
+  const { harm, known: now } = harmNow(t), before = t.known;
+  const grew = (h) => h.points - (before[known(h)] || 0);
+  t.known = now;
+  if (harm.critical && !t.bled.has(harm.critical.name)) {
+    t.bled.add(harm.critical.name);
+    return trainNote(`Critical bleeding: ${harm.critical.name}`, 9000);
+  }
+  const top = harm.items.reduce((a, h) => (!a || grew(h) > grew(a) ? h : a), null);
+  if (top && grew(top) > 0.2) trainNote(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name, 5000);
+}
+
+function trainNote(text, ms) {
+  const box = $('#train-note');
+  clearTimeout(trainer.timer);
+  box.textContent = text;
+  box.hidden = false;
+  box.classList.remove('hit'); void box.offsetWidth; box.classList.add('hit');
+  trainer.timer = setTimeout(() => { box.hidden = true; }, ms);
+}
 
 // ---------------------------------------------------------------- the lobby
 
@@ -688,17 +752,18 @@ function watch() {
   waiting = setTimeout(() => { waiting = 0; if (active()) weigh(); }, 60);
 }
 
+/** A stroke still under way, as damage() takes it. */
+const live = (drag) => ({
+  tool: drag.tool, removed: {}, torn: drag.torn,
+  contacts: [...drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown })),
+});
+
 const known = (h) => (h.heading === 'stray' || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
 
 /** Work out both bars as they stand now, show them, and end the run if a great artery is open. */
 function weigh() {
   const all = strokes();
-  if (run.drag) {
-    all.push({
-      tool: run.drag.tool, removed: {}, torn: run.drag.torn,
-      contacts: [...run.drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown })),
-    });
-  }
+  if (run.drag) all.push(live(run.drag));
   const harm = run.harm = damage(run.op, all);
   const left = Math.min(run.left, unharmed(harm, run.stray)); // the health but for the time
   const health = healthAt(left, seconds()), bar = $('#hud-health');

@@ -537,6 +537,16 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
   font-size: 12px; line-height: 1.4; color: var(--stage-ink);
   width: max-content; max-width: min(280px, calc(100% - 16px)); box-shadow: var(--shadow-card);
 }
+/* Training: what the tools hurt, named as it happens (see training in src/compete/compete.js). */
+#train-note {
+  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 8; pointer-events: none;
+  max-width: calc(100% - 24px); padding: 6px 12px; border-radius: var(--radius);
+  background: rgba(8, 10, 14, 0.94); border: 1px solid var(--danger); color: #F07569;
+  font: 500 12px/16px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#train-note.hit { animation: train-hit .35s; }
+@keyframes train-hit { 30% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 45%, transparent); } }
+body.competing #train-note { display: none; }
 #tool-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 4; }
 #tool-overlay path { fill: rgba(232, 116, 59, 0.14); stroke: var(--stage-accent); stroke-width: 1.5; stroke-dasharray: 5 4; stroke-linejoin: round; }
 #tool-overlay circle { fill: none; stroke: #fff; stroke-width: 1.25; opacity: 0.85; }

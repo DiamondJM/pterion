@@ -131,9 +131,9 @@ Tick Advanced craniotome and the craniotome works as it does in theatre. It is o
   cursor shows a no-entry sign there.
 - A stroke can also start anywhere on displayed dura or brain. Nothing happens until it is
   dragged to an edge the footplate can go under, and from there it cuts.
-- The footplate has to fit: a burr hole takes the craniotome only if it is at least 1 cm wide
-  (and through, or about as deep as it is wide across the middle). Set the burr to 10 mm or
-  more, or widen a smaller hole. A cut that runs from such a hole can be picked up anywhere
+- The footplate has to fit: a burr hole takes the craniotome only if it is at least 6 mm wide
+  and 8 mm long (and through, or about as deep as half its width). An 8 mm burr does it in one
+  press; a 6 mm burr has to be moved 2 mm to make a slot. A cut that runs from such a hole can be picked up anywhere
   along its length; a hole or a groove made with a small burr cannot, and a label says so.
 - A stroke cuts a line 2.4 mm wide along the path you drag, not a loop, and always right
   through the bone.

@@ -367,11 +367,15 @@ export class BoneGrid {
    * through; a narrow hole, a narrow groove, or a shallow dish with a pinhole in it has no such
    * cell. In space that never held bone (off an edge the skull has of its own) the room is
    * looked for straight out from the edge.
+   *
+   * With `long` more than `wide` the opening also has to be that long: two such cells are needed,
+   * long - wide apart across `axis` (the line the hole was drilled along, as near as it is known),
+   * so that a slot or a larger round hole will do and a round hole only `wide` across will not.
    */
-  room(p, away, wide) {
+  room(p, away, wide, long = wide, axis = null) {
     const c = this.carve, d = c.data, own = this.owner, mark = this.mark, queue = this.queue;
     const nx = c.nx, ny = c.ny, nz = c.nz, sl = nx * ny;
-    const R = (wide / 2 - 0.6) / VOXEL; // 0.6 mm of grace: the cells are 0.8 mm
+    const R = (wide / 2 - 0.3) / VOXEL; // 0.3 mm of grace, set by drilling holes of known size: the cells are 0.8 mm and a hole comes out a little wider than its burr
     if (!this.ball || this.ball.R !== R) {
       const o = [];
       const m = Math.ceil(R);
@@ -402,12 +406,24 @@ export class BoneGrid {
       const v = d[j] + (dx || dy || dz ? 0 : 256);
       if (d[j] > 127 && v > best) { best = v; start = j; }
     }
+    const span = long - wide;
     if (start < 0) {
-      for (let k = 3; k <= 8; k++) {
-        if (clear(Math.floor((p.x + away.x * k - c.min.x) / VOXEL), Math.floor((p.y + away.y * k - c.min.y) / VOXEL), Math.floor((p.z + away.z * k - c.min.z) / VOXEL))) return true;
-      }
+      const out = (k) => clear(Math.floor((p.x + away.x * k - c.min.x) / VOXEL), Math.floor((p.y + away.y * k - c.min.y) / VOXEL), Math.floor((p.z + away.z * k - c.min.z) / VOXEL));
+      for (let k = 3; k <= 8; k++) if (out(k) && (span <= 0 || out(k + Math.ceil(span)))) return true;
       return false;
     }
+    // Cells clear all round, kept to see whether two of them are far enough apart.
+    const roomy = [];
+    const apart = (x, y, z) => {
+      if (span <= 0) return true;
+      for (let k = 0; k < roomy.length; k += 3) {
+        let dx = (x - roomy[k]) * VOXEL, dy = (y - roomy[k + 1]) * VOXEL, dz = (z - roomy[k + 2]) * VOXEL;
+        if (axis) { const a = dx * axis.x + dy * axis.y + dz * axis.z; dx -= a * axis.x; dy -= a * axis.y; dz -= a * axis.z; }
+        if (dx * dx + dy * dy + dz * dz >= span * span - 1e-6) return true;
+      }
+      if (roomy.length < 600) roomy.push(x, y, z);
+      return false;
+    };
 
     const STEP = [1, -1, nx, -nx, sl, -sl];
     let head = 0, tail = 0, found = false;
@@ -417,7 +433,7 @@ export class BoneGrid {
       const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / sl) | 0;
       if (x < 1 || y < 1 || z < 1 || x > nx - 2 || y > ny - 2 || z > nz - 2) continue;
       if (!this.filled[y + z * ny]) this.column(y, z);
-      if (own[i] !== 0 && clear(x, y, z)) { found = true; break; }
+      if (own[i] !== 0 && clear(x, y, z) && apart(x, y, z)) { found = true; break; }
       if (tail > ROOM_LIMIT) continue;
       for (let s = 0; s < 6; s++) {
         const j = i + STEP[s];

@@ -91,9 +91,10 @@ function linesOf(cells, d, nx, ny) {
  * What lay under dura that was still whole is not among the contacts (see touch in main.js).
  * Returns { lost, items, critical }: points lost under each heading, what they were lost for
  * (worst first), and the great artery that was opened, if one was. Runs from before rule 3 are
- * charged for dura as they were then: by how deep the burr went.
+ * charged for dura as they were then: by how deep the burr went. `caps` limits what each heading
+ * can lose; training, which keeps no score, passes none.
  */
-export function damage(op, strokes, rules = RULES[op.id]) {
+export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   const dura = { deep: 0, sum: 0, strokes: 0 };
   const seen = new Map(); // structure -> how it was reached
   let critical = null;
@@ -155,9 +156,9 @@ export function damage(op, strokes, rules = RULES[op.id]) {
   }
   // Past a heading's cap nothing more is lost, and what is listed under it adds up to the cap.
   for (const k of Object.keys(lost)) {
-    if (lost[k] <= CAPS[k]) continue;
-    for (const h of items) if (h.heading === k) h.points *= CAPS[k] / lost[k];
-    lost[k] = CAPS[k];
+    if (lost[k] <= caps[k]) continue;
+    for (const h of items) if (h.heading === k) h.points *= caps[k] / lost[k];
+    lost[k] = caps[k];
   }
   items.sort((a, b) => b.points - a.points);
   return { lost, items, critical };

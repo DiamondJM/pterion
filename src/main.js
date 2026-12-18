@@ -1967,7 +1967,7 @@ function syncToolUI() {
     : state.advanced
       ? {
         title: 'Advanced craniotome',
-        text: 'Start at a burr hole at least 1 cm wide, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round.',
+        text: 'Start at a burr hole at least 6 by 8 mm, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round.',
         controls: ['Start at burr hole or edge', '1 cm blade limit', 'Two-finger drag to rotate', 'Esc to inspect'],
       }
       : {
@@ -2622,7 +2622,8 @@ const KERF = 2.4;       // mm: width of the cut
 const KERF_PAST = 1.5;  // mm cut beyond the inner surface, so nothing is left holding at the bottom
 const KERF_STEP = 1.2;  // mm between the points of a stroke where the bone's depth is measured
 const ENTRY_FEEL = 2.5; // mm: how near an opening a stroke may start and still count as starting in it
-const ENTRY_WIDE = 10;  // mm: the least width of opening the footplate will go into
+const ENTRY_WIDE = 6;   // mm: the least width of opening the footplate will go into
+const ENTRY_LONG = 8;   // mm: and the least length, so a burr hole is at least 6 by 8 mm
 const TIP_HOLD = 2200;  // ms a label saying why a cut could not start stays up
 let tipHold = 0;        // until when, on the performance.now() clock
 const FLAP_MIN = 1000;  // mm3: bone coming loose that counts as a flap rather than a chip
@@ -2696,10 +2697,10 @@ function entryNear(clientX, clientY) {
   return null;
 }
 
-const vRoomA = new THREE.Vector3(), vRoomB = new THREE.Vector3();
+const vRoomA = new THREE.Vector3(), vRoomB = new THREE.Vector3(), vRoomAxis = new THREE.Vector3();
 /**
  * Whether the opening found by entryNear will take the craniotome's footplate: a burr hole has
- * to be ENTRY_WIDE across. A cut that runs from such a hole will do, and so will a bone flap's
+ * to be ENTRY_WIDE across and ENTRY_LONG long. A cut that runs from such a hole will do, and so will a bone flap's
  * bed or the open side of a natural edge; a hole or a groove made with a small burr will not.
  * It is measured in the bone itself (BoneGrid.room), so it does not change with the view.
  */
@@ -2713,7 +2714,8 @@ function entryRoom(entry) {
   const px = 1 / mmPerPixel(entry.depth);
   const p = along(entry.at[0], entry.at[1], vRoomA);
   const away = along(entry.at[0] + entry.toBone[0] * px, entry.at[1] + entry.toBone[1] * px, vRoomB).sub(p).negate();
-  return grid.room(p, away, ENTRY_WIDE);
+  vRoomAxis.copy(raycaster.ray.direction);
+  return grid.room(p, away, ENTRY_WIDE, ENTRY_LONG, vRoomAxis);
 }
 
 const vNarrow = new THREE.Vector3(), NO_WAY = new THREE.Vector3();
@@ -2733,16 +2735,16 @@ function narrowNear(clientX, clientY) {
     if (!was) continue;
     const t = was.tIn + Math.min(was.tOut - was.tIn, CRANIOTOME_DEPTH) / 2;
     vNarrow.copy(raycaster.ray.direction).multiplyScalar(t).add(raycaster.ray.origin);
-    if (carve.removedAt(vNarrow)) return !grid.room(vNarrow, NO_WAY, ENTRY_WIDE);
+    if (carve.removedAt(vNarrow)) return !grid.room(vNarrow, NO_WAY, ENTRY_WIDE, ENTRY_LONG, raycaster.ray.direction);
   }
   return false;
 }
 
 /** Say that an opening is too narrow for the craniotome, and note it once in a stroke. */
 function refuseNarrow(clientX, clientY) {
-  if (!toolDrag.refused) log.add('refused', { tool: 'craniotome', reason: 'opening narrower than 1 cm' });
+  if (!toolDrag.refused) log.add('refused', { tool: 'craniotome', reason: 'opening smaller than 6 by 8 mm' });
   toolDrag.refused = true;
-  showTip('Too narrow for the craniotome: the burr hole needs to be at least 1 cm wide', clientX, clientY);
+  showTip('Too small for the craniotome: the burr hole needs to be at least 6 by 8 mm', clientX, clientY);
 }
 
 /**
