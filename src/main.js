@@ -1390,24 +1390,20 @@ function planeNormal(out = vN) {
 }
 
 function sliceRange(n) {
-  let lo = Infinity, hi = -Infinity;
-  const { min, max } = modelBox;
-  for (let i = 0; i < 8; i++) {
-    const d = (i & 1 ? max.x : min.x) * n.x + (i & 2 ? max.y : min.y) * n.y + (i & 4 ? max.z : min.z) * n.z;
-    lo = Math.min(lo, d); hi = Math.max(hi, d);
-  }
-  return [Math.ceil(lo), Math.floor(hi)];
+  const a = modelBox.min.dot(n), b = modelBox.max.dot(n);
+  return [Math.ceil(Math.min(a, b)), Math.floor(Math.max(a, b))];
 }
 
 /** Rebuild the cut plane from preset + tilt sliders + position. */
 function planeFromSliders() {
   const s = state.section;
-  qBase.setFromUnitVectors(Z, PRESETS[s.preset].normal);
+  const baseNormal = PRESETS[s.preset].normal;
+  qBase.setFromUnitVectors(Z, baseNormal);
   s.q.copy(qBase)
     .multiply(qTmp.setFromAxisAngle(X, rad(s.a)))
     .multiply(qTmp.setFromAxisAngle(Y, rad(s.b)));
   const n = planeNormal();
-  const [lo, hi] = sliceRange(n);
+  const [lo, hi] = sliceRange(baseNormal);
   s.t = clamp(s.t, lo, hi);
   planeObj.quaternion.copy(s.q);
   planeObj.position.copy(n).multiplyScalar(s.t);
