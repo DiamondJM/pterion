@@ -14,7 +14,7 @@ const KEY = 'pterion-runs';
 const LOCAL = /^(|localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(location.hostname); // empty for a file
 export const shared = !!SCORES && !LOCAL;
 /** Why runs are kept here, when they are. */
-export const unshared = SCORES ? 'This is a local copy, so its runs stay off the shared leaderboard.' : 'The shared leaderboard is not open yet.';
+export const unshared = SCORES ? 'This is a local copy, so runs made here stay in this browser.' : 'The shared leaderboard is not open yet. These are the runs made in this browser.';
 
 function kept() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
@@ -45,8 +45,8 @@ export async function load(id) {
   if (!shared) {
     const run = kept().find((r) => r.id === id);
     const evidence = run && await shelf('readonly', (s) => s.get(id));
-    if (!evidence) throw new Error('it is not kept in this browser');
-    return { run, evidence };
+    if (evidence) return { run, evidence };
+    if (!SCORES) throw new Error('it is not kept in this browser');
   }
   const res = await fetch(`${SCORES}/runs/${encodeURIComponent(id)}`);
   if (!res.ok) throw new Error(res.status === 404 ? 'there is no such run' : `the leaderboard answered ${res.status}`);
@@ -60,12 +60,19 @@ const BOARD = 10; // runs a leaderboard shows
 
 /** The best runs of one operation, at most BOARD of them. `player` is 'human', 'agent' or 'both'. */
 export async function leaderboard(surgery, player = 'both') {
-  if (!shared) {
-    return kept().filter((r) => r.surgery === surgery && r.rules === RULES[surgery] && (player === 'both' || r.player === player)).sort(order).slice(0, BOARD);
+  const local = () => kept().filter((r) => r.surgery === surgery && r.rules === RULES[surgery] && (player === 'both' || r.player === player));
+  if (!SCORES) return local().sort(order).slice(0, BOARD);
+  try {
+    const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES[surgery] })}`);
+    if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
+    const remote = (await res.json()).runs.slice(0, BOARD).map((r) => ({ ...r, film: true }));
+    if (shared) return remote;
+    const seen = new Set(remote.map((r) => r.id));
+    return [...remote, ...local().filter((r) => !seen.has(r.id))].sort(order).slice(0, BOARD);
+  } catch (err) {
+    if (shared) throw err;
+    return local().sort(order).slice(0, BOARD);
   }
-  const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES[surgery] })}`);
-  if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
-  return (await res.json()).runs.slice(0, BOARD).map((r) => ({ ...r, film: true }));
 }
 
 /**

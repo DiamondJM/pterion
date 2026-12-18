@@ -111,7 +111,7 @@ const state = {
   advanced: false, // craniotome starts at a hole, a cut or a bone edge and cuts a line; the flap lifts out once cut free
   section: {
     on: false, preset: 'axial', flip: -1, t: 0, a: 0, b: 0,
-    q: new THREE.Quaternion(), cutVessels: true, outline: true, dragPlane: false, wheel: true,
+    q: new THREE.Quaternion(), cutVessels: true, outline: true, drag: 'view', wheel: true,
   },
 };
 const parts = [];
@@ -1170,7 +1170,7 @@ function buildTree() {
     }
     const el = document.createElement('div');
     el.className = 'group';
-    el.innerHTML = '<div class="group-head"><span class="caret">&#9654;</span><input type="checkbox">'
+    el.innerHTML = '<div class="group-head"><svg class="caret" viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 5 5 5-5 5"/></svg><input type="checkbox">'
       + '<span class="name"></span><span class="count"></span></div><div class="group-body"></div>';
     el.querySelector('.name').textContent = g;
     const body = el.querySelector('.group-body');
@@ -1444,23 +1444,26 @@ function applySectionMode() {
   syncBoneShadows();
   planeObj.visible = s.on;
   outline.visible = s.outline;
-  gizmo.visible = gizmo.enabled = s.on && s.dragPlane;
-  canvas.classList.toggle('turning-plane', s.on && s.dragPlane);
+  gizmo.visible = gizmo.enabled = s.on && s.drag === 'plane';
+  canvas.classList.toggle('turning-plane', s.on && s.drag === 'plane');
+  canvas.classList.toggle('pan-mode', s.on && s.drag === 'pan');
   requestRender();
 }
 
 function syncSectionUI() {
   const s = state.section, P = PRESETS[s.preset];
   $('#sec-on').checked = s.on;
-  $('#section').hidden = !s.on;
-  $('#sec-body').classList.toggle('disabled', !s.on);
+  const sec = $('#section');
+  sec.classList.toggle('open', s.on);
+  sec.inert = !s.on;
+  sec.setAttribute('aria-hidden', String(!s.on));
   for (const b of $('#sec-preset').children) b.classList.toggle('on', b.dataset.v === s.preset);
   const [first, second] = $('#sec-side').children;
   first.textContent = P.sides[0]; second.textContent = P.sides[1];
   first.classList.toggle('on', s.flip === -1); second.classList.toggle('on', s.flip === 1);
   $('#sec-a-label').textContent = P.a;
   $('#sec-b-label').textContent = P.b;
-  for (const b of $('#sec-drag').children) b.classList.toggle('on', (b.dataset.v === 'plane') === s.dragPlane);
+  for (const b of $('#sec-drag').children) b.classList.toggle('on', b.dataset.v === s.drag);
   $('#sec-vessels').checked = s.cutVessels;
   $('#sec-outline').checked = s.outline;
   $('#sec-wheel').checked = s.wheel;
@@ -1508,21 +1511,96 @@ $('#sec-side').addEventListener('click', (e) => {
 $('#sec-t').addEventListener('input', (e) => { noteInteractiveMove(); state.section.t = Number(e.target.value); planeFromSliders(); });
 $('#sec-a').addEventListener('input', (e) => { noteInteractiveMove(); state.section.a = Number(e.target.value); planeFromSliders(); });
 $('#sec-b').addEventListener('input', (e) => { noteInteractiveMove(); state.section.b = Number(e.target.value); planeFromSliders(); });
-function setDragPlane(on) {
-  state.section.dragPlane = on;
+function setDragMode(mode) {
+  state.section.drag = mode;
   syncSectionUI();
   applySectionMode();
 }
-$('#sec-drag').addEventListener('click', (e) => { if (e.target.dataset.v) setDragPlane(e.target.dataset.v === 'plane'); });
+$('#sec-drag').addEventListener('click', (e) => { if (e.target.dataset.v) setDragMode(e.target.dataset.v); });
 
-// Free rotation of the cut: in "Cut plane" drag mode (or with Alt/Option held) a left-drag
+// Screen-plane camera pan: Space + drag works anywhere (even with a bone tool active),
+// and Section > Drag: Pan lets single-finger/left-drag pan without rotating.
+let spaceDown = false, shiftDown = false, altDown = false, panDrag = null;
+const modActive = () => spaceDown || shiftDown || (altDown && state.section.on);
+function syncModKeys() {
+  const on = modActive();
+  canvas.classList.toggle('panning', spaceDown);
+  canvas.classList.toggle('roll-ready', shiftDown && !spaceDown);
+  canvas.classList.toggle('alt-plane', altDown && state.section.on && !spaceDown && !shiftDown);
+  if (on) { setHovered(null); tooltip.hidden = true; burrRing.setAttribute('visibility', 'hidden'); }
+  else pointer.pending = true;
+}
+const vPan = new THREE.Vector3();
+function panBy(dx, dy) {
+  noteInteractiveMove();
+  const dist = camera.position.distanceTo(controls.target);
+  const pxToWorld = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(1, stage.clientHeight);
+  vEye.copy(camera.position).sub(controls.target);
+  const up = vP.copy(camera.up).normalize();
+  vRight.crossVectors(up, vEye).normalize();
+  vPan.copy(vRight).multiplyScalar(-dx * pxToWorld).addScaledVector(up, dy * pxToWorld);
+  camera.position.add(vPan);
+  controls.target.add(vPan);
+  camera.updateMatrixWorld();
+  setHovered(null);
+  tooltip.hidden = true;
+  burrRing.setAttribute('visibility', 'hidden');
+  requestRender();
+}
+stage.addEventListener('pointerdown', (e) => {
+  if (e.target !== canvas || e.button !== 0 || anim) return;
+  const secPan = state.section.on && state.section.drag === 'pan' && state.tool === 'pointer' && !e.shiftKey && !e.altKey;
+  if (!spaceDown && !secPan) return;
+  if (gizmo.enabled && gizmo.axis !== null && !spaceDown) return;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+  panDrag = { x: e.clientX, y: e.clientY };
+  controls.enabled = false;
+  setHovered(null);
+  tooltip.hidden = true;
+  burrRing.setAttribute('visibility', 'hidden');
+  canvas.classList.add('panning-active');
+  window.addEventListener('pointermove', onPanMove);
+  window.addEventListener('pointerup', onPanEnd);
+  window.addEventListener('pointercancel', onPanEnd);
+}, { capture: true });
+function onPanMove(e) {
+  panBy(e.clientX - panDrag.x, e.clientY - panDrag.y);
+  panDrag.x = e.clientX; panDrag.y = e.clientY;
+}
+function onPanEnd() {
+  window.removeEventListener('pointermove', onPanMove);
+  window.removeEventListener('pointerup', onPanEnd);
+  window.removeEventListener('pointercancel', onPanEnd);
+  panDrag = null;
+  canvas.classList.remove('panning-active');
+  controls.enabled = !anim;
+}
+let keyboardFocus = false;
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') keyboardFocus = true;
+  if (document.body.dataset.screen !== 'app') return;
+  if (e.key === 'Shift' && !shiftDown) { shiftDown = true; syncModKeys(); }
+  if (e.key === 'Alt' && !altDown) { altDown = true; syncModKeys(); }
+}, true);
+window.addEventListener('pointerdown', () => { keyboardFocus = false; }, true);
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space' && spaceDown) { spaceDown = false; syncModKeys(); }
+  if (e.key === 'Shift' && shiftDown) { shiftDown = false; syncModKeys(); }
+  if (e.key === 'Alt' && altDown) { altDown = false; syncModKeys(); }
+});
+window.addEventListener('blur', () => {
+  if (spaceDown || shiftDown || altDown) { spaceDown = shiftDown = altDown = false; syncModKeys(); }
+});
+
+// Free rotation of the cut: in "Plane" drag mode (or with Alt/Option held) a left-drag
 // turns the plane about its centre, following the pointer like a trackball. Captured on the
 // stage so the camera controls never see the gesture.
 let planeDrag = null;
 const qDrag = new THREE.Quaternion();
 stage.addEventListener('pointerdown', (e) => {
   const s = state.section;
-  if (!s.on || e.target !== canvas || e.button !== 0 || e.shiftKey || !(s.dragPlane || e.altKey)) return;
+  if (!s.on || e.target !== canvas || e.button !== 0 || e.shiftKey || spaceDown || !(s.drag === 'plane' || e.altKey)) return;
   if (gizmo.enabled && gizmo.axis !== null) return; // on a ring: let the ring handle it
   if (state.tool !== 'pointer' && !e.altKey) return; // a bone tool is active: only Alt-drag turns the plane
   e.stopPropagation();
@@ -1588,6 +1666,12 @@ function orbitBy(dx, dy) {
 stage.addEventListener('wheel', (e) => {
   const s = state.section;
   if (e.target !== canvas) return;
+  if (spaceDown && !e.ctrlKey && !e.metaKey && !anim) {
+    e.preventDefault();
+    e.stopPropagation();
+    panBy(-e.deltaX, -e.deltaY);
+    return;
+  }
   // With a bone tool on, a one-finger drag on bone cuts, so a two-finger drag on the trackpad
   // turns the head instead of zooming or moving the slice. Pinch (which arrives as Ctrl +
   // wheel) still zooms. A mouse wheel cannot be told from a trackpad reliably, so it turns
@@ -1944,7 +2028,7 @@ function showBurrRing(run) {
 }
 
 stage.addEventListener('pointerdown', (e) => {
-  if (state.tool === 'pointer' || state.locked || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey) return;
+  if (state.tool === 'pointer' || state.locked || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey || spaceDown) return;
   if (state.section.on && e.altKey) return;          // Alt-drag still turns the cut plane
   if (gizmo.enabled && gizmo.axis !== null) return;  // on a ring
   if (!state.layers.bone) return;
@@ -2797,7 +2881,7 @@ const rollAngle = (e) => {
   return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
 };
 stage.addEventListener('pointerdown', (e) => {
-  if (!e.shiftKey || e.target !== canvas || e.button !== 0 || anim) return;
+  if (!e.shiftKey || spaceDown || e.target !== canvas || e.button !== 0 || anim) return;
   if (gizmo.enabled && gizmo.axis !== null) return; // on a ring: let the ring handle it
   e.stopPropagation();
   e.preventDefault();
@@ -2943,6 +3027,8 @@ $('#click-removes').addEventListener('change', (e) => { state.clickRemoves = e.t
 function setSidebarOpen(open) {
   $('#app').classList.toggle('no-sidebar', !open);
   $('#sidebar-toggle').setAttribute('aria-expanded', String(open));
+  const sb = $('#sidebar');
+  if (sb) { sb.inert = !open; sb.setAttribute('aria-hidden', String(!open)); }
   const bd = $('#sidebar-backdrop');
   if (bd) bd.hidden = !open;
 }
@@ -2985,8 +3071,14 @@ for (const sw of document.querySelectorAll('.theme-switch')) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input:not([type=checkbox]):not([type=range]), textarea') || document.body.dataset.screen !== 'app') return;
+  if (e.target.matches('input:not([type=checkbox]):not([type=range]), textarea, select') || document.body.dataset.screen !== 'app') return;
   const s = state.section;
+  if (e.code === 'Space') {
+    if (keyboardFocus && e.target.matches('button, a, summary, input[type=checkbox]')) return;
+    e.preventDefault();
+    if (!spaceDown) { spaceDown = true; syncModKeys(); }
+    return;
+  }
   switch (e.key) {
     case '/':
       if (!state.compete) { setSidebarOpen(true); $('#search').focus(); }
@@ -3005,7 +3097,7 @@ window.addEventListener('keydown', (e) => {
     case 'b': case 'B': setTool(state.tool === 'burr' ? 'pointer' : 'burr'); break;
     case 'v': case 'V': setLayers({ vessels: !state.layers.vessels }); break;
     case 'm': case 'M': toggleMajorOnly(); break;
-    case 'r': case 'R': if (s.on) setDragPlane(!s.dragPlane); break;
+    case 'r': case 'R': if (s.on) setDragMode(s.drag === 'plane' ? 'view' : 'plane'); break;
     case 'c': case 'C': setSection(!s.on); break;
     case 'f': case 'F': if (s.on) faceCut(); break;
     case 'ArrowUp': case 'ArrowDown':
@@ -3047,7 +3139,7 @@ function renderHighlightMask() {
 function frame(now) {
   requestAnimationFrame(frame);
   if (anim) stepAnim(now); else controls.update();
-  if (pointer.pending && !anim && !planeDrag && !toolDrag && !rollDrag) updateHover();
+  if (pointer.pending && !anim && !planeDrag && !panDrag && !modActive() && !toolDrag && !rollDrag) updateHover();
   if (dirty) {
     dirty = false;
     if (FULL_DPR > 1 && !slowGpu && !interactDpr) {

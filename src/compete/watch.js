@@ -39,6 +39,8 @@ export function open({ run, evidence, op, show, layers }) {
   atlas.syncCarve();
   const bar = $('#player-at');
   bar.max = w.end;
+  bar.value = 0;
+  $('#player-scrubber').style.setProperty('--pct', '0%');
   follow(true);
   w.rejoin = null;
   play(true);
@@ -71,13 +73,18 @@ function play(on) {
   if (on && w.at >= w.end) w.at = 0;
   w.playing = on;
   w.then = performance.now();
-  $('#player-play').textContent = on ? 'Pause' : 'Play';
+  const btn = $('#player-play'), label = on ? 'Pause' : 'Play';
+  btn.dataset.playing = String(on);
+  btn.setAttribute('aria-label', label);
+  btn.title = label;
 }
 
 function follow(on) {
   w.follow = on;
   w.set = null; // put the surgeon's layers back too
-  $('#player-follow').classList.toggle('on', on);
+  const btn = $('#player-follow');
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
   w.rejoin = on ? { since: performance.now(), from: here() } : null;
 }
 
@@ -193,7 +200,10 @@ function tell() {
     said = w.verdict;
   } else if (w.playing && skipping) {
     const gap = w.pauses.find((p) => t >= p.from && t < p.to);
-    if (gap) said = `Passing over a ${Math.round((gap.to - gap.from) / 1000)} s pause`;
+    if (gap) {
+      const s = Math.round((gap.to - gap.from) / 1000);
+      said = `Passing over a ${s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s} s`} pause`;
+    }
   }
   let health = healthAt(left, t / 1000);
   if (t >= w.end && w.run.outcome === 'critical') health = progress = 0;
@@ -205,6 +215,7 @@ function tell() {
     $('#player-at').setAttribute('aria-valuetext', `${clock(t)} of ${clock(w.end)}`);
   }
   $('#player-at').value = t;
+  $('#player-scrubber').style.setProperty('--pct', `${w.end ? (100 * t / w.end).toFixed(3) : 0}%`);
 }
 
 // ---------------------------------------------------------------- the surgeon's view
@@ -267,7 +278,9 @@ $('#player-speed').addEventListener('click', (e) => {
 });
 $('#player-skip').addEventListener('click', () => {
   skipping = !skipping;
-  $('#player-skip').classList.toggle('on', skipping);
+  const btn = $('#player-skip');
+  btn.classList.toggle('on', skipping);
+  btn.setAttribute('aria-pressed', String(skipping));
 });
 $('#player-follow').addEventListener('click', () => w && follow(!w.follow));
 // Turning or zooming the head is the viewer's: stop leading the camera.

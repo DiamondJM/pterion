@@ -121,7 +121,7 @@ async function board() {
   const id = chosen, whose = who, rows = $('#board-rows'), foot = $('#board-note');
   for (const b of $('#board-who').children) b.classList.toggle('on', b.dataset.v === who);
   foot.hidden = shared;
-  foot.textContent = `${unshared} These are the runs made in this browser.`;
+  foot.textContent = unshared;
   let runs;
   try { runs = await leaderboard(id, whose); } catch (err) {
     if (id === chosen && whose === who) rows.replaceChildren(el('p', 'empty', 'The leaderboard could not be reached. Check your connection and choose the operation again.'));
@@ -146,11 +146,14 @@ async function board() {
       shot.setAttribute('aria-label', `Watch number ${k + 1}`);
       best.push([r, shot]);
     }
+    const label = over ? fate(r) : null;
+    const scoreTd = el('td', 'num score', r.score.toFixed(1), label ? el('small', 'fate', label) : null);
+    if (label) scoreTd.dataset.fate = label;
     const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''} ${r.film ? 'watchable' : ''}`.trim(),
       el('td', 'num rank-cell', over ? '' : String(k + 1)),
       el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
-      el('td', 'num score', r.score.toFixed(1), over ? el('small', 'fate', fate(r)) : null),
+      scoreTd,
       el('td', 'num', over ? '' : r.health.toFixed(1)),
       el('td', 'num', clock(r.seconds)),
       el('td', 'num watch-cell', r.film ? watchLink(r, 'Watch →') : null));

@@ -274,7 +274,7 @@
           <span>Advanced<span class="mod-label-full"> craniotome</span></span>
         </label>
         <div class="topbar-mod-slider" id="burr-size-row" hidden>
-          <span class="topbar-mod-label">Burr<span class="mod-label-full"> size</span></span>
+          <span class="topbar-mod-label"><span class="mod-label-full">Burr </span><span class="mod-size-word">size</span></span>
           <input type="range" id="burr-size" min="2" max="16" step="1" value="6" aria-label="Burr size">
           <output id="burr-size-out">6 mm</output>
         </div>
@@ -308,96 +308,6 @@
 
   <div class="app-body">
     <button id="sidebar-backdrop" class="drawer-backdrop" type="button" aria-label="Close anatomy panel" hidden></button>
-
-    <aside id="sidebar" aria-label="Anatomy layers and structures">
-      <div class="sidebar-head">
-        <span class="eyebrow">ANATOMY ATLAS</span>
-        <button id="sidebar-close" class="icon-btn sm" type="button" aria-label="Close anatomy panel" title="Close panel">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
-        </button>
-      </div>
-
-      <div class="sidebar-scroll">
-        <section class="panel layers-panel">
-          <div class="panel-head">
-            <h2>Layers</h2>
-            <div class="major-inline">
-              <button id="major-only" class="pill-toggle on" type="button" title="Show only major arteries, veins and cranial nerve trunks (M)">Major only <kbd>M</kbd></button>
-            </div>
-          </div>
-
-          <label class="row switch-row">
-            <input type="checkbox" id="layer-bone" checked>
-            <span class="swatch bone"></span><span class="grow">Skull</span>
-          </label>
-          <div class="row sub slider-row">
-            <span class="dim">Opacity</span>
-            <input type="range" id="bone-opacity" min="0.05" max="1" step="0.05" value="1">
-            <output id="bone-opacity-out">100%</output>
-          </div>
-          <label class="row switch-row">
-            <input type="checkbox" id="layer-dura" checked>
-            <span class="swatch dura"></span><span class="grow">Dura</span>
-          </label>
-          <label class="row switch-row">
-            <input type="checkbox" id="layer-brain" checked>
-            <span class="swatch brain"></span><span class="grow">Brain</span>
-          </label>
-          <label class="row switch-row">
-            <input type="checkbox" id="layer-ventricles" checked>
-            <span class="swatch ventricles"></span><span class="grow">Ventricles</span>
-          </label>
-          <div class="row">
-            <label class="switch-row grow">
-              <input type="checkbox" id="layer-nerves" checked>
-              <span class="swatch nerves"></span><span class="grow">Cranial nerves</span>
-            </label>
-            <div class="pills">
-              <button id="layer-nerveLarge" type="button" class="pill on" title="The twelve cranial nerve trunks, the optic chiasm and tracts, and the three divisions of the trigeminal">Large</button>
-              <button id="layer-nerveSmall" type="button" class="pill" title="All other nerve branches and the olfactory filaments">Small</button>
-            </div>
-          </div>
-          <label class="row switch-row">
-            <input type="checkbox" id="layer-vessels" checked>
-            <span class="swatch vessels"></span><span class="grow">Vessels</span><kbd>V</kbd>
-          </label>
-          <div class="row sub">
-            <span class="swatch artery"></span><span class="grow">Arteries</span>
-            <div class="pills">
-              <button id="layer-arteryLarge" type="button" class="pill on" title="Carotid, vertebral and basilar trunks, circle of Willis, A1 and A2, M1 and M2, P1 and P2, PICA and AICA trunks">Large</button>
-              <button id="layer-arterySmall" type="button" class="pill" title="All other arterial branches">Small</button>
-            </div>
-          </div>
-          <div class="row sub">
-            <span class="swatch vein"></span><span class="grow">Veins</span>
-            <div class="pills">
-              <button id="layer-veinLarge" type="button" class="pill on" title="Main dural sinuses, internal jugular, Galen, internal cerebral and basal veins">Large</button>
-              <button id="layer-veinSmall" type="button" class="pill" title="All other veins and minor sinuses">Small</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel structures">
-          <div class="panel-head">
-            <h2>Structures</h2>
-            <button id="restore-all" class="link" type="button" title="Show every structure in the default set">Restore all</button>
-          </div>
-          <div class="search-wrap" id="search-wrap">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
-            <input type="search" id="search" placeholder="Filter structures&hellip;" autocomplete="off" spellcheck="false" aria-label="Search structures">
-            <kbd class="search-kbd" aria-hidden="true">/</kbd>
-            <button id="search-clear" class="search-clear" type="button" aria-label="Clear search" hidden>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
-            </button>
-          </div>
-          <div id="tree"></div>
-        </section>
-      </div>
-
-      <footer class="credits">
-        Anatomy: BodyParts3D, &copy; DBCLS (CC BY-SA 2.1 JP). Left vessels &amp; tentorium mirrored. For study only.
-      </footer>
-    </aside>
 
     <div class="stage-column">
       <div id="hud" hidden>
@@ -496,19 +406,189 @@
             </div>
           </div>
         </div>
+
+        <aside id="sidebar" aria-label="Anatomy layers and structures">
+          <div class="sidebar-head">
+            <span class="eyebrow">ANATOMY ATLAS</span>
+            <button id="sidebar-close" class="icon-btn sm" type="button" aria-label="Close anatomy panel" title="Close panel">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
+            </button>
+          </div>
+
+          <div class="sidebar-scroll">
+            <section class="panel layers-panel">
+              <div class="panel-head">
+                <h2>Layers</h2>
+                <div class="major-inline">
+                  <button id="major-only" class="pill-toggle on" type="button" title="Show only major arteries, veins and cranial nerve trunks (M)">Major only <kbd>M</kbd></button>
+                </div>
+              </div>
+
+              <label class="row switch-row">
+                <input type="checkbox" id="layer-bone" checked>
+                <span class="swatch bone"></span><span class="grow">Skull</span>
+              </label>
+              <div class="row sub slider-row">
+                <span class="dim">Opacity</span>
+                <input type="range" id="bone-opacity" min="0.05" max="1" step="0.05" value="1">
+                <output id="bone-opacity-out">100%</output>
+              </div>
+              <label class="row switch-row">
+                <input type="checkbox" id="layer-dura" checked>
+                <span class="swatch dura"></span><span class="grow">Dura</span>
+              </label>
+              <label class="row switch-row">
+                <input type="checkbox" id="layer-brain" checked>
+                <span class="swatch brain"></span><span class="grow">Brain</span>
+              </label>
+              <label class="row switch-row">
+                <input type="checkbox" id="layer-ventricles" checked>
+                <span class="swatch ventricles"></span><span class="grow">Ventricles</span>
+              </label>
+              <div class="row">
+                <label class="switch-row grow">
+                  <input type="checkbox" id="layer-nerves" checked>
+                  <span class="swatch nerves"></span><span class="grow">Cranial nerves</span>
+                </label>
+                <div class="pills">
+                  <button id="layer-nerveLarge" type="button" class="pill on" title="The twelve cranial nerve trunks, the optic chiasm and tracts, and the three divisions of the trigeminal">Large</button>
+                  <button id="layer-nerveSmall" type="button" class="pill" title="All other nerve branches and the olfactory filaments">Small</button>
+                </div>
+              </div>
+              <label class="row switch-row">
+                <input type="checkbox" id="layer-vessels" checked>
+                <span class="swatch vessels"></span><span class="grow">Vessels</span><kbd>V</kbd>
+              </label>
+              <div class="row sub">
+                <span class="swatch artery"></span><span class="grow">Arteries</span>
+                <div class="pills">
+                  <button id="layer-arteryLarge" type="button" class="pill on" title="Carotid, vertebral and basilar trunks, circle of Willis, A1 and A2, M1 and M2, P1 and P2, PICA and AICA trunks">Large</button>
+                  <button id="layer-arterySmall" type="button" class="pill" title="All other arterial branches">Small</button>
+                </div>
+              </div>
+              <div class="row sub">
+                <span class="swatch vein"></span><span class="grow">Veins</span>
+                <div class="pills">
+                  <button id="layer-veinLarge" type="button" class="pill on" title="Main dural sinuses, internal jugular, Galen, internal cerebral and basal veins">Large</button>
+                  <button id="layer-veinSmall" type="button" class="pill" title="All other veins and minor sinuses">Small</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel structures">
+              <div class="panel-head">
+                <h2>Structures</h2>
+                <button id="restore-all" class="link" type="button" title="Show every structure in the default set">Restore all</button>
+              </div>
+              <div class="search-wrap" id="search-wrap">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
+                <input type="search" id="search" placeholder="Filter structures&hellip;" autocomplete="off" spellcheck="false" aria-label="Search structures">
+                <kbd class="search-kbd" aria-hidden="true">/</kbd>
+                <button id="search-clear" class="search-clear" type="button" aria-label="Clear search" hidden>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
+                </button>
+              </div>
+              <div id="tree"></div>
+            </section>
+          </div>
+
+          <footer class="credits">
+            Anatomy: BodyParts3D, &copy; DBCLS (CC BY-SA 2.1 JP). Left vessels &amp; tentorium mirrored. For study only.
+          </footer>
+        </aside>
+
+        <aside id="section" aria-label="Cross-section controls" aria-hidden="true" inert>
+          <div class="section-head">
+            <span class="eyebrow">CROSS-SECTION</span>
+            <div class="section-head-actions">
+              <button id="sec-more-toggle" class="stage-btn mobile-only" type="button" aria-expanded="false" aria-controls="sec-more">More</button>
+              <button id="sec-close" class="icon-btn sm" type="button" aria-label="Turn off cross-section" title="Turn off cross-section (C)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="sec-body">
+            <div class="sec-primary">
+              <div class="seg" id="sec-preset" role="group" aria-label="Slice plane">
+                <button type="button" data-v="axial" class="on">Axial</button>
+                <button type="button" data-v="coronal">Coronal</button>
+                <button type="button" data-v="sagittal">Sagittal</button>
+              </div>
+              <div class="field stack">
+                <div class="field-head"><span class="dim">Position</span><output id="sec-t-out">0.0 mm</output></div>
+                <input type="range" id="sec-t" min="-100" max="100" step="0.5" value="0">
+              </div>
+              <div class="btn-row sec-quick-row">
+                <button id="sec-face" class="btn primary sm grow" type="button" title="Turn the camera to look straight at the cut (F)">Face cut <kbd>F</kbd></button>
+                <button id="sec-reset" class="btn sm" type="button" title="Remove tilt and recentre">Reset</button>
+              </div>
+            </div>
+
+            <div id="sec-more" class="sec-more">
+              <div class="field">
+                <span class="dim">View from</span>
+                <div class="seg" id="sec-side">
+                  <button type="button" data-v="-1" class="on">Above</button>
+                  <button type="button" data-v="1">Below</button>
+                </div>
+              </div>
+              <div class="field">
+                <span class="dim">Drag</span>
+                <div class="seg" id="sec-drag">
+                  <button type="button" data-v="view" class="on" title="Dragging orbits around the head">Orbit</button>
+                  <button type="button" data-v="pan" title="Dragging pans the view without rotating">Pan</button>
+                  <button type="button" data-v="plane" title="Dragging rotates the cut plane itself. Drag a ring to turn about one axis only.">Plane</button>
+                </div>
+                <kbd>R</kbd>
+              </div>
+              <details class="guide-panel fine">
+                <summary>
+                  <span class="guide-label">Tilt by angle</span>
+                  <span class="guide-rule" aria-hidden="true"></span>
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>
+                </summary>
+                <div class="guide-body">
+                  <div class="field stack">
+                    <div class="field-head"><span class="dim" id="sec-a-label">Pitch</span><output id="sec-a-out">0&deg;</output></div>
+                    <input type="range" id="sec-a" min="-90" max="90" step="1" value="0">
+                  </div>
+                  <div class="field stack">
+                    <div class="field-head"><span class="dim" id="sec-b-label">Roll</span><output id="sec-b-out">0&deg;</output></div>
+                    <input type="range" id="sec-b" min="-90" max="90" step="1" value="0">
+                  </div>
+                </div>
+              </details>
+              <div class="sec-checks">
+                <label class="check"><input type="checkbox" id="sec-vessels" checked> Cut vessels too</label>
+                <label class="check"><input type="checkbox" id="sec-outline" checked> Show plane outline</label>
+                <label class="check"><input type="checkbox" id="sec-wheel" checked> Scroll moves slice</label>
+              </div>
+              <p class="hint">Space-drag pans · Option/Alt-drag turns the cut · Pinch or Ctrl+scroll zooms · Arrow keys step 1 mm.</p>
+            </div>
+          </div>
+        </aside>
       </main>
 
       <div id="player" aria-label="Replay controls">
-        <button class="stage-btn accent-btn" id="player-play" type="button">Pause</button>
-        <input type="range" id="player-at" min="0" max="1" value="0" step="1" aria-label="Time">
-        <span id="player-n"></span>
+        <button class="stage-btn accent-btn" id="player-play" type="button" data-playing="true" aria-label="Pause" title="Pause">
+          <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.75 13 8l-8.5 5.25Z"/></svg>
+          <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2.75" width="3.2" height="10.5" rx="0.6"/><rect x="9.3" y="2.75" width="3.2" height="10.5" rx="0.6"/></svg>
+        </button>
+        <div class="player-timeline">
+          <div class="player-scrubber" id="player-scrubber">
+            <div class="player-fill" aria-hidden="true"></div>
+            <input type="range" id="player-at" min="0" max="1" value="0" step="1" aria-label="Time">
+          </div>
+          <span id="player-n"></span>
+        </div>
         <div class="stage-segmented" id="player-speed" role="group" aria-label="Speed">
           <button class="on" type="button" data-v="1">1×</button>
           <button type="button" data-v="2">2×</button>
           <button type="button" data-v="4">4×</button>
         </div>
-        <button class="stage-btn on" id="player-skip" type="button" title="Pass quickly over stretches in which nothing moves. The clock still shows the time they took">Skip pauses</button>
-        <button class="stage-btn on" id="player-follow" type="button" title="Look from where the surgeon was looking. Turning the head yourself switches this off">Surgeon's view</button>
+        <button class="stage-btn on" id="player-skip" type="button" aria-pressed="true" title="Pass quickly over stretches in which nothing moves. The clock still shows the time they took">Skip pauses</button>
+        <button class="stage-btn on" id="player-follow" type="button" aria-pressed="true" title="Look from where the surgeon was looking. Turning the head yourself switches this off">Surgeon's view</button>
         <button class="stage-btn" id="player-close" type="button">Leaderboard</button>
       </div>
 
@@ -523,7 +603,7 @@
           <button type="button" data-view="home" title="Reset view" class="wide">Reset</button>
         </div>
 
-        <div id="info-empty" class="stage-status-hint">Click structure to inspect &middot; Drag orbit &middot; Shift-drag roll &middot; Right-drag pan</div>
+        <div id="info-empty" class="stage-status-hint">Click structure to inspect &middot; Drag orbit &middot; Space-drag pan &middot; Shift-drag roll</div>
 
         <div class="stage-bar-actions">
           <button id="btn-undo" class="stage-btn" type="button" disabled title="Undo last structure removal or bone cut (Z)">Undo <kbd>Z</kbd></button>
@@ -537,71 +617,6 @@
         </div>
       </footer>
     </div>
-
-    <aside id="section" aria-label="Cross-section controls" hidden>
-      <div class="section-head">
-        <span class="eyebrow">CROSS-SECTION</span>
-        <div class="section-head-actions">
-          <button id="sec-more-toggle" class="stage-btn mobile-only" type="button" aria-expanded="false" aria-controls="sec-more">More</button>
-          <button id="sec-close" class="icon-btn sm" type="button" aria-label="Turn off cross-section" title="Turn off cross-section (C)">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div id="sec-body" class="disabled">
-        <div class="sec-primary">
-          <div class="seg" id="sec-preset" role="group" aria-label="Slice plane">
-            <button type="button" data-v="axial" class="on">Axial</button>
-            <button type="button" data-v="coronal">Coronal</button>
-            <button type="button" data-v="sagittal">Sagittal</button>
-          </div>
-          <div class="field stack">
-            <div class="field-head"><span class="dim">Position</span><output id="sec-t-out">0.0 mm</output></div>
-            <input type="range" id="sec-t" min="-100" max="100" step="0.5" value="0">
-          </div>
-          <div class="btn-row sec-quick-row">
-            <button id="sec-face" class="btn primary sm grow" type="button" title="Turn the camera to look straight at the cut (F)">Face cut <kbd>F</kbd></button>
-            <button id="sec-reset" class="btn sm" type="button" title="Remove tilt and recentre">Reset</button>
-          </div>
-        </div>
-
-        <div id="sec-more" class="sec-more">
-          <div class="field">
-            <span class="dim">View from</span>
-            <div class="seg" id="sec-side">
-              <button type="button" data-v="-1" class="on">Above</button>
-              <button type="button" data-v="1">Below</button>
-            </div>
-          </div>
-          <div class="field">
-            <span class="dim">Drag turns</span>
-            <div class="seg" id="sec-drag">
-              <button type="button" data-v="view" class="on" title="Dragging rotates the whole head">View</button>
-              <button type="button" data-v="plane" title="Dragging rotates the cut plane itself. Drag a ring to turn about one axis only.">Cut plane</button>
-            </div>
-            <kbd>R</kbd>
-          </div>
-          <details class="fine">
-            <summary>Tilt by angle</summary>
-            <div class="field stack">
-              <div class="field-head"><span class="dim" id="sec-a-label">Pitch</span><output id="sec-a-out">0&deg;</output></div>
-              <input type="range" id="sec-a" min="-90" max="90" step="1" value="0">
-            </div>
-            <div class="field stack">
-              <div class="field-head"><span class="dim" id="sec-b-label">Roll</span><output id="sec-b-out">0&deg;</output></div>
-              <input type="range" id="sec-b" min="-90" max="90" step="1" value="0">
-            </div>
-          </details>
-          <div class="sec-checks">
-            <label class="check"><input type="checkbox" id="sec-vessels" checked> Cut vessels too</label>
-            <label class="check"><input type="checkbox" id="sec-outline" checked> Show plane outline</label>
-            <label class="check"><input type="checkbox" id="sec-wheel" checked> Scroll wheel moves slice</label>
-          </div>
-          <p class="hint">Option/Alt-drag turns the cut at any time. Pinch or Ctrl+scroll zooms. Arrow keys step 1 mm.</p>
-        </div>
-      </div>
-    </aside>
   </div>
 </div>
 
