@@ -2744,7 +2744,7 @@ function narrowNear(clientX, clientY) {
 function refuseNarrow(clientX, clientY) {
   if (!toolDrag.refused) log.add('refused', { tool: 'craniotome', reason: 'opening smaller than 6 by 8 mm' });
   toolDrag.refused = true;
-  showTip('Too small for the craniotome: the burr hole needs to be at least 6 by 8 mm', clientX, clientY);
+  showTip('The burr hole is too small for the craniotome', clientX, clientY);
 }
 
 /**
