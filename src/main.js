@@ -559,12 +559,42 @@ const controls = new TrackballControls(camera, canvas);
 controls.rotateSpeed = 3.4;
 controls.zoomSpeed = 1.1;
 controls.panSpeed = 0.9;
+controls.noPan = true;
 controls.staticMoving = true;
 controls.minDistance = 60;
 controls.maxDistance = 2000;
 controls.keys = ['', '', ''];
 controls.target.copy(HOME.target);
 controls.addEventListener('change', () => { noteInteractiveMove(); requestRender(); });
+
+// Screen-space pan offset (in units of stage height): positive x shifts the skull right,
+// positive y shifts it down. Applied via camera.setViewOffset so controls.target stays
+// anchored to the skull and subsequent orbit/trackball drags spin the skull in place.
+const panOffset = { x: 0, y: 0 };
+function applyViewOffset() {
+  if (previewing) return;
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  if (Math.abs(panOffset.x) > 1e-6 || Math.abs(panOffset.y) > 1e-6) {
+    camera.setViewOffset(w, h, -panOffset.x * h, -panOffset.y * h, w, h);
+  } else {
+    camera.clearViewOffset();
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+}
+function clampPan() {
+  const w = Math.max(1, stage.clientWidth), h = Math.max(1, stage.clientHeight);
+  const dist = camera.position.distanceTo(controls.target);
+  const rFrac = 160 / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  const maxX = 0.42 * (w / h) + rFrac, maxY = 0.42 + rFrac;
+  panOffset.x = clamp(panOffset.x, -maxX, maxX);
+  panOffset.y = clamp(panOffset.y, -maxY, maxY);
+}
+function clearPanOffset() {
+  panOffset.x = 0; panOffset.y = 0;
+  applyViewOffset();
+}
 
 gizmo.addEventListener('change', requestRender);
 gizmo.addEventListener('objectChange', onPlaneTurned);
@@ -580,8 +610,7 @@ function fitView() {
   const dpr = interactDpr ? 1 : FULL_DPR;
   syncCanvasSize(dpr);
   maskTarget.setSize(w, h);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  applyViewOffset();
   controls.handleResize();
   if (loaded && window.atlas) { dirty = false; window.atlas.renderNow(); } else requestRender();
 }
@@ -1534,15 +1563,24 @@ function syncModKeys() {
 const vPan = new THREE.Vector3();
 function panBy(dx, dy) {
   noteInteractiveMove();
-  const dist = camera.position.distanceTo(controls.target);
-  const pxToWorld = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(1, stage.clientHeight);
-  vEye.copy(camera.position).sub(controls.target);
-  const up = vP.copy(camera.up).normalize();
-  vRight.crossVectors(up, vEye).normalize();
-  vPan.copy(vRight).multiplyScalar(-dx * pxToWorld).addScaledVector(up, dy * pxToWorld);
-  camera.position.add(vPan);
-  controls.target.add(vPan);
-  camera.updateMatrixWorld();
+  if (state.compete) {
+    // Keep world-target pan in Compete so film.js camera recordings stay faithful.
+    const dist = camera.position.distanceTo(controls.target);
+    const pxToWorld = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(1, stage.clientHeight);
+    vEye.copy(camera.position).sub(controls.target);
+    const up = vP.copy(camera.up).normalize();
+    vRight.crossVectors(up, vEye).normalize();
+    vPan.copy(vRight).multiplyScalar(-dx * pxToWorld).addScaledVector(up, dy * pxToWorld);
+    camera.position.add(vPan);
+    controls.target.add(vPan);
+    camera.updateMatrixWorld();
+  } else {
+    const h = Math.max(1, stage.clientHeight);
+    panOffset.x += dx / h;
+    panOffset.y += dy / h;
+    clampPan();
+    applyViewOffset();
+  }
   setHovered(null);
   tooltip.hidden = true;
   burrRing.setAttribute('visibility', 'hidden');
@@ -1561,14 +1599,26 @@ function touchPair() {
     dist: Math.hypot(b.x - a.x, b.y - a.y),
   };
 }
-function zoomBy(factor) {
+function zoomBy(factor, clientX = null, clientY = null) {
   noteInteractiveMove();
   vEye.copy(camera.position).sub(controls.target);
-  const next = clamp(vEye.length() * factor, controls.minDistance, controls.maxDistance);
+  const oldDist = vEye.length();
+  const next = clamp(oldDist * factor, controls.minDistance, controls.maxDistance);
   vEye.setLength(next);
   camera.position.copy(controls.target).add(vEye);
   camera.lookAt(controls.target);
   camera.updateMatrixWorld();
+  if (!state.compete && clientX !== null && clientY !== null && next !== oldDist) {
+    const r = stage.getBoundingClientRect();
+    const h = Math.max(1, r.height);
+    const mx = (clientX - (r.left + r.width / 2)) / h;
+    const my = (clientY - (r.top + r.height / 2)) / h;
+    const scale = oldDist / next;
+    panOffset.x = mx - (mx - panOffset.x) * scale;
+    panOffset.y = my - (my - panOffset.y) * scale;
+    clampPan();
+    applyViewOffset();
+  }
   requestRender();
 }
 stage.addEventListener('pointerdown', (e) => {
@@ -1604,7 +1654,7 @@ window.addEventListener('pointermove', (e) => {
   if (!pinchDrag || activeTouches.size < 2) return;
   const cur = touchPair();
   panBy(cur.mx - pinchDrag.mx, cur.my - pinchDrag.my);
-  if (pinchDrag.dist > 8 && cur.dist > 8) zoomBy(clamp(pinchDrag.dist / cur.dist, 0.7, 1.4));
+  if (pinchDrag.dist > 8 && cur.dist > 8) zoomBy(clamp(pinchDrag.dist / cur.dist, 0.7, 1.4), cur.mx, cur.my);
   pinchDrag = cur;
 });
 function onTouchClear(e) {
@@ -1620,10 +1670,12 @@ window.addEventListener('pointerup', onTouchClear);
 window.addEventListener('pointercancel', onTouchClear);
 
 stage.addEventListener('pointerdown', (e) => {
-  if (e.target !== canvas || e.button !== 0 || anim || panDrag || pinchDrag || touchHold) return;
-  const secPan = state.section.on && state.section.drag === 'pan' && state.tool === 'pointer' && !e.shiftKey && !e.altKey;
-  if (!spaceDown && !secPan) return;
-  if (gizmo.enabled && gizmo.axis !== null && !spaceDown) return;
+  if (e.target !== canvas || anim || panDrag || pinchDrag || touchHold) return;
+  const rightPan = e.button === 2;
+  const secPan = e.button === 0 && state.section.on && state.section.drag === 'pan' && state.tool === 'pointer' && !e.shiftKey && !e.altKey;
+  const spacePan = e.button === 0 && spaceDown;
+  if (!rightPan && !spacePan && !secPan) return;
+  if (gizmo.enabled && gizmo.axis !== null && !spaceDown && !rightPan) return;
   e.stopImmediatePropagation();
   e.preventDefault();
   panDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -2248,6 +2300,7 @@ function endStroke() {
 function beginCompete(show = []) {
   state.compete = state.locked = false;
   state.isolated = null;
+  clearPanOffset();
   endStroke();
   setSection(false);
   setTool('pointer');
@@ -2278,6 +2331,7 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
     on: parts.map((p) => p.on), layers: { ...state.layers }, section: state.section.on, opacity: $('#bone-opacity').value,
     selected: state.selected, compete: state.compete, cut: carve.snapshot(), events: log.events.slice(),
     pos: camera.position.clone(), up: camera.up.clone(), target: controls.target.clone(), ratio: renderer.getPixelRatio(),
+    panX: panOffset.x, panY: panOffset.y,
   };
   const opacity = (v) => { $('#bone-opacity').value = v; $('#bone-opacity').dispatchEvent(new Event('input')); };
   let closed = false, sized = false;
@@ -2298,6 +2352,7 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
       sized = true;
       renderer.setPixelRatio(1);
       renderer.setSize(w, h, false);
+      camera.clearViewOffset();
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     }
@@ -2323,6 +2378,7 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
     camera.position.copy(kept.pos);
     camera.up.copy(kept.up);
     camera.lookAt(kept.target);
+    panOffset.x = kept.panX; panOffset.y = kept.panY;
     fitView();
     log.clear();
     log.events.push(...kept.events);
@@ -2659,7 +2715,8 @@ function craniotomy(pts, drag = { tool: 'craniotome', began: performance.now(), 
   const r = canvas.getBoundingClientRect();
   camera.updateMatrixWorld();
   const ty = Math.tan(rad(camera.fov) / 2), tx = ty * camera.aspect;
-  const loop = pts.map(([x, y]) => [(((x - r.left) / r.width) * 2 - 1) * tx, (-((y - r.top) / r.height) * 2 + 1) * ty]);
+  const ox = panOffset.x * r.height, oy = panOffset.y * r.height;
+  const loop = pts.map(([x, y]) => [(((x - r.left - ox) / r.width) * 2 - 1) * tx, (-((y - r.top - oy) / r.height) * 2 + 1) * ty]);
   const forward = camera.getWorldDirection(new THREE.Vector3());
   vRayO.setFromMatrixPosition(camera.matrixWorld);
   const depthAt = (a, b) => {
@@ -2932,6 +2989,7 @@ function flyTo(pos, target, up, ms = 420) {
     q0: camera.quaternion.clone(), q1,
     t0: controls.target.clone(), t1: target.clone(),
     d0: camera.position.distanceTo(controls.target), d1: pos.distanceTo(target),
+    px0: panOffset.x, py0: panOffset.y,
   };
   controls.enabled = false;
 }
@@ -2946,6 +3004,11 @@ function stepAnim(now) {
   camera.position.set(0, 0, 1).applyQuaternion(q).multiplyScalar(dist).add(target);
   camera.up.set(0, 1, 0).applyQuaternion(q);
   camera.lookAt(target);
+  if (anim.px0 || anim.py0) {
+    panOffset.x = anim.px0 * (1 - e);
+    panOffset.y = anim.py0 * (1 - e);
+    applyViewOffset();
+  }
   requestRender();
   if (k >= 1) {
     anim = null;
@@ -2954,11 +3017,11 @@ function stepAnim(now) {
 }
 
 // Shift-drag spins the view in-plane: the line of sight stays put and the head turns about
-// it, following the pointer around the centre of the view (the "rotate" tool of scan viewers).
+// it, following the pointer around the skull's centre on screen (the "rotate" tool of scan viewers).
 let rollDrag = null;
 const rollAngle = (e) => {
   const r = canvas.getBoundingClientRect();
-  return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
+  return Math.atan2(e.clientY - (r.top + r.height / 2 + panOffset.y * r.height), e.clientX - (r.left + r.width / 2 + panOffset.x * r.height));
 };
 stage.addEventListener('pointerdown', (e) => {
   if (!e.shiftKey || spaceDown || e.target !== canvas || e.button !== 0 || anim || rollDrag || pinchDrag || touchHold) return;
