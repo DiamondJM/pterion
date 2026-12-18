@@ -121,7 +121,7 @@ async function board() {
   const id = chosen, whose = who, rows = $('#board-rows'), foot = $('#board-note');
   for (const b of $('#board-who').children) b.classList.toggle('on', b.dataset.v === who);
   foot.hidden = shared;
-  foot.textContent = `${unshared} These are the runs made in this browser.`;
+  foot.textContent = unshared;
   let runs;
   try { runs = await leaderboard(id, whose); } catch (err) {
     if (id === chosen && whose === who) rows.replaceChildren(el('p', 'empty', 'The leaderboard could not be reached. Check your connection and choose the operation again.'));
@@ -146,11 +146,14 @@ async function board() {
       shot.setAttribute('aria-label', `Watch number ${k + 1}`);
       best.push([r, shot]);
     }
+    const label = over ? fate(r) : null;
+    const scoreTd = el('td', 'num score', r.score.toFixed(1), label ? el('small', 'fate', label) : null);
+    if (label) scoreTd.dataset.fate = label;
     const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''} ${r.film ? 'watchable' : ''}`.trim(),
       el('td', 'num rank-cell', over ? '' : String(k + 1)),
       el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
-      el('td', 'num score', r.score.toFixed(1), over ? el('small', 'fate', 'Critical bleed') : null),
+      scoreTd,
       el('td', 'num', over ? '' : r.health.toFixed(1)),
       el('td', 'num', clock(r.seconds)),
       el('td', 'num watch-cell', r.film ? watchLink(r, 'Watch →') : null));
@@ -167,6 +170,8 @@ async function board() {
 }
 
 /** An agent's model and effort level. They are stored as one text (see start in agent.js). */
+/** Why a run ended with zero: a critical-bleed row keeps the safety it had left; an empty bar left none. */
+const fate = (r) => (r.health > 0 ? 'Critical bleed' : 'Safety ran out');
 const agentName = (r) => (/ · .*effort/.test(r.model) ? r.model : `${r.model} · effort not stated`);
 
 const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
@@ -708,6 +713,7 @@ function weigh() {
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
   if (left !== run.left) run.moves.hurt(ms(), left);
   run.left = left;
+  if (!harm.critical) run.lastSafety = health;
   run.health = harm.critical ? 0 : health;
   run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
   gauges(run.health, run.progress);
@@ -822,6 +828,9 @@ export function end(outcome) {
       surgery: result.surgery, rules: RULES[result.surgery], player: r.player, username: r.username, model: r.model,
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
+    // A run ended by a great artery keeps the safety it still had then, so that the board can tell
+    // it from one whose safety ran out (0). The score is zero either way.
+    if (result.critical) row.health = Math.max(0.1, Math.round((r.lastSafety ?? HEALTH) * 10) / 10);
     const { carve } = atlas;
     const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film, live: r.moves.out() } };
     try {
