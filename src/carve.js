@@ -146,6 +146,21 @@ export class CarveVolume {
     return this.data[x + y * this.nx + z * this.nx * this.ny] > 127;
   }
 
+  /** Exact voxel index box (inclusive) covering `this.bounds`, or null if empty. */
+  boundsBox() {
+    if (this.bounds.isEmpty()) return null;
+    const lo = this.bounds.min, hi = this.bounds.max, m = this.min;
+    const b = {
+      x0: Math.max(1, Math.floor((lo.x - m.x) / VOXEL)),
+      y0: Math.max(1, Math.floor((lo.y - m.y) / VOXEL)),
+      z0: Math.max(1, Math.floor((lo.z - m.z) / VOXEL)),
+      x1: Math.min(this.nx - 2, Math.ceil((hi.x - m.x) / VOXEL) - 1),
+      y1: Math.min(this.ny - 2, Math.ceil((hi.y - m.y) / VOXEL) - 1),
+      z1: Math.min(this.nz - 2, Math.ceil((hi.z - m.z) / VOXEL) - 1),
+    };
+    return b.x0 > b.x1 || b.y0 > b.y1 || b.z0 > b.z1 ? null : b;
+  }
+
   /** Voxel index box (inclusive) covering a world box, kept off the outer layer of cells. */
   indexBox(minX, minY, minZ, maxX, maxY, maxZ) {
     const lo = (v, m) => Math.max(1, Math.floor((v - m) / VOXEL - 0.5) - 1);
@@ -157,7 +172,7 @@ export class CarveVolume {
     return b.x0 > b.x1 || b.y0 > b.y1 || b.z0 > b.z1 ? null : b;
   }
 
-  copyBox(b) {
+  copyBox(b, src = this.data) {
     const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1, dp = b.z1 - b.z0 + 1;
     const out = new Uint8Array(w * h * dp);
     const sl = this.nx * this.ny;
@@ -165,7 +180,7 @@ export class CarveVolume {
     for (let z = b.z0; z <= b.z1; z++) {
       for (let y = b.y0; y <= b.y1; y++) {
         const i = b.x0 + y * this.nx + z * sl;
-        out.set(this.data.subarray(i, i + w), o);
+        out.set(src.subarray(i, i + w), o);
         o += w;
       }
     }
@@ -286,13 +301,16 @@ export class CarveVolume {
     return true;
   }
 
-  /** Send a changed box of cells to the GPU without re-uploading the whole volume. */
-  upload(renderer, b) {
+  /** Send a changed box of cells to a 3D texture without re-uploading the whole volume. */
+  uploadTex(renderer, tex, src, b) {
     const gl = renderer.getContext();
-    const props = renderer.properties.get(this.texture);
-    if (!props.__webglTexture || this.texture.version !== props.__version) renderer.initTexture(this.texture);
-    const handle = renderer.properties.get(this.texture).__webglTexture;
-    const sub = this.copyBox(b);
+    const props = renderer.properties.get(tex);
+    if (!props.__webglTexture || tex.version !== props.__version) {
+      renderer.initTexture(tex);
+      return;
+    }
+    const handle = props.__webglTexture;
+    const sub = this.copyBox(b, src);
     renderer.state.bindTexture(gl.TEXTURE_3D, handle);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -301,6 +319,12 @@ export class CarveVolume {
       gl.RED, gl.UNSIGNED_BYTE, sub);
     renderer.state.unbindTexture();
   }
+
+  /** Send a changed box of carved cells to the GPU without re-uploading the whole volume. */
+  upload(renderer, b) { this.uploadTex(renderer, this.texture, this.data, b); }
+
+  /** Send a changed box of bone occupancy cells to the GPU without re-uploading the whole volume. */
+  uploadSolid(renderer, b) { if (this.solid) this.uploadTex(renderer, this.solid, this.solid.image.data, b); }
 
   markChanged(b) {
     this.active = true;

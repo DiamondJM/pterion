@@ -269,6 +269,38 @@ function cancelPreview() {
   if (previewSession) { previewSession.close(); previewSession = null; }
 }
 
+function opPreviewBox(carve, op) {
+  const nx = carve.nx, ny = carve.ny, nz = carve.nz, sl = nx * ny;
+  let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
+  if (op.opening) {
+    const s = op.opening;
+    for (let at = 0; at < s.length;) {
+      const i = s[at] + s[at + 1] * 256 + s[at + 2] * 65536 + s[at + 3] * 16777216, n = s[at + 4];
+      at += 5 + n;
+      const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / sl) | 0;
+      if (x < x0) x0 = x; if (x + n - 1 > x1) x1 = x + n - 1;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    return x0 > x1 ? null : { x0, y0, z0, x1, y1, z1 };
+  }
+  for (const zone of op.zones) {
+    const cells = zone.at;
+    for (let k = 0; k < cells.length; k++) {
+      const i = cells[k];
+      const z = (i / sl) | 0, rem = i - z * sl, y = (rem / nx) | 0, x = rem - y * nx;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+  }
+  if (x0 > x1) return null;
+  return {
+    x0: Math.max(1, x0 - 3), y0: Math.max(1, y0 - 3), z0: Math.max(1, z0 - 3),
+    x1: Math.min(nx - 2, x1 + 3), y1: Math.min(ny - 2, y1 + 3), z1: Math.min(nz - 2, z1 + 3),
+  };
+}
+
 /**
  * Carve an operation's target bone zones cleanly into `carve` and cache the compact `{ box, data }`
  * sub-volume per operation so subsequent approach switches upload in ~0.5 ms with zero jank.
@@ -282,31 +314,21 @@ function cutApproach(carve, renderer, op) {
   if (op.opening) { apply(carve, renderer, [op.opening]); return; }
   const cached = cutCache.get(op.id);
   if (cached) {
+    atlas.grid.showSolid(renderer, cached.box);
     carve.writeBox(cached.box, cached.data);
     carve.markChanged(cached.box);
     carve.upload(renderer, cached.box);
     return;
   }
-  atlas.grid.showSolid();
+  const b = opPreviewBox(carve, op);
+  if (!b) return;
+  atlas.grid.showSolid(renderer, b);
   const label = op.label, solid = carve.solid.image.data, d = carve.data;
-  const nx = carve.nx, ny = carve.ny, nz = carve.nz, sl = nx * ny;
-  let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
+  const nx = carve.nx, ny = carve.ny, sl = nx * ny;
   for (const zone of op.zones) {
     const cells = zone.at;
-    for (let k = 0; k < cells.length; k++) {
-      const i = cells[k];
-      d[i] = 255;
-      const z = (i / sl) | 0, rem = i - z * sl, y = (rem / nx) | 0, x = rem - y * nx;
-      if (x < x0) x0 = x; if (x > x1) x1 = x;
-      if (y < y0) y0 = y; if (y > y1) y1 = y;
-      if (z < z0) z0 = z; if (z > z1) z1 = z;
-    }
+    for (let k = 0; k < cells.length; k++) d[cells[k]] = 255;
   }
-  if (x0 > x1) return;
-  const b = {
-    x0: Math.max(1, x0 - 3), y0: Math.max(1, y0 - 3), z0: Math.max(1, z0 - 3),
-    x1: Math.min(nx - 2, x1 + 3), y1: Math.min(ny - 2, y1 + 3), z1: Math.min(nz - 2, z1 + 3),
-  };
   // Close 1-voxel interior suture pinholes surrounded on opposing sides by removed bone.
   const closeIdx = [];
   for (let z = b.z0; z <= b.z1; z++) {
@@ -381,7 +403,14 @@ function prewarmOps() {
       await previewSettled;
       await idleYield(150);
       if (document.body.dataset.screen !== 'compete' || active()) break;
-      await operation(other).catch(() => {});
+      const otherOp = await operation(other).catch(() => null);
+      if (otherOp && previewSession && document.body.dataset.screen === 'compete' && !active()) {
+        await idleYield(150);
+        if (previewSession && document.body.dataset.screen === 'compete' && !active()) {
+          const b = opPreviewBox(atlas.carve, otherOp);
+          if (b) atlas.grid.showSolid(atlas.renderer, b);
+        }
+      }
     }
     prewarmingCuts = false;
   })();

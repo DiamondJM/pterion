@@ -710,7 +710,12 @@ const startsOn = (p) => isDefaultOn(p) && !SMALL.includes(p.size);
 async function load() {
   const meta = await (await fetch('data/atlas.json', { cache: 'no-cache' })).json();
   const size = Math.max(...meta.parts.map((m) => Math.max(m.vOff + m.vCount * 12, m.iOff + m.iCount * 2)));
-  const buf = await fetchBuffer('data/atlas.bin', size, (p) => { $('#loading-bar').style.width = `${Math.round(p * 100)}%`; });
+  const buf = await fetchBuffer('data/atlas.bin', size, (p) => {
+    const pct = Math.round(p * 100);
+    $('#loading-bar').style.width = `${pct}%`;
+    const al = $('#approach-loading');
+    if (al) al.textContent = pct < 100 ? `Loading specimen ${pct}%` : 'Preparing preview…';
+  });
   if (buf.byteLength < size) throw new Error(`data/atlas.bin is incomplete: ${buf.byteLength} of ${size} bytes`);
   groups = meta.groups;
   defaultOff = new Set(meta.defaultOff);
@@ -828,7 +833,10 @@ function syncGrid() {
   if (key === boneKey) return;
   boneKey = key;
   grid.setBones(bones);
-  if (carve.active) grid.showSolid();
+  if (carve.active) {
+    const b = carve.boundsBox();
+    if (b) grid.showSolid(renderer, b);
+  }
 }
 
 /** Note in the log which structures have just been shown or hidden. */
@@ -1028,7 +1036,10 @@ const carveBoxPad = new THREE.Box3();
 function syncCarve() {
   if (!carve) return;
   const show = carve.active && state.boneOpacity >= 1;
-  if (show) grid.showSolid();
+  if (show) {
+    const b = carve.boundsBox();
+    if (b) grid.showSolid(renderer, b);
+  }
   wallUniforms.uBoxMin.value.copy(carve.bounds.min).addScalar(-1.5);
   wallUniforms.uBoxMax.value.copy(carve.bounds.max).addScalar(1.5);
   carveBoxPad.min.copy(wallUniforms.uBoxMin.value);
@@ -2385,12 +2396,10 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
     setHovered(null);
     if (kept.section) setSection(false);
     opacity(1);
-    // Load all skull + cervical bone occupancies into carve.solid once so switching preview scenes
-    // (e.g. Pterional <-> Far lateral) never re-uploads the 14 MB solid 3D texture mid-animation.
+    // Point BoneGrid at all skull + cervical bones; showSolid() fills only the tiles touched by the cut.
     if (grid) {
       boneKey = '__preview__';
       grid.setBones(parts.filter((p) => p.capKey === 'bone'));
-      grid.showSolid();
     }
     setScene({ show, hide, cut });
   } catch (err) {
