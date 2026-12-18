@@ -123,6 +123,7 @@
     <section class="approach-card" aria-label="Approach preview">
       <div class="approach-stage" id="approach-stage" aria-hidden="true">
         <canvas id="approach-canvas" width="1200" height="600"></canvas>
+        <span class="approach-loading" id="approach-loading">Loading specimen&hellip;</span>
         <div class="stage-reticle"></div>
         <span class="approach-badge" id="approach-badge">RIGHT PTERIONAL</span>
       </div>
@@ -244,9 +245,6 @@
 <div id="app">
   <header id="topbar" class="app-topbar">
     <div class="topbar-left">
-      <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle anatomy panel" aria-expanded="true" aria-controls="sidebar" title="Show or hide anatomy layers and structures">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
-      </button>
       <a class="topbar-brand" href="#" title="Back to entry page">
         <span class="topbar-mark" aria-hidden="true">
           <svg class="wing" viewBox="34 35 128 145">
@@ -260,6 +258,9 @@
           <span class="topbar-sub">CRANIAL ATLAS</span>
         </span>
       </a>
+      <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle anatomy panel" aria-expanded="true" aria-controls="sidebar" title="Show or hide anatomy layers and structures">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+      </button>
     </div>
 
     <div class="topbar-center">
@@ -563,7 +564,7 @@
               <div class="sec-checks">
                 <label class="check"><input type="checkbox" id="sec-vessels" checked> Cut vessels too</label>
                 <label class="check"><input type="checkbox" id="sec-outline" checked> Show plane outline</label>
-                <label class="check"><input type="checkbox" id="sec-wheel" checked> Scroll moves slice</label>
+                <label class="check desktop-only"><input type="checkbox" id="sec-wheel" checked> Scroll moves slice</label>
               </div>
               <p class="hint">Space-drag pans · Option/Alt-drag turns the cut · Pinch or Ctrl+scroll zooms · Arrow keys step 1 mm.</p>
             </div>

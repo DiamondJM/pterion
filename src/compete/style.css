@@ -83,13 +83,19 @@ body:not(.watching) #player { display: none; }
   background: var(--surface); border: 1px solid var(--rule);
   border-top: 2px solid var(--rule-strong); border-radius: var(--radius); overflow: hidden;
 }
-.approach-card { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); min-height: 384px; margin-top: 14px; }
+.approach-card { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); min-height: 460px; margin-top: 14px; }
 .approach-stage {
   position: relative; overflow: hidden; border-right: 1px solid var(--rule);
   background: radial-gradient(ellipse at 50% 48%, var(--stage-radial) 0%, var(--stage-bg) 74%);
 }
 #approach-canvas { display: block; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .24s ease; }
 #approach-canvas.on { opacity: 1; }
+.approach-loading {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 1;
+  font: 500 11px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--stage-muted);
+  transition: opacity .2s ease;
+}
+#approach-canvas.on + .approach-loading { opacity: 0; }
 .approach-stage .stage-reticle { z-index: 2; }
 .approach-badge {
   position: absolute; left: 20px; bottom: 18px; z-index: 2; padding: 3px 8px; pointer-events: none;
@@ -97,9 +103,9 @@ body:not(.watching) #player { display: none; }
   background: var(--stage-hud-bg); border: 1px solid var(--stage-hud-border); border-radius: var(--radius);
 }
 .approach-brief { display: flex; flex-direction: column; min-width: 0; }
-#op-about { margin: 0; padding: 10px 15px; font-size: 13px; line-height: 1.46; color: var(--ink-secondary); border-bottom: 1px solid var(--rule); }
-#op-goals { margin: 0; padding: 0; list-style: none; line-height: 1.26; }
-#op-goals li { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 4.5px 15px; border-bottom: 1px solid var(--rule-subtle); font-size: 12.5px; }
+#op-about { margin: 0; padding: 9px 14px; font-size: 12.5px; line-height: 1.42; color: var(--ink-secondary); border-bottom: 1px solid var(--rule); }
+#op-goals { margin: 0; padding: 0; list-style: none; line-height: 1.24; }
+#op-goals li { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 3.5px 14px; border-bottom: 1px solid var(--rule-subtle); font-size: 12px; }
 #op-goals li:last-child { border-bottom: 0; }
 #op-goals span { color: var(--muted); font: 11px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -252,9 +258,10 @@ body.watching .hud-actions, body.watching #info, body.watching #tool { display: 
 }
 #hud-clock { font: 600 16px/1 var(--mono); font-variant-numeric: tabular-nums; min-width: 48px; }
 .hud-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+#hud .btn.sm { height: 26px; }
 
 .gauge {
-  --meter: var(--ok); position: relative; width: 152px; height: 24px;
+  --meter: var(--ok); position: relative; width: 152px; height: 26px;
   border-radius: var(--radius); overflow: hidden;
   background: var(--surface); border: 1px solid var(--control-border);
 }
@@ -269,7 +276,7 @@ body.watching .hud-actions, body.watching #info, body.watching #tool { display: 
 #hud-progress { --meter: var(--accent); }
 #hud-progress i { width: 0; }
 #hud-progress::after { content: ""; position: absolute; left: 50%; bottom: 0; height: 5px; width: 1.5px; background: var(--rule-strong); opacity: .55; }
-.gauge span { position: absolute; inset: 0; text-align: center; color: var(--ink); font: 600 11px/22px var(--mono); font-variant-numeric: tabular-nums; }
+.gauge span { position: absolute; inset: 0; text-align: center; color: var(--ink); font: 600 11px/24px var(--mono); font-variant-numeric: tabular-nums; }
 #hud-health.hit { animation: hit .35s; }
 @keyframes hit { 30% { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent); } }
 
