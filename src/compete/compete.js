@@ -150,7 +150,7 @@ async function board() {
       el('td', 'num rank-cell', over ? '' : String(k + 1)),
       el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
-      el('td', 'num score', r.score.toFixed(1), over ? el('small', 'fate', 'Critical bleed') : null),
+      el('td', 'num score', r.score.toFixed(1), over ? el('small', 'fate', fate(r)) : null),
       el('td', 'num', over ? '' : r.health.toFixed(1)),
       el('td', 'num', clock(r.seconds)),
       el('td', 'num watch-cell', r.film ? watchLink(r, 'Watch →') : null));
@@ -167,6 +167,8 @@ async function board() {
 }
 
 /** An agent's model and effort level. They are stored as one text (see start in agent.js). */
+/** Why a run ended with zero: a critical-bleed row keeps the safety it had left; an empty bar left none. */
+const fate = (r) => (r.health > 0 ? 'Critical bleed' : 'Safety ran out');
 const agentName = (r) => (/ · .*effort/.test(r.model) ? r.model : `${r.model} · effort not stated`);
 
 const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
@@ -708,6 +710,7 @@ function weigh() {
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
   if (left !== run.left) run.moves.hurt(ms(), left);
   run.left = left;
+  if (!harm.critical) run.lastSafety = health;
   run.health = harm.critical ? 0 : health;
   run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
   gauges(run.health, run.progress);
@@ -822,6 +825,9 @@ export function end(outcome) {
       surgery: result.surgery, rules: RULES[result.surgery], player: r.player, username: r.username, model: r.model,
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
+    // A run ended by a great artery keeps the safety it still had then, so that the board can tell
+    // it from one whose safety ran out (0). The score is zero either way.
+    if (result.critical) row.health = Math.max(0.1, Math.round((r.lastSafety ?? HEALTH) * 10) / 10);
     const { carve } = atlas;
     const evidence = { result, events: [...atlas.log.events], film: { grid: { size: [carve.nx, carve.ny, carve.nz], min: carve.min.toArray() }, steps: r.film, live: r.moves.out() } };
     try {
