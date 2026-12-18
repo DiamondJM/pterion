@@ -58,9 +58,9 @@ const order = (a, b) => b.score - a.score || (a.outcome !== 'completed') - (b.ou
 /** The runs of one operation, best first. `player` is 'human', 'agent' or 'both'. */
 export async function leaderboard(surgery, player = 'both') {
   if (!shared) {
-    return kept().filter((r) => r.surgery === surgery && r.rules === RULES && (player === 'both' || r.player === player)).sort(order).slice(0, 100);
+    return kept().filter((r) => r.surgery === surgery && r.rules === RULES[surgery] && (player === 'both' || r.player === player)).sort(order).slice(0, 100);
   }
-  const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES })}`);
+  const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES[surgery] })}`);
   if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
   return (await res.json()).runs.map((r) => ({ ...r, film: true }));
 }

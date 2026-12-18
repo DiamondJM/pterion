@@ -5,7 +5,8 @@
 // The simulator does not know about any of this beyond a few switches (beginCompete, hooks and
 // state.locked in src/main.js). A run is watched through the tool log: after every contact and
 // every stroke, and four times a second for the time that drains away, both bars are worked out
-// again (score.js). The score is the two added up. Opening a great artery ends the run with zero.
+// again (score.js). The score is the two added up. Opening a great artery ends the run with zero, and so
+// does safety running out.
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
@@ -16,7 +17,7 @@ const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
 const ABOUT = {
   'pterional': 'A right frontotemporal craniotomy: one flap, in front of and below the pterion rather than centred on it, with the sphenoid ridge drilled flat and the orbit left closed.',
-  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and with it the orbital rim, the front of the orbital roof and lateral wall, and the zygoma with its arch.',
+  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and an osteotomy of the orbital bar: a McCarty keyhole, the lateral wall cut down to the inferior orbital fissure, the malar eminence and the arch root cut, and the roof and rim cut to the foramen. The bone has to come away in pieces.',
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
 };
 const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };
@@ -109,7 +110,7 @@ async function lobby() {
   try {
     const op = await operation(id);
     if (id !== chosen) return;
-    const goals = [...op.zones.map((z) => [z.title, z.points]), ['Bone flap in one piece', op.flap.points]];
+    const goals = [...op.zones.map((z) => [z.title, z.points]), ...(op.flap.points ? [['Bone flap in one piece', op.flap.points]] : [])];
     $('#op-goals').replaceChildren(...goals.map(([t, p]) => el('li', '', t, el('span', '', `${p} points`))));
   } catch (err) {
     $('#op-goals').replaceChildren(el('li', '', `This operation could not be loaded (${err.message}). Try reloading the page.`));
@@ -705,14 +706,14 @@ function weigh() {
     if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name, true);
   }
   run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
-  if (health <= 0 && run.health > 0) note('Safety is at 0. Only progress counts now.', true);
   if (left !== run.left) run.moves.hurt(ms(), left);
   run.left = left;
   run.health = harm.critical ? 0 : health;
   run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
   gauges(run.health, run.progress);
   $('#hud-finish').disabled = !run.dryRun && !ready();
-  if (harm.critical) end('critical');
+  // A great artery opened, or safety run out: the run is over, with zero.
+  if (harm.critical || health <= 0) end('critical');
 }
 /** Enough has been done to hand the run in. Goes by the number on the bar. */
 const ready = () => Number(run.progress.toFixed(1)) >= HAND_IN;
@@ -805,7 +806,9 @@ export function end(outcome) {
     const all = strokes();
     // The last moments of a stroke can do more harm than was weighed while it was on.
     if (outcome === 'completed' && damage(r.op, all).critical) outcome = 'critical';
-    const result = evaluate(r.op, { carve: atlas.carve, grid: atlas.grid, strokes: all, seconds: (r.ended - r.t0) / 1000, outcome });
+    const at = { carve: atlas.carve, grid: atlas.grid, strokes: all, seconds: (r.ended - r.t0) / 1000 };
+    let result = evaluate(r.op, { ...at, outcome });
+    if (outcome === 'completed' && result.health <= 0) result = evaluate(r.op, { ...at, outcome: outcome = 'critical' }); // nothing was left of safety
     r.result = result;
     r.health = result.health; r.progress = result.progress;
     gauges(result.health, result.progress); // the bars stop at what was scored
@@ -816,7 +819,7 @@ export function end(outcome) {
       return { ...result, dryRun: true, saved: said.textContent };
     }
     const row = {
-      surgery: result.surgery, rules: RULES, player: r.player, username: r.username, model: r.model,
+      surgery: result.surgery, rules: RULES[result.surgery], player: r.player, username: r.username, model: r.model,
       score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
     const { carve } = atlas;
@@ -838,13 +841,14 @@ function verdict(v) {
   box.classList.toggle('bleed', v.outcome === 'critical');
   const kicker = $('#verdict-kicker');
   if (kicker) {
-    kicker.textContent = v.outcome === 'critical' ? 'CRITICAL BLEEDING'
+    kicker.textContent = v.outcome === 'critical' ? (v.critical ? 'CRITICAL BLEEDING' : 'SAFETY RAN OUT')
       : run.dryRun ? 'DRY RUN · LOCAL VERDICT' : 'APPROACH VERDICT';
   }
-  $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — critical bleeding`
+  $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — ${v.critical ? 'critical bleeding' : 'safety ran out'}`
     : `${run.op.title} approach`;
   $('#verdict-text').textContent = v.outcome === 'critical'
-    ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
+    ? (v.critical ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
+      : 'Safety reached 0. The run ends here, with a score of zero.')
     : '';
   const facts = [el('b', '', v.score.toFixed(1))];
   if (v.outcome === 'completed') {
@@ -854,7 +858,7 @@ function verdict(v) {
   $('#verdict-score').replaceChildren(...facts);
   const line = (a, b) => el('div', '', el('span', '', a), el('span', '', b));
   const work = el('div', '', el('h3', '', 'Progress'),
-    ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`));
+    ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), ...(v.flap.points ? [line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`)] : []));
   const harm = el('div', '', el('h3', '', 'Safety lost'),
     ...(v.time_lost ? [line('Time', `−${v.time_lost}`)] : []),
     ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('No harm done', '')]));
@@ -876,7 +880,7 @@ export function standing() {
   return {
     surgery: run.op.id, seconds_used: Math.round(seconds()), safety: Math.round(run.health * 10) / 10, progress: Math.round(run.progress * 10) / 10,
     harm: run.harm ? [...run.harm.items, ...run.stray.items].slice(0, 8).map((h) => ({ name: h.name, depth_mm: h.depth && Math.round(h.depth * 10) / 10, points: Math.round(h.points * 10) / 10 })) : [],
-    over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : 'the run has ended') : undefined,
+    over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : run.health <= 0 ? 'safety ran out: the score is zero' : 'the run has ended') : undefined,
   };
 }
 

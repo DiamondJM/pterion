@@ -3,18 +3,25 @@
 // A run has two bars. Safety starts at 50; harm and time take from it. (The code, the recordings
 // and the database call it health.) Progress starts at 0 and goes to 50 as the operation is done.
 // The score is the two added up, at any moment: what the bars show when the run is handed in is
-// what it scores. Opening a great artery makes it zero.
+// what it scores. Opening a great artery makes it zero, and so does letting health run out (outcome
+// 'critical' either way; `critical` names the artery when there is one).
 //
 // Nothing here touches the page. damage() needs only the tool log. progressOf() looks at which
 // cells of the bone grid are gone, against the zones tools/build_compete.py worked out. If any of
-// it changes, raise RULES: a leaderboard only compares runs scored under the same rules.
+// it changes, raise that operation's RULES: a leaderboard only compares runs scored under the same rules.
 
 // 2: time costs from the start, and more (2026-12-15). 3: dura opens, and covers what is under it until then (2026-12-16).
 // 4: scored as under 3, but runs are recorded with their movement; the boards start empty (2026-12-16)
 // 5: the score is health (50, drained by harm and time) plus progress (up to 50) (2026-12-16). Dura that is hidden is no longer let off
 //    over the sphenoid and zygoma; the one run listed by then had not used that, so still rule 5.
 // 6: the orbitozygomatic flap reaches forward across the frontal bone to the supraorbital foramen (2026-12-16)
-export const RULES = 6;
+// From 7 on, each operation has its own number, so that a change to one empties only its own board.
+// 7: (pterional) the five parts of the craniotomy count only as far as their bone came away in a piece
+//    rather than ground down, as in the orbitozygomatic below (2026-12-17)
+// 7: (orbitozygomatic) scored by its cuts: a McCarty keyhole, the lateral wall down to the inferior orbital
+//    fissure, the malar eminence, the arch, roof and rims, each counted only as far as its bone came away in a
+//    piece rather than ground down (2026-12-17)
+export const RULES = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
 export const HEALTH = 50;     // what the health bar starts at: a point of harm takes one off it
@@ -29,6 +36,7 @@ const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
 const TIME_PER_MIN = 5;       // health, from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
 const OPEN = 0.9;             // share of a line of sight's bone that has to be gone for it to count as open
+const LIFTED = 254;           // a cell of bone that came away in a piece (LIFTED in carve.js)
 const ELOQUENT = /medulla|pons|midbrain|brainstem|spinal cord/i;
 
 export async function loadOperation(id) {
@@ -85,7 +93,7 @@ function linesOf(cells, d, nx, ny) {
  * (worst first), and the great artery that was opened, if one was. Runs from before rule 3 are
  * charged for dura as they were then: by how deep the burr went.
  */
-export function damage(op, strokes, rules = RULES) {
+export function damage(op, strokes, rules = RULES[op.id]) {
   const dura = { deep: 0, sum: 0, strokes: 0 };
   const seen = new Map(); // structure -> how it was reached
   let critical = null;
@@ -197,20 +205,34 @@ export const healthAt = (left, seconds) => Math.max(0, left - TIME_PER_MIN * sec
 
 // ---------------------------------------------------------------- the operation
 
-/** How far each zone has been opened, 0 to 1. */
+/**
+ * How far each zone has been opened, 0 to 1. A zone marked `lift` counts its bone that came away
+ * in pieces, and the bone drilled away in it only up to as much again: the cuts that freed the
+ * pieces count, bone ground away instead of lifted does not. A line of sight there is lifted when
+ * half its cells are.
+ */
 function opened(op, carve) {
   const d = carve.data;
+  const share = (z, lifted, drilled, of) => (z.lift ? lifted + Math.min(drilled, lifted) : lifted + drilled) / of;
   return op.zones.map((z) => {
     if (!z.view) {
-      let n = 0;
-      for (const i of z.at) if (d[i] > 127) n++;
-      return n / z.at.length;
+      let lifted = 0, drilled = 0;
+      for (const i of z.at) if (d[i] === LIFTED) lifted++; else if (d[i] > 127) drilled++;
+      return share(z, lifted, drilled, z.at.length);
     }
-    const all = new Uint16Array(z.line.count), gone = new Uint16Array(z.line.count);
-    for (let k = 0; k < z.at.length; k++) { all[z.line[k]]++; if (d[z.at[k]] > 127) gone[z.line[k]]++; }
-    let n = 0;
-    for (let k = 0; k < all.length; k++) if (gone[k] >= OPEN * all[k]) n++;
-    return n / all.length;
+    const n = z.line.count, all = new Uint16Array(n), gone = new Uint16Array(n), up = new Uint16Array(n);
+    for (let k = 0; k < z.at.length; k++) {
+      const v = d[z.at[k]], l = z.line[k];
+      all[l]++;
+      if (v > 127) gone[l]++;
+      if (v === LIFTED) up[l]++;
+    }
+    let lifted = 0, drilled = 0;
+    for (let k = 0; k < n; k++) {
+      if (gone[k] < OPEN * all[k]) continue;
+      if (2 * up[k] >= all[k]) lifted++; else drilled++;
+    }
+    return share(z, lifted, drilled, n);
   });
 }
 
@@ -232,7 +254,7 @@ export function progressOf(op, carve, strokes) {
 }
 
 /** Score a run. `outcome` is 'completed' or 'critical'; a critical run scores zero. */
-export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = RULES }) {
+export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = RULES[op.id] }) {
   if (carve.nx !== op.grid.size[0] || carve.ny !== op.grid.size[1] || carve.nz !== op.grid.size[2]) {
     throw new Error('The scoring data was made for another version of the atlas: run tools/build_compete.py');
   }
@@ -242,7 +264,7 @@ export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = R
   // Both rounded first, so that the two numbers on the screen add up to the third.
   const alive = outcome === 'completed', health = alive ? round(healthAt(left, seconds)) : 0, done = alive ? round(progress) : 0;
   return {
-    rules: RULES, surgery: op.id, outcome, score: round(health + done), health, progress: done, seconds: Math.round(seconds),
+    rules: RULES[op.id], surgery: op.id, outcome, score: round(health + done), health, progress: done, seconds: Math.round(seconds),
     time_lost: round(left - healthAt(left, seconds)),
     flap: { cm3: round(flap.cm3), earned: round(flap.earned), points: flap.points },
     zones: zones.map((z) => ({ ...z, earned: round(z.earned) })),

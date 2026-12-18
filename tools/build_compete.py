@@ -109,6 +109,11 @@ def pterional_zones(H, weights):
 
 def pterional(H):
     zones, masks = pterional_zones(H, (7, 8, 5, 9, 7, 7))
+    # The craniotomy counts bone that came away in a flap, and drilled bone only up to as much again
+    # (rules 7, 2026-12-17): grinding the opening away earns nothing by itself. The ridge is drilled.
+    for q in zones:
+        if q['id'] != 'ridge':
+            q['lift'] = True
     vault = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone')
     near = outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 8
     allowed = vault & near & (H.x < -12)
@@ -119,41 +124,82 @@ def pterional(H):
 
 
 def orbitozygomatic(H):
-    zones, masks = pterional_zones(H, (3, 4, 3, 5, 4, 3))
+    """The cuts of an orbitozygomatic osteotomy, scored by the bone they free (rules 7).
+
+    The frontotemporal flap is the pterional one carried forward to the supraorbital foramen. The
+    orbital part follows the user's own run (2026-12-17) and the textbook one-piece osteotomy: a
+    McCarty keyhole at the frontosphenoid suture behind the frontozygomatic suture, opening the
+    anterior fossa above and the orbit below; from its orbital side a cut down the lateral wall to
+    the inferior orbital fissure; from the fissure a cut out across the malar eminence; a cut
+    through the root of the arch; and across the roof and the superior rim lateral to the
+    supraorbital foramen. Every zone but the keyhole and the ridge counts bone that came away in a
+    piece ('lift'), whichever tool cut the piece free, and bone drilled away only up to as much as
+    came away in pieces (the cuts themselves): bone ground away earns nothing by itself. One piece
+    or two both do.
+    """
+    zones, masks = pterional_zones(H, (3, 3, 2, 4, 3, 3))
+    for q in zones:
+        if q['id'] != 'ridge':
+            q['lift'] = True
     L, x, y, z = H.L, H.x, H.y, H.z
     frontal, zyg, sph, temp = (H.bone(n) for n in ('Frontal bone', 'Right zygomatic bone', 'Sphenoid bone', 'Right temporal bone'))
     orbit = H.cells(L['orbit'])
     by_orbit = dilate(orbit, 9)          # bone within 7 mm of the orbital cavity
-    notch = -25.0                        # the supraorbital notch: the rim is cut lateral to it
-    # The flap is larger than a pterional one: its frontal limb comes forward across the frontal
-    # bone and down to the rim at the supraorbital foramen, where the supraorbital nerve leaves
-    # the orbit (its lowest point in the atlas). Above the rim the medial edge leans out a little,
-    # and the flap is as high as the pterional outline. What the pterional zones already have
-    # stays theirs.
+    lining = dilate(orbit, 4) & ~orbit   # the walls themselves
+    # The supraorbital foramen: where the supraorbital nerve leaves the orbit (its lowest point in
+    # the atlas). The rim and roof are cut lateral to it.
     nerve, _ = H.atlas.named('Right supra-orbital nerve')
     fx, fy = nerve[np.argmin(nerve[:, 1])][:2]
+    # The frontozygomatic suture, and the McCarty keyhole: on the frontosphenoid suture where the
+    # roof meets the lateral wall, 6 to 18 mm behind the frontozygomatic suture.
+    fz = frontal & dilate(zyg, 1) & (x < 0)
+    FZ = np.array([x[fz].mean(), y[fz].mean(), z[fz].mean()])
+    fs = frontal & dilate(sph, 1) & lining & (z > FZ[2] - 18) & (z < FZ[2] - 6) & (x < FZ[0] + 18)
+    K = np.array([x[fs].mean(), y[fs].mean(), z[fs].mean()])
+    print('  frontozygomatic suture', FZ.round(1), 'keyhole', K.round(1), 'supraorbital foramen', round(float(fx), 1), round(float(fy), 1))
+    keyhole = (frontal | sph) & (np.sqrt((x - K[0]) ** 2 + (y - K[1]) ** 2 + (z - K[2]) ** 2) < 6)
+    # The anterior end of the inferior orbital fissure, where the zygoma closes it: the gap between
+    # the sphenoid or zygoma above and the maxilla below, beside the orbit.
+    up, mx = dilate(sph | zyg, 8), dilate(H.bone('Right maxilla'), 8)
+    gap = (H.owner == 0) & up & mx & dilate(orbit, 5) & ~orbit & (x < -28) & (z > 48) & (z < 66)
+    IOF = np.array([x[gap].mean(), y[gap].mean(), z[gap].mean()])
+    print('  inferior orbital fissure, front end', IOF.round(1))
     taken = np.logical_or.reduce(masks)
     top = L['pterion'][1] + max(v for _, v in E.OUTLINE)
     medial = frontal & ~taken & ~by_orbit & (x < fx - 0.25 * np.clip(y - fy, 0, None)) & (y > fy - 2) & (y < top) & (z > L['pterion'][2] + 8)
-    # The rim: frontal bone over the front of the orbit, and the frontal process of the zygoma.
-    rim = (frontal & by_orbit & (x < notch) & (z > 62) & (y > -2)) | (zyg & (y > -18) & (y < 8))
-    # The roof and lateral wall behind the rim, as far back as the two osteotomies meet.
-    walls = (frontal | sph | zyg) & dilate(orbit, 4) & (x < notch) & (z > 46) & (z <= 62) & (y > -20) & ~rim
-    # The upper part of the zygoma's body with its temporal process, and the arch to its root,
-    # in front of the articular tubercle.
-    body = zyg & ~rim & ~walls & (y > -38 + 0.45 * np.clip(z - 50, 0, 30))
-    arch = temp & (x < -55) & (y < -18) & (y > -36) & (z > 16)
+    front, back = 62, K[2] - 4          # the rim lies in front of z 62; the walls go back past the keyhole
+    sup_rim = frontal & by_orbit & (x < fx) & (z > front) & (y > -2) & ~keyhole
+    lat_rim = zyg & (z > front) & (y > -18) & (y < 8)
+    # The roof is cut from the keyhole forward and medially to the rim at the foramen: what lies
+    # lateral to that line comes away.
+    edge = K[0] + (fx - K[0]) * np.clip((z - K[2]) / (front - K[2]), 0, 1)
+    roof = frontal & lining & (x < edge) & (z > back) & (z <= front) & (y > -2) & ~keyhole & ~sup_rim
+    wall = (sph | zyg) & lining & (x < K[0] + 12) & (z > back) & (z <= front) & ~keyhole & ~lat_rim
+    to_iof = wall & (y < IOF[1] + 8)
+    wall &= ~to_iof & (y > IOF[1] + 8)
+    # The upper part of the zygoma's body, above the malar cut from the fissure out across the
+    # eminence, and the arch back to its root in front of the articular tubercle.
+    oz = sup_rim | lat_rim | roof | wall | to_iof
+    malar = zyg & ~oz & (y > -38 + 0.45 * np.clip(z - 50, 0, 30)) & (z > 30)
+    arch = (temp & (x < -55) & (y < -18) & (y > -36) & (z > 16)) | (zyg & ~oz & ~malar & (z <= 30) & (y > -36))
     extra = [
-        (zone('medial_frontal', 'Frontal bone to the supraorbital foramen', 6, 0.65, None, 'forward across the frontal bone and down to the rim at the supraorbital foramen'), medial),
-        (zone('rim', 'Orbital rim', 7, 0.65, None, 'the superior rim lateral to the supraorbital notch, and the lateral rim'), rim),
-        (zone('walls', 'Orbital roof and lateral wall', 5, 0.55, None, 'the front part of both, behind the rim'), walls),
-        (zone('zygoma', 'Zygoma and arch', 5, 0.60, None, 'the upper body of the zygoma and the arch, back to its root'), body | arch),
+        (zone('medial_frontal', 'Frontal bone to the supraorbital foramen', 4, 0.65, None, 'forward across the frontal bone and down to the rim at the supraorbital foramen'), medial),
+        (zone('mccarty', 'McCarty keyhole', 4, 0.5, None, 'a burr hole on the frontosphenoid suture behind the frontozygomatic suture, into the anterior fossa above and the orbit below'), keyhole),
+        (zone('sup_rim', 'Superior orbital rim', 4, 0.65, None, 'the rim from the frontozygomatic suture to the supraorbital foramen'), sup_rim),
+        (zone('lat_rim', 'Lateral orbital rim', 3, 0.65, None, 'the frontal process of the zygoma'), lat_rim),
+        (zone('roof', 'Orbital roof', 3, 0.55, None, 'the roof lateral to a cut from the keyhole forward to the rim at the supraorbital foramen'), roof),
+        (zone('lat_wall', 'Lateral orbital wall', 3, 0.55, None, 'from the keyhole down the lateral wall, behind the rim'), wall),
+        (zone('to_iof', 'Down to the inferior orbital fissure', 4, 0.55, None, 'the lowest 8 mm of the lateral wall, where its cut meets the fissure'), to_iof),
+        (zone('malar', 'Malar eminence', 4, 0.6, None, 'the upper body of the zygoma, above a cut from the fissure out across the eminence'), malar),
+        (zone('arch', 'Zygomatic arch', 3, 0.6, None, 'the arch back to its root'), arch),
     ]
     for q, m in extra:
+        if q['id'] != 'mccarty':
+            q['lift'] = True
         zones.append(q); masks.append(m)
     allowed = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone', 'Right zygomatic bone')
-    near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(medial | rim | walls | body | arch, 8)
-    return dict(title='Orbitozygomatic', side='right', flap=dict(points=5, full_cm3=6.0),
+    near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(medial | oz | keyhole | malar | arch, 8)
+    return dict(title='Orbitozygomatic', side='right', flap=dict(points=0, full_cm3=6.0),
                 view=dict(az=58, el=10, target=[-30, 0, 35], dist=470), show=[],
                 retract=['Sphenoid bone', 'Right zygomatic bone'], zones=zones, masks=masks, allowed=allowed & near & (x < -12), guards=[])
 
