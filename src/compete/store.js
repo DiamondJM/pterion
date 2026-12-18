@@ -56,14 +56,16 @@ export async function load(id) {
 
 const order = (a, b) => b.score - a.score || (a.outcome !== 'completed') - (b.outcome !== 'completed') || a.seconds - b.seconds;
 
-/** The runs of one operation, best first. `player` is 'human', 'agent' or 'both'. */
+const BOARD = 10; // runs a leaderboard shows
+
+/** The best runs of one operation, at most BOARD of them. `player` is 'human', 'agent' or 'both'. */
 export async function leaderboard(surgery, player = 'both') {
   if (!shared) {
-    return kept().filter((r) => r.surgery === surgery && r.rules === RULES[surgery] && (player === 'both' || r.player === player)).sort(order).slice(0, 100);
+    return kept().filter((r) => r.surgery === surgery && r.rules === RULES[surgery] && (player === 'both' || r.player === player)).sort(order).slice(0, BOARD);
   }
   const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES[surgery] })}`);
   if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
-  return (await res.json()).runs.map((r) => ({ ...r, film: true }));
+  return (await res.json()).runs.slice(0, BOARD).map((r) => ({ ...r, film: true }));
 }
 
 /**
