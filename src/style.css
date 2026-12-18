@@ -175,7 +175,7 @@ kbd {
 }
 .topbar-brand:hover { background: var(--surface-muted); }
 .topbar-mark {
-  display: grid; place-items: center; width: 28px; height: 28px; flex: none;
+  display: grid; place-items: center; width: 30px; height: 30px; flex: none;
   border-radius: var(--radius); background: var(--ink); color: var(--surface);
 }
 .topbar-mark .wing {
@@ -264,7 +264,7 @@ kbd {
 }
 .sidebar-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 12px 8px 14px; border-bottom: 1px solid var(--rule); background: var(--header-band); flex: none;
+  padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--rule); background: var(--header-band); flex: none;
 }
 .sidebar-scroll {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
@@ -383,7 +383,7 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
   font-size: 12.5px; font-weight: 500; white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
-.btn.sm { padding: 4px 9px; font-size: 12px; }
+.btn.sm { height: 28px; padding: 0 9px; font-size: 12px; }
 .btn:hover:not(:disabled) { background: var(--control-hover); border-color: var(--muted); }
 .btn:disabled { opacity: 0.4; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
@@ -565,11 +565,11 @@ body.competing #train-note { display: none; }
   background: var(--stage-chrome); border-top: 1px solid var(--stage-rule); color: var(--stage-ink);
 }
 .stage-segmented {
-  display: inline-flex; border: 1px solid var(--stage-btn-border); border-radius: var(--radius);
+  display: inline-flex; height: 26px; border: 1px solid var(--stage-btn-border); border-radius: var(--radius);
   overflow: hidden; background: var(--stage-seg-bg); flex: none;
 }
 .stage-segmented button {
-  height: 26px; min-width: 28px; padding: 0 7px; border: 0; border-right: 1px solid var(--stage-btn-border);
+  height: 100%; min-width: 28px; padding: 0 7px; border: 0; border-right: 1px solid var(--stage-btn-border);
   background: transparent; color: var(--stage-muted); font: 500 10.5px/1 var(--mono); white-space: nowrap;
   transition: background 0.1s, color 0.1s;
 }
@@ -706,7 +706,8 @@ body.competing #train-note { display: none; }
   #stage:has(#section.open) #log-popover { right: 22px; }
   .mobile-only { display: inline-flex; }
   #section .section-head { padding: 6px 10px 6px 12px; }
-  #section #sec-more-toggle { background: var(--control-bg); border-color: var(--control-border); color: var(--ink-secondary); height: 24px; padding: 0 8px; }
+  #section #sec-more-toggle { background: var(--control-bg); border-color: var(--control-border); color: var(--ink-secondary); padding: 0 8px; }
+  #section #sec-more-toggle:hover { background: var(--control-hover); border-color: var(--muted); color: var(--ink); box-shadow: none; }
   #sec-body { padding: 8px 12px 10px; gap: 8px; }
   .sec-primary { gap: 7px; }
   .sec-quick-row { display: grid; grid-template-columns: 1fr auto; }
@@ -737,11 +738,11 @@ body.competing #train-note { display: none; }
 }
 
 @media (max-width: 680px) {
-  .stage-btn kbd, .sec-quick-row kbd { display: none; }
+  kbd { display: none; }
   #stage-bar { flex-direction: column; align-items: stretch; gap: 5px; padding: 6px 8px; }
   #views, .stage-bar-actions { display: flex; width: 100%; }
   #views button, .stage-bar-actions > * { flex: 1 1 0; }
-  #views button { padding: 0 4px; height: 28px; }
+  #views button { padding: 0 4px; }
   #views button.wide { flex: 1.5 1 0; }
   .stage-reticle { --reticle-arm: 6px; inset: 8px; }
   #orient, #app:not(.no-sidebar) #orient { width: 56px; height: 56px; left: 16px; bottom: 16px; }
