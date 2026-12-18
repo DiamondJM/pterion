@@ -249,6 +249,7 @@ in `src/config.js`, each browser keeps its own.
     tools/build_data.py  rebuilds the atlas in data/ from source-meshes/
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
+    tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
 
 Rebuild the data after changing grouping, names or which meshes are included:
 

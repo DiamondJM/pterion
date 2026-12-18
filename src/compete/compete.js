@@ -42,7 +42,12 @@ let run = null;               // the run in progress, or the last one
 let mine = null;              // id of the run just handed in, to point it out on the leaderboard
 
 const operations = {};
-const operation = (id) => operations[id] || (operations[id] = loadOperation(id).catch((err) => { delete operations[id]; throw err; }));
+/** The bone a real run of this operation left, for the lobby's picture (tools/build_openings.py), or null. */
+const opening = (id) => fetch(`data/compete/${id}-opening.bin`, { cache: 'no-cache' })
+  .then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : null)).catch(() => null);
+const operation = (id) => operations[id] || (operations[id] = Promise.all([loadOperation(id), opening(id)])
+  .then(([op, cut]) => Object.assign(op, { opening: cut }))
+  .catch((err) => { delete operations[id]; throw err; }));
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const active = () => !!run && !run.ended;
 
@@ -272,6 +277,9 @@ function cancelPreview() {
  * threshold, while stopping crisply at intact perimeter bone (label === 1 / >= 100 / dense solid).
  */
 function cutApproach(carve, renderer, op) {
+  // The picture is the end of a real run, its flap cut with the craniotome. Taking out the zones
+  // below is only for when that could not be loaded: their edges look ground away.
+  if (op.opening) { apply(carve, renderer, [op.opening]); return; }
   const cached = cutCache.get(op.id);
   if (cached) {
     carve.writeBox(cached.box, cached.data);
