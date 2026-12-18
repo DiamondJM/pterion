@@ -764,21 +764,22 @@ body.competing #train-note { display: none; }
 }
 
 @media (max-width: 540px) {
-  #topbar { padding: 0 5px; gap: 4px; }
-  #topbar .topbar-left, #topbar .topbar-right { gap: 3px; }
-  #topbar .topbar-brand { padding: 0; }
-  #topbar .icon-btn, #topbar .topbar-toggle { width: 26px; height: 26px; padding: 0; justify-content: center; }
-  #topbar .topbar-mark { width: 26px; height: 26px; }
-  #topbar .theme-switch { padding: 0; border: 0; background: transparent; height: 26px; }
-  #topbar .theme-option[aria-pressed='true'] { display: none; }
-  #topbar .theme-option[aria-pressed='false'] {
+  .app-topbar { padding: 0 5px; gap: 4px; }
+  .app-topbar .topbar-left, .app-topbar .topbar-right { gap: 3px; }
+  .app-topbar .topbar-brand { padding: 0; }
+  .app-topbar .icon-btn, .app-topbar .topbar-toggle { width: 26px; height: 26px; padding: 0; justify-content: center; }
+  .app-topbar .topbar-mark { width: 26px; height: 26px; }
+  .app-topbar .theme-switch { padding: 0; border: 0; background: transparent; height: 26px; }
+  .app-topbar .theme-option[aria-pressed='true'] { display: none; }
+  .app-topbar .theme-option[aria-pressed='false'] {
     width: 26px; height: 26px; padding: 0; justify-content: center;
     background: var(--control-bg); border: 1px solid var(--control-border);
     border-radius: var(--radius); color: var(--ink-secondary);
   }
-  #topbar .topbar-center { gap: 4px; }
-  #topbar #tool { height: 26px; }
-  #topbar #tool button { padding: 0 5px; font-size: 9.5px; }
+  .app-topbar .topbar-center { gap: 4px; }
+  .app-topbar #tool, .app-topbar .mode-switch { height: 26px; }
+  .app-topbar #tool button { padding: 0 5px; font-size: 9.5px; }
+  .app-topbar .mode-switch a { padding: 0 8px; font-size: 9.5px; }
   #topbar .topbar-tool-mod { flex: 1 1 auto; }
   #topbar .topbar-mod-check { height: 26px; padding: 0 6px; gap: 4px; font-size: 9.5px; }
   #topbar .topbar-mod-check input { width: 11px; height: 11px; }
