@@ -50,10 +50,19 @@ async function load() {
   const css = getComputedStyle(document.documentElement);
   await clerk.load({
     ui: { ClerkUI: window.__internal_ClerkUICtor },
+    // The site's pages differ only after the #. Left to itself Clerk sets the page's address and
+    // waits for a page load that never comes, so it never marks the new session current.
+    routerPush: go, routerReplace: go,
     appearance: { variables: { colorPrimary: css.getPropertyValue('--accent').trim() || '#B8420E', fontFamily: getComputedStyle(document.body).fontFamily, borderRadius: '4px' } },
   });
   await refresh();
   clerk.addListener(() => { if ((clerk.user && clerk.user.id) !== me.id) refresh(); else details(); });
+}
+
+function go(to) {
+  const url = new URL(to, location.href);
+  if (url.origin !== location.origin || url.pathname !== location.pathname) location.assign(url.href);
+  else if (url.hash !== location.hash) location.hash = url.hash;
 }
 
 function details() {
@@ -95,13 +104,15 @@ async function call(path, { method = 'GET', body } = {}) {
   return out;
 }
 
+// Clerk goes to / after signing in or out unless told otherwise: stay on the page instead.
+const here = () => location.href;
 export async function signIn() {
   await loaded;
-  if (clerk) clerk.openSignIn({});
+  if (clerk) clerk.openSignIn({ forceRedirectUrl: here(), signUpForceRedirectUrl: here() });
 }
 export async function signOut() {
   await loaded;
-  if (clerk) await clerk.signOut();
+  if (clerk) await clerk.signOut({ redirectUrl: here() });
 }
 /** Clerk's own page for the ways of signing in: email, Google and the rest. */
 export async function manage() {
@@ -121,7 +132,7 @@ export async function forget() {
   await call('/me', { method: 'DELETE' });
   try { localStorage.removeItem(AGENT_KEY); } catch { /* private window */ }
   if (clerk.user && clerk.user.deleteSelfEnabled !== false) await clerk.user.delete();
-  await clerk.signOut();
+  await clerk.signOut({ redirectUrl: here() });
 }
 
 /**

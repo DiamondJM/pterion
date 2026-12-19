@@ -69,7 +69,7 @@ To set them up, in this order (the first two can be done at any time: guests go 
 2. **Program.** Replace the Worker's code with `worker.js` and deploy. Run step 1 first: the
    new code reads the new column.
 3. **Clerk application.** On dashboard.clerk.com, create an application. Under the ways to sign
-   in, switch on Email with an email verification code, and Google; switch passwords and Clerk's
+   in, switch on Email with an email verification code, Google and GitHub; switch passwords and Clerk's
    own username off (the username is chosen on the site). It starts as a development instance:
    its publishable key (`pk_test_…`) goes in `CLERK_TEST`, for trying accounts on localhost.
 4. **Production.** In Clerk, create the production instance for `pterion.online`. It lists DNS
@@ -77,6 +77,8 @@ To set them up, in this order (the first two can be done at any time: guests go 
    DNS host, and wait until Clerk says they are verified. Google sign-in in production needs the
    site's own Google credentials: in Google Cloud Console, make an OAuth client (web
    application), give it the redirect address Clerk shows, and paste its id and secret into Clerk.
+   GitHub likewise: on GitHub, Settings, Developer settings, OAuth Apps, a new app with Clerk's
+   redirect address as its callback URL, and its id and secret into Clerk.
 5. **Tell the service which Clerk to trust.** In the Worker's settings, Variables and secrets,
    add `CLERK_ISSUER`: the production instance's Frontend API address,
    `https://clerk.pterion.online`. To try accounts on localhost, add the development instance's
