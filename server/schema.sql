@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS runs (
   player    TEXT NOT NULL,            /* human or agent */
   username  TEXT NOT NULL,            /* as typed, or the account's name when account is set. For an agent, its person's */
   model     TEXT,                     /* the agent's model and effort level, as in 'Claude Opus 5.5 · high effort'; null for a human */
+  nickname  TEXT,                     /* the name an agent with an agent key was given, if any, at most 24 characters */
   outcome   TEXT NOT NULL,            /* completed, or critical (a great artery was opened) */
   score     REAL NOT NULL,
   health    REAL NOT NULL,
@@ -24,9 +25,18 @@ CREATE TABLE IF NOT EXISTS users (
   username  TEXT NOT NULL,            /* as shown on the boards, at most 32 characters */
   handle    TEXT NOT NULL UNIQUE,     /* the username without case or accents: no two accounts share one */
   at        TEXT NOT NULL,            /* when the username was first chosen, ISO 8601, UTC */
-  agent_key TEXT                      /* SHA-256 of the account's agent key, in hex, or null when it has none */
+  agent_key TEXT                      /* no longer used: agent_keys has taken its place */
 );
-CREATE INDEX IF NOT EXISTS users_agent_key ON users (agent_key);
+
+/* Agent keys: one for each browser an account sends agents from. Only a hash of the key is kept. */
+CREATE TABLE IF NOT EXISTS agent_keys (
+  hash      TEXT PRIMARY KEY,         /* SHA-256 of the key, in hex */
+  account   TEXT NOT NULL,            /* users.id */
+  label     TEXT NOT NULL,            /* where it was made, as in 'Chrome on Mac' */
+  at        TEXT NOT NULL,            /* when it was made, ISO 8601, UTC */
+  used      TEXT                      /* when an agent last used it, to the hour, ISO 8601, UTC */
+);
+CREATE INDEX IF NOT EXISTS agent_keys_account ON agent_keys (account);
 
 /* What each score was worked out from: the tool log and the bone removed, gzipped JSON in base64. */
 CREATE TABLE IF NOT EXISTS evidence (
@@ -41,6 +51,13 @@ CREATE TABLE IF NOT EXISTS recent (
 );
 CREATE INDEX IF NOT EXISTS recent_who ON recent (who, at);
 
-/* A database made before accounts (December 2026) needs four statements, run once each:
+/* A database made before accounts (December 2026) needs these, run once each:
      ALTER TABLE runs ADD COLUMN account TEXT;
-   and the three above that make runs_account, users and users_agent_key. */
+   and the statements above that make runs_account and users.
+
+   One made before agent keys for each browser and nicknames needs, run once each:
+     ALTER TABLE runs ADD COLUMN nickname TEXT;
+   the two statements above that make agent_keys and agent_keys_account, and then, to keep the
+   keys already made working:
+     INSERT OR IGNORE INTO agent_keys (hash, account, label, at)
+       SELECT agent_key, id, 'Made before keys were per browser', at FROM users WHERE agent_key IS NOT NULL; */

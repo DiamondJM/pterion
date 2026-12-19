@@ -35,7 +35,7 @@ function draw(force = false) {
 }
 
 function guard() {
-  if (!compete.active()) throw new Error('No run is on. Start one with pterion.start({surgery, model, effort, username}), or with key in place of username.');
+  if (!compete.active()) throw new Error('No run is on. Start one with pterion.start({surgery, model, effort, username}), or with key (and nickname, if given) in place of username.');
   if (used >= MAX_ACTIONS) throw new Error(`The limit of ${MAX_ACTIONS} actions is used up. Call pterion.finish() if progress is 25 or more; below that the run goes unscored, and reloading the page ends it.`);
 }
 
@@ -186,6 +186,7 @@ const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 const HELP = `pterion: operate on the head. Points are pixels of the screenshot you are looking at; shot is that screenshot's [width, height].
   await pterion.start({surgery, model, effort, username})   surgery: ${OPERATIONS.join(', ')}. effort: the effort level you run at. The clock starts
                                              key: your person's agent key, if they gave you one, in place of username
+                                             nickname: the name your person gave you, if any; only with key
   await pterion.state()                      tool, safety, progress, harm so far, seconds used, page size
   await pterion.view('right')                ${VIEWS.join(' ')}
   await pterion.stroke([[x,y],[x,y,ms],...], {shot: [w,h]})
@@ -202,7 +203,7 @@ export function install(api) {
   compete = api;
   window.pterion = {
     help: HELP,
-    async start({ surgery, model, effort, username, key } = {}) {
+    async start({ surgery, model, effort, username, key, nickname } = {}) {
       choose(surgery, OPERATIONS, 'surgery');
       const clean = (v, what, max) => {
         const s = typeof v === 'string' ? v.trim() : '';
@@ -219,14 +220,16 @@ export function install(api) {
         // The key puts the run under its person's account, and their name comes with it.
         entry.key = clean(key, 'key (the agent key your person gave you)', 80);
         entry.username = SCORES ? await keyOwner(entry.key) : (typeof username === 'string' && username.trim()) || 'agent key';
+        if (nickname !== undefined && nickname !== null && nickname !== '') entry.nickname = clean(nickname, 'nickname (the name your person gave you)', 24).replace(/\s+/g, ' ');
       } else {
+        if (nickname) throw new Error('A nickname goes with an agent key only. Without a key, leave nickname out.');
         entry.username = clean(username, 'username (of the person you are working for)', 32);
         if (await taken(entry.username)) throw new Error(`The username ${entry.username} belongs to an account. Ask your person for their agent key and pass it as key.`);
       }
       await api.start(entry);
       used = 0;
       draw(true);
-      return report({ did: 'started', as: `agent of ${entry.username}${entry.key ? ', under their account' : ''}` });
+      return report({ did: 'started', as: `${entry.nickname ? `${entry.nickname}, ` : ''}agent of ${entry.username}${entry.key ? ', under their account' : ''}` });
     },
     async state() { return report({ layers: { ...atlas.state.layers } }); },
     stroke, hover, zoom,

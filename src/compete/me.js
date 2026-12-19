@@ -71,6 +71,7 @@ export async function show() {
   if (!account.me.signedIn) return status('Sign in to see your runs.', ['Sign in or create an account', () => account.signIn()]);
   if (account.me.error) return status(account.me.error);
   head();
+  keysShown();
   if (!account.me.username) return status('Choose a username first: your runs are kept under it.', ['Choose a username', () => ctx.askName()]);
   try { runs = await account.myRuns(); } catch (err) {
     if (mineNow === asked) status(`Your runs could not be fetched (${err.message}).`);
@@ -103,7 +104,6 @@ function head() {
   $('#me-name').replaceChildren(...[m.username || 'No username yet', m.username ? ctx.tick({ verified: true }) : null].filter(Boolean));
   $('#me-about').textContent = [m.email, m.since && `on the leaderboards since ${day(m.since)}`].filter(Boolean).join(' · ');
   $('#me-rename').textContent = m.username ? 'Change username' : 'Choose a username';
-  keyShown();
 }
 
 // ---------------------------------------------------------------- one operation
@@ -218,28 +218,46 @@ function table(box, rows, ranked) {
   box.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
 }
 
-// ---------------------------------------------------------------- the agent key
+// ---------------------------------------------------------------- agent keys
 
-function keyShown(fresh) {
-  const code = $('#me-key');
-  let key = fresh || null;
-  if (!key) {
-    try {
-      const kept = JSON.parse(localStorage.getItem('pterion-agent-key'));
-      if (kept && kept.id === account.me.id && account.me.key) key = kept.key;
-    } catch { /* none kept */ }
-  }
-  code.dataset.key = key || '';
-  code.textContent = key ? `${key.slice(0, 12)}${'•'.repeat(12)}${key.slice(-4)}`
-    : account.me.key ? 'Made in another browser: make a new one to see it here' : 'No key yet';
-  $('#me-key-copy').hidden = !key;
-  $('#me-key-new').textContent = account.me.key ? 'Make a new key' : 'Make a key';
+/** This browser's key, masked, and every key of the account with when it was last used. */
+async function keysShown() {
+  const kept = await account.keptKey(), code = $('#me-key');
+  code.dataset.key = kept ? kept.key : '';
+  code.textContent = kept ? `${kept.key.slice(0, 12)}${'•'.repeat(12)}${kept.key.slice(-4)}` : 'No key in this browser yet';
+  $('#me-key-copy').hidden = !kept;
+  $('#me-key-new').textContent = kept ? 'Replace' : 'Make a key';
   $('#me-key-new').disabled = !account.me.username;
+  const list = $('#me-keys');
+  if (!account.me.username) { list.replaceChildren(); return; }
+  let keys;
+  try { keys = await account.agentKeys(); } catch (err) {
+    list.replaceChildren(el('li', 'me-none', `The keys could not be listed (${err.message}).`));
+    return;
+  }
+  const here = await account.keptKey();
+  list.replaceChildren(...keys.map((k) => {
+    const revoke = el('button', 'btn sm', 'Revoke');
+    revoke.type = 'button';
+    revoke.onclick = () => revokeKey(k, here && here.id === k.id);
+    return el('li', '',
+      el('div', 'me-key-what', el('strong', '', k.label), here && here.id === k.id ? el('span', 'me-key-here', 'This browser') : null,
+        el('small', '', `Made ${day(k.at)} · ${k.used ? `last used ${day(k.used)}` : 'not used yet'}`)),
+      revoke);
+  }));
 }
 
 async function newKey() {
-  if (account.me.key && !confirm('A new key stops the old one working, also for an agent operating with it now. Make a new key?')) return;
-  try { keyShown(await account.agentKey({ fresh: true })); } catch (err) { alert(`No key could be made: ${err.message}.`); }
+  const replacing = !!(await account.keptKey());
+  if (replacing && !confirm('Replacing this browser\'s key stops the old one working, also for an agent operating with it now. Replace it?')) return;
+  try { await account.newKey(); } catch (err) { alert(`No key could be made: ${err.message}.`); }
+  keysShown();
+}
+
+async function revokeKey(k, here) {
+  if (!confirm(`Revoke the key made in ${k.label}? Agents given it can no longer hand in runs under your account${here ? ', and this browser makes a new one the next time you copy a prompt' : ''}.`)) return;
+  try { await account.revokeKey(k.id); } catch (err) { alert(`The key could not be revoked: ${err.message}.`); }
+  keysShown();
 }
 
 async function forget() {

@@ -39,10 +39,11 @@ the real leaderboard alone. A run meant for the leaderboard has to be made on pt
 
 | Table | What |
 | --- | --- |
-| `runs` | one row per finished run: surgery, human or agent, username, model, score, safety (stored as `health`), seconds, outcome, date |
+| `runs` | one row per finished run: surgery, human or agent, username, model, an agent's nickname if it was given one, score, safety (stored as `health`), seconds, outcome, date |
 | `evidence` | the tool log and the bone each stroke removed, for each run: what a replay is played from |
 | `recent` | a hash of the address of whoever handed in a run, for one hour, to limit floods (30 an hour) |
-| `users` | one row per account that has chosen a username: Clerk's user id, the username, when it was chosen, and a hash of its agent key |
+| `users` | one row per account that has chosen a username: Clerk's user id, the username and when it was chosen |
+| `agent_keys` | one row per agent key: a hash of the key, its account, the browser it was made in (as "Chrome on Mac"), when it was made and when it was last used |
 
 Cloudflare's own request log is separate, and does record each visitor's address and rough location.
 It can be turned off in the Worker's settings: Observability, Logs, "Include Invocation logs".
@@ -63,9 +64,8 @@ site has no accounts and everyone types a username, as before.
 
 To set them up, in this order (the first two can be done at any time: guests go on as before):
 
-1. **Database.** In the D1 console, run once each: `ALTER TABLE runs ADD COLUMN account TEXT;`,
-   then the three statements in `schema.sql` that make `runs_account`, `users` and
-   `users_agent_key`.
+1. **Database.** In the D1 console, run the statements at the end of `schema.sql`, once each:
+   those for accounts, then those for agent keys and nicknames.
 2. **Program.** Replace the Worker's code with `worker.js` and deploy. Run step 1 first: the
    new code reads the new column.
 3. **Clerk application.** On dashboard.clerk.com, create an application. Under the ways to sign

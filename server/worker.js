@@ -9,16 +9,20 @@
 // token as "Authorization: Bearer …" and it is checked here against Clerk's public keys. The
 // username belongs to this database, not to Clerk.
 //
-//   GET    /me                                           { username, key, since }; username is null until chosen
+//   GET    /me                                           { username, keys, since }; username is null until chosen
 //   PUT    /me          { username }                     choose or change it
 //   DELETE /me                                           forget the account; its runs stay, without the check mark
 //   GET    /me/runs                                      { runs }: every run of the account and its agents
-//   POST   /me/key                                       { key }: a new agent key, replacing the last one
+//   GET    /me/keys                                      { keys: [{ id, label, at, used }] }: the account's agent keys
+//   POST   /me/keys     { label }                        { key, id }: a new agent key, for one browser
+//   DELETE /me/keys?id=…                                 that key stops working
 //   GET    /key         (Authorization: Agent …)         { username }: whose agent key it is
 //
 // A run handed in while signed in, or by an agent with its person's key, is tied to the account,
 // and shows with a check mark under the account's name. Nobody else can hand in a run under a
-// name an account holds.
+// name an account holds. An account has a key for each browser it sends agents from, so that
+// making one in a second browser does not stop the first one's. An agent with a key may give a
+// nickname, shown on the boards before its model.
 //
 // The browser works out the score, so a run is only as honest as whoever sent it. The service
 // refuses what cannot be a run, limits how many one address can send, and keeps the evidence
@@ -35,10 +39,11 @@ const ORIGINS = ['https://pterion.online', 'https://www.pterion.online'];
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const PER_HOUR = 30;              // runs from one address
 const MAX_BODY = 1_900_000;       // bytes; D1 takes at most 2 MB in a row
+const MAX_KEYS = 20;              // agent keys an account may hold at once
 
 // A run as the boards show it: under the account's present name when it has one.
 const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, COALESCE(u.username, r.username) AS username, r.model,
-  r.outcome, r.score, r.health, r.seconds, u.id IS NOT NULL AS verified`;
+  r.nickname, r.outcome, r.score, r.health, r.seconds, u.id IS NOT NULL AS verified`;
 const JOINED = 'runs r LEFT JOIN users u ON u.id = r.account';
 
 const reply = (value, status, headers) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -127,12 +132,17 @@ async function caller(request, env) {
   if (!value) return null;
   if (kind === 'Bearer') {
     const id = await signedIn(value, env);
-    const { results } = await env.DB.prepare('SELECT id, username, agent_key, at FROM users WHERE id = ?1').bind(id).all();
+    const { results } = await env.DB.prepare('SELECT id, username, at FROM users WHERE id = ?1').bind(id).all();
     return { id, user: results[0] || null };
   }
   if (kind === 'Agent') {
-    const { results } = await env.DB.prepare('SELECT id, username FROM users WHERE agent_key = ?1').bind(await sha256(value)).all();
+    const hash = await sha256(value);
+    const { results } = await env.DB.prepare('SELECT u.id, u.username FROM agent_keys k JOIN users u ON u.id = k.account WHERE k.hash = ?1').bind(hash).all();
     if (!results.length) throw new Refusal('that agent key is not, or is no longer, any account\'s: ask your person for theirs', 401);
+    // When it was last used, to the hour, so that its person can tell the keys apart.
+    const now = new Date();
+    await env.DB.prepare('UPDATE agent_keys SET used = ?2 WHERE hash = ?1 AND (used IS NULL OR used < ?3)')
+      .bind(hash, now.toISOString(), new Date(now - 3_600_000).toISOString()).run();
     return { id: results[0].id, user: results[0], agent: true };
   }
   throw new Refusal('unknown authorization', 401);
@@ -174,10 +184,13 @@ async function add(request, env) {
   const player = one(b.player, 'player', PLAYERS), outcome = one(b.outcome, 'outcome', OUTCOMES);
   if (who && !who.user) throw new Refusal('choose a username for your account first', 409);
   if (who && who.agent && player !== 'agent') throw new Refusal('an agent key hands in agent runs only', 403);
+  const given = typeof b.nickname === 'string' && b.nickname.trim() !== '';
+  if (given && !(who && who.agent)) throw new Refusal('a nickname goes with an agent key only', 400);
   const run = {
     id: crypto.randomUUID(), at: new Date().toISOString(), rules: number(b.rules, 'rules', 1, 1000),
     surgery: one(b.surgery, 'surgery', SURGERIES), player,
-    username: who ? who.user.username : line(b.username, 'username', 32), model: player === 'agent' ? line(b.model, 'model', 60) : null, outcome,
+    username: who ? who.user.username : line(b.username, 'username', 32), model: player === 'agent' ? line(b.model, 'model', 60) : null,
+    nickname: given ? line(b.nickname, 'nickname', 24) : null, outcome,
     score: outcome === 'completed' ? number(b.score, 'score', 0, 100) : 0,
     health: number(b.health, 'health', 0, 100), seconds: Math.round(number(b.seconds, 'seconds', 1, 3700)),
   };
@@ -194,9 +207,9 @@ async function add(request, env) {
   await env.DB.batch([
     env.DB.prepare('INSERT INTO recent (who, at) VALUES (?1, ?2)').bind(from, now),
     env.DB.prepare(
-      `INSERT INTO runs (id, at, rules, surgery, player, username, model, outcome, score, health, seconds, account)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
-    ).bind(run.id, run.at, run.rules, run.surgery, run.player, run.username, run.model, run.outcome, run.score, run.health, run.seconds, who ? who.id : null),
+      `INSERT INTO runs (id, at, rules, surgery, player, username, model, nickname, outcome, score, health, seconds, account)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+    ).bind(run.id, run.at, run.rules, run.surgery, run.player, run.username, run.model, run.nickname, run.outcome, run.score, run.health, run.seconds, who ? who.id : null),
     env.DB.prepare('INSERT INTO evidence (run, data) VALUES (?1, ?2)').bind(run.id, b.evidence),
   ]);
   return { status: 201, value: { ...run, verified: !!who } };
@@ -208,8 +221,9 @@ async function me(request, env) {
   const who = await caller(request, env);
   if (!who || who.agent) throw new Refusal('sign in first', 401);
   const id = who.id, user = who.user;
+  const count = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM agent_keys WHERE account = ?1').bind(id).all()).results[0].n;
   if (request.method === 'GET') {
-    return { status: 200, value: user ? { username: user.username, key: !!user.agent_key, since: user.at } : { username: null, key: false, since: null } };
+    return { status: 200, value: user ? { username: user.username, keys: await count(), since: user.at } : { username: null, keys: 0, since: null } };
   }
   if (request.method === 'PUT') {
     const name = line((await json(request)).username, 'username', 32);
@@ -224,11 +238,12 @@ async function me(request, env) {
       ]);
     }
     else await env.DB.prepare('INSERT INTO users (id, username, handle, at) VALUES (?1, ?2, ?3, ?4)').bind(id, name, handle(name), new Date().toISOString()).run();
-    return { status: 200, value: { username: name, key: !!(user && user.agent_key), since: user ? user.at : new Date().toISOString() } };
+    return { status: 200, value: { username: name, keys: user ? await count() : 0, since: user ? user.at : new Date().toISOString() } };
   }
   if (request.method === 'DELETE') {
     await env.DB.batch([
       env.DB.prepare('UPDATE runs SET account = NULL WHERE account = ?1').bind(id),
+      env.DB.prepare('DELETE FROM agent_keys WHERE account = ?1').bind(id),
       env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(id),
     ]);
     return { status: 200, value: { deleted: true } };
@@ -245,13 +260,29 @@ async function mine(request, env) {
   return { runs: results.map(flags) };
 }
 
-async function newKey(request, env) {
+// A key is shown once, when it is made: only its SHA-256 is kept. Its id is the start of that.
+const keyId = (hash) => hash.slice(0, 16);
+
+async function keys(request, env, url) {
   const who = await caller(request, env);
   if (!who || who.agent) throw new Refusal('sign in first', 401);
-  if (!who.user) throw new Refusal('choose a username for your account first', 409);
-  const key = `pterion_${hex(crypto.getRandomValues(new Uint8Array(20)))}`;
-  await env.DB.prepare('UPDATE users SET agent_key = ?2 WHERE id = ?1').bind(who.id, await sha256(key)).run();
-  return { key };
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT hash, label, at, used FROM agent_keys WHERE account = ?1 ORDER BY at').bind(who.id).all();
+    return { keys: results.map(({ hash, ...k }) => ({ id: keyId(hash), ...k })) };
+  }
+  if (request.method === 'POST') {
+    if (!who.user) throw new Refusal('choose a username for your account first', 409);
+    const label = line((await json(request)).label, 'label', 40);
+    const { results } = await env.DB.prepare('SELECT COUNT(*) AS n FROM agent_keys WHERE account = ?1').bind(who.id).all();
+    if (results[0].n >= MAX_KEYS) throw new Refusal(`an account holds at most ${MAX_KEYS} agent keys: revoke one on My Account first`, 409);
+    const key = `pterion_${hex(crypto.getRandomValues(new Uint8Array(20)))}`, hash = await sha256(key);
+    await env.DB.prepare('INSERT INTO agent_keys (hash, account, label, at) VALUES (?1, ?2, ?3, ?4)').bind(hash, who.id, label, new Date().toISOString()).run();
+    return { status: 201, value: { key, id: keyId(hash) } };
+  }
+  const id = url.searchParams.get('id') || '';
+  if (!/^[0-9a-f]{16}$/.test(id)) throw new Refusal('which key? give its id');
+  await env.DB.prepare('DELETE FROM agent_keys WHERE account = ?1 AND substr(hash, 1, 16) = ?2').bind(who.id, id).run();
+  return { deleted: true };
 }
 
 // ---------------------------------------------------------------- the door
@@ -261,7 +292,7 @@ const ROUTES = {
   '/name': { GET: async (rq, env, url) => ({ account: !!await holder(line(url.searchParams.get('username'), 'username', 32), env) }) },
   '/me': { GET: me, PUT: me, DELETE: me },
   '/me/runs': { GET: mine },
-  '/me/key': { POST: newKey },
+  '/me/keys': { GET: keys, POST: keys, DELETE: keys },
   '/key': {
     GET: async (rq, env) => {
       const who = await caller(rq, env);

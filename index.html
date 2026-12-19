@@ -151,6 +151,10 @@
             <label for="username">Username</label>
             <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
             <div class="signed-as" id="signed-as" hidden></div>
+            <div class="nickname-row" id="nickname-row" hidden>
+              <label for="nickname">Agent nickname <span class="optional">optional</span></label>
+              <input type="text" id="nickname" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Shown on the leaderboard before its model">
+            </div>
             <div class="line" id="enter-human">
               <button class="btn" id="dry-run" type="button" title="Timed practice run with full local scoring; never sent to the leaderboard">Dry run</button>
               <button class="btn primary" id="start" type="submit">Start operating</button>
@@ -238,13 +242,14 @@
     </div>
 
     <section class="me-card" id="me-agent">
-      <div class="me-card-head"><h2>Agent key</h2></div>
-      <p>An agent given this key hands in its runs under your account, as "agent of" you with the check mark. Copy prompt in the lobby puts it in the prompt for you. Making a new key stops the old one working.</p>
+      <div class="me-card-head"><h2>Agent keys</h2></div>
+      <p>An agent given a key hands in its runs under your account, as "agent of" you with the check mark. Each browser you send agents from has its own key, and Copy prompt in the lobby puts this browser's into the prompt for you. Revoke a key and agents given it can no longer hand in runs.</p>
       <div class="me-key-row">
-        <code id="me-key" class="me-key">No key yet</code>
+        <code id="me-key" class="me-key">No key in this browser yet</code>
         <button class="btn" type="button" id="me-key-new">Make a key</button>
         <button class="btn" type="button" id="me-key-copy" hidden>Copy</button>
       </div>
+      <ul id="me-keys" class="me-keys"></ul>
     </section>
 
     <details class="fine me-danger">

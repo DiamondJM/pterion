@@ -220,7 +220,7 @@ async function board() {
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const name = r.player === 'agent'
-      ? [el('strong', '', agentName(r)), el('small', 'who-sub', `agent of ${r.username}`, checkMark(r))]
+      ? [el('strong', '', r.nickname || agentName(r)), el('small', 'who-sub', `${r.nickname ? `${agentName(r)} · ` : ''}agent of ${r.username}`, checkMark(r))]
       : [el('strong', '', r.username, checkMark(r)), whose === 'both' ? el('small', 'who-sub', 'human') : null];
     let shot = null;
     if (k < 3 && !over && r.film) {
@@ -265,6 +265,8 @@ export function checkMark(r) {
 export const fate = (r) => (r.health > 0 ? 'Critical bleed' : 'Safety ran out');
 /** An agent's model and effort level. They are stored as one text (see start in agent.js). */
 export const agentName = (r) => (/ · .*effort/.test(r.model) ? r.model : `${r.model} · effort not stated`);
+/** The agent with its nickname first, when its person gave it one. */
+export const agentFull = (r) => (r.nickname ? `${r.nickname} · ${agentName(r)}` : agentName(r));
 
 const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
 
@@ -546,6 +548,16 @@ function enterAs(v) {
   $('#enter-human').hidden = v !== 'human';
   $('#enter-agent').hidden = v !== 'agent';
   $('#enter-hint').textContent = HINTS[v];
+  nicknameShown();
+}
+/** An agent sent from an account may be given a nickname, kept here for next time. */
+function nicknameShown() { $('#nickname-row').hidden = !(as === 'agent' && signedUp()); }
+try { $('#nickname').value = localStorage.getItem('pterion-nickname') || ''; } catch { /* private window */ }
+function nickname() {
+  if (!signedUp()) return '';
+  const v = $('#nickname').value.replace(/\s+/g, ' ').trim();
+  try { localStorage.setItem('pterion-nickname', v); } catch { /* private window */ }
+  return v;
 }
 
 // ---------------------------------------------------------------- accounts in the lobby
@@ -564,6 +576,7 @@ function accountShown(m) {
   if (signedUp()) {
     as_.replaceChildren(el('strong', '', m.username, checkMark({ verified: true })), el('span', 'hint', 'Your account'));
   }
+  nicknameShown();
   if (!account.accounts) return;
   if (!m.ready) { slot.replaceChildren(); return; }
   if (!m.signedIn) {
@@ -616,7 +629,7 @@ $('#name-form').addEventListener('submit', async (e) => {
   }
   btn.disabled = false;
 });
-mePage.install({ titles: TITLES, askName, board, tick: checkMark, fate: (r) => fate(r), agentName: (r) => agentName(r) });
+mePage.install({ titles: TITLES, askName, board, tick: checkMark, fate: (r) => fate(r), agentName: (r) => agentFull(r) });
 seg('#enter-as', enterAs);
 
 try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
@@ -669,7 +682,7 @@ $('#enter-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (as === 'agent') {
     const name = username();
-    if (name && await free(name)) openAgentDialog(name, await keyFor());
+    if (name && await free(name)) openAgentDialog(name, await keyFor(), nickname());
     return;
   }
   launchHuman($('#start'));
@@ -677,9 +690,9 @@ $('#enter-form').addEventListener('submit', async (e) => {
 $('#dry-run').addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
 
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
-const task = (name, key) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}${key ? `, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key, in place of a username)` : ' (that is the username to give)'}`;
+const task = (name, key, nick) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}${key ? `, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key, in place of a username)${nick ? ` and the nickname ${JSON.stringify(nick)} (give it as nickname)` : ''}` : ' (that is the username to give)'}`;
 const EFFORT = 'State your model and the effort level you are running at. If you cannot tell your effort level, ask me before you start.';
-const promptText = (name, key) => `Read ${manualAt()} and follow it to perform ${task(name, key)} in Pterion's competition. ${EFFORT}`;
+const promptText = (name, key, nick) => `Read ${manualAt()} and follow it to perform ${task(name, key, nick)} in Pterion's competition. ${EFFORT}`;
 
 async function copyText(text, btn, idleText) {
   let ok = false;
@@ -731,29 +744,29 @@ function unwrapMarkdown(md) {
 }
 
 let manualCache = null;
-async function loadManualText(name, key) {
+async function loadManualText(name, key, nick) {
   if (!manualCache) {
     const res = await fetch('compete/agents.md', { cache: 'no-cache' });
     if (!res.ok) throw new Error(res.status);
     manualCache = unwrapMarkdown(await res.text());
   }
-  return `> **Your task:** ${task(name, key)}. ${EFFORT}\n\n${manualCache}`;
+  return `> **Your task:** ${task(name, key, nick)}. ${EFFORT}\n\n${manualCache}`;
 }
 
 const agentDialog = $('#agent-dialog');
 let dialogState = { prompt: '', manual: '', name: '' };
 
-async function refreshAgentDialog(name, key) {
-  const prompt = promptText(name, key);
+async function refreshAgentDialog(name, key, nick) {
+  const prompt = promptText(name, key, nick);
   dialogState = { prompt, manual: '', name };
   $('#agent-target-op').textContent = `Right ${TITLES[chosen]} approach`;
   $('#agent-target-slug').textContent = chosen;
-  $('#agent-target-user').textContent = `agent of ${name}`;
+  $('#agent-target-user').textContent = `${key && nick ? `${nick}, ` : ''}agent of ${name}`;
   $('#agent-prompt-text').textContent = prompt;
   $('#agent-manual-text').textContent = 'Loading agents.md…';
   $('#dialog-copy-manual').disabled = $('#dialog-download-manual').disabled = true;
   try {
-    const text = await loadManualText(name, key);
+    const text = await loadManualText(name, key, nick);
     if (dialogState.prompt !== prompt) return;
     dialogState.manual = text;
     $('#agent-manual-text').textContent = text;
@@ -763,12 +776,12 @@ async function refreshAgentDialog(name, key) {
   }
 }
 
-async function openAgentDialog(name, key) {
+async function openAgentDialog(name, key, nick) {
   if (agentDialog && typeof agentDialog.showModal === 'function') {
     agentDialog.showModal();
     agentDialog.scrollTop = 0;
   }
-  await refreshAgentDialog(name, key);
+  await refreshAgentDialog(name, key, nick);
 }
 
 $('#agent-dialog-close')?.addEventListener('click', () => agentDialog.close());
@@ -788,7 +801,7 @@ $('#dialog-download-manual')?.addEventListener('click', () => {
 $('#copy-prompt').addEventListener('click', async (e) => {
   const btn = e.currentTarget, name = username();
   if (!name || !(await free(name))) return;
-  copyText(promptText(name, await keyFor()), btn, 'Copy prompt');
+  copyText(promptText(name, await keyFor(), nickname()), btn, 'Copy prompt');
 });
 enterAs('human');
 
@@ -821,7 +834,7 @@ async function replay(id) {
     await atlas.ready;
     if (mineNow !== asked || location.hash !== `#compete/watch/${id}`) return; // left again while it loaded
     chosen = r.surgery;
-    stage(op, r.player === 'agent' ? `${agentName(r)}, agent of ${r.username}` : r.username);
+    stage(op, r.player === 'agent' ? `${agentFull(r)}, agent of ${r.username}` : r.username);
     document.body.classList.add('watching');
     player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, progress, said }) => {
       $('#hud-clock').textContent = clock(s);
@@ -845,7 +858,7 @@ $('#player-close').addEventListener('click', () => { location.hash = `#compete/$
  * Begin a run. `player` is 'human' or 'agent'; `dryRun` runs full local scoring without
  * submission. `key` is an agent's key to its person's account (agent.js has checked it).
  */
-export async function start({ surgery, player, username, model = null, dryRun = false, key = null }) {
+export async function start({ surgery, player, username, model = null, dryRun = false, key = null, nickname = null }) {
   if (active()) throw new Error('A run is already on.');
   const op = await operation(surgery);
   await atlas.ready;
@@ -853,7 +866,7 @@ export async function start({ surgery, player, username, model = null, dryRun = 
   if (dryRun) stage(op, op.title, el('span', 'hud-dry-badge', 'Dry run'));
   else stage(op, op.title);
   run = {
-    op, player, username, model, dryRun: !!dryRun, key,
+    op, player, username, model, dryRun: !!dryRun, key, nickname: key ? nickname : null,
     // A run handed in while signed in goes under the account; one with a key under the key's.
     account: !key && signedUp() ? account.me.id : null,
     t0: performance.now(), ended: false, left: HEALTH, health: HEALTH, progress: 0,
@@ -1049,7 +1062,7 @@ export function end(outcome) {
     }
     const row = {
       surgery: result.surgery, rules: RULES[result.surgery], player: r.player, username: r.username, model: r.model,
-      score: result.score, health: result.health, seconds: result.seconds, outcome,
+      ...(r.nickname ? { nickname: r.nickname } : {}), score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
     // A run ended by a great artery keeps the safety it still had then, so that the board can tell
     // it from one whose safety ran out (0). The score is zero either way.
@@ -1108,8 +1121,8 @@ function verdict(v) {
 $('#verdict-look').addEventListener('click', () => { $('#verdict').hidden = true; note('The run is over. Leave takes you back.'); $('#hud-leave').disabled = false; });
 $('#verdict-board').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 $('#verdict-again').addEventListener('click', () => {
-  const { op, player, username, model, dryRun, key } = run;
-  start({ surgery: op.id, player, username, model, dryRun, key }).catch((err) => note(err.message));
+  const { op, player, username, model, dryRun, key, nickname } = run;
+  start({ surgery: op.id, player, username, model, dryRun, key, nickname }).catch((err) => note(err.message));
 });
 
 /** What an agent is told after each action (see agent.js). */
