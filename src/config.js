@@ -7,5 +7,5 @@ export const SCORES = 'https://pterion-scores.pterion.workers.dev';
 // production one (pk_live_…), used on pterion.online; CLERK_TEST the development one (pk_test_…),
 // used on localhost. While the one for this address is empty, there are no accounts and everyone
 // types a username, as before.
-export const CLERK = '';
+export const CLERK = 'pk_live_Y2xlcmsucHRlcmlvbi5vbmxpbmUk';
 export const CLERK_TEST = 'pk_test_Y2xvc2UtZmxvdW5kZXItMzUyNi5jbGVyay5hY2NvdW50cy5kZXYk';
