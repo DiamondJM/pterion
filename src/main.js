@@ -2430,19 +2430,6 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
   };
 }
 
-/**
- * A picture of the head as it would be with other cuts in it, leaving everything as it was.
- * `cut(carve)` makes the cuts; `show` is as in beginCompete, `hide` is layers to leave out.
- * Returns a canvas.
- */
-function photograph({ show = [], hide = [], place, cut }, w, h) {
-  const picture = document.createElement('canvas');
-  picture.width = w; picture.height = h;
-  const session = openPreview({ show, hide, cut }, w, h);
-  try { session.draw(place, picture.getContext('2d')); } finally { session.close(); }
-  return picture;
-}
-
 function pushCarveUndo(op, event = null, holes = null) {
   if ((!op && !holes) || state.compete) return; // bone taken in a run stays taken
   state.undo.push({ carve: op, torn: holes, event });
@@ -3481,7 +3468,7 @@ ready.catch((err) => {
 // Handy when poking at the scene from the browser console.
 window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
-  ready, hooks, openPreview, photograph, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
+  ready, hooks, openPreview, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
   get torn() { return torn; },
   log, get grid() { return grid; }, throughAt, entryNear,
   /** What a burr of radius r at `at`, pointing along `dir`, would touch as things stand. */

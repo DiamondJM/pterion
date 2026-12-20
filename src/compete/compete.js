@@ -10,7 +10,7 @@
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
-import { encode, apply, read, Recorder } from './film.js';
+import { encode, apply, Recorder } from './film.js';
 import * as player from './watch.js';
 import * as account from './account.js';
 import * as mePage from './me.js';
@@ -23,12 +23,6 @@ const ABOUT = {
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
 };
 const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };
-// Where the leaderboard's pictures are taken from, with the dura off so that what was exposed is seen.
-const PICTURES = {
-  'pterional': { az: 84, el: 8, target: [-45, 8, 24], dist: 200 },
-  'orbitozygomatic': { az: 62, el: 8, target: [-40, 0, 34], dist: 230 },
-  'far-lateral': { az: 150, el: -24, target: [-14, -38, -30], dist: 220 },
-};
 // Framed 2x-Retina WebGL preview angles for the lobby's specimen window (aspect 2:1).
 const PREVIEW_VIEWS = {
   'pterional': { az: 78, el: 10, target: [-18, -6, 16], dist: 420 },
@@ -215,26 +209,17 @@ async function board() {
     rows.replaceChildren(el('p', 'empty', `No ${whose === 'human' ? 'human' : whose === 'agent' ? 'agent' : ''} runs yet. The first one takes the top of the board.`.replace('  ', ' ')));
     return;
   }
-  const best = [];
-  const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
+  const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const name = r.player === 'agent'
       ? [el('strong', '', r.nickname || agentName(r)), el('small', 'who-sub', `${r.nickname ? `${agentName(r)} · ` : ''}agent of ${r.username}`)]
       : [el('strong', '', r.username), whose === 'both' ? el('small', 'who-sub', 'human') : null];
-    let shot = null;
-    if (k < 3 && !over && r.film) {
-      shot = watchLink(r, pictures.get(r.id) || null);
-      shot.className = 'shot';
-      shot.setAttribute('aria-label', `Watch number ${k + 1}`);
-      best.push([r, shot]);
-    }
     const label = over ? fate(r) : null;
     const scoreTd = el('td', 'num score', r.score.toFixed(1), label ? el('small', 'fate', label) : null);
     if (label) scoreTd.dataset.fate = label;
     const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''} ${r.film ? 'watchable' : ''}`.trim(),
       el('td', 'num rank-cell', over ? '' : String(k + 1)),
-      el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
       scoreTd,
       el('td', 'num', over ? '' : r.health.toFixed(1)),
@@ -257,7 +242,6 @@ async function board() {
     return tr;
   });
   rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
-  photographs(best);
 }
 
 /** Why a run ended with zero: a critical-bleed row keeps the safety it had left; an empty bar left none. */
@@ -267,10 +251,6 @@ export const agentName = (r) => r.model || 'Agent';
 /** The agent with its nickname first, when its person gave it one. */
 export const agentFull = (r) => (r.nickname ? `${r.nickname} · ${agentName(r)}` : agentName(r));
 
-const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
-
-/** Small pictures of the best three, as each left the head, drawn here from the recordings. */
-const pictures = new Map();
 const idleYield = (ms = 80) => new Promise((resolve) => {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: ms + 250 });
   else setTimeout(resolve, ms);
@@ -510,26 +490,6 @@ async function showApproachPreview(id) {
     console.warn(`No preview for ${id}`, err);
     if (mine === previewToken) stopPreviewLoop();
   }
-}
-
-function photographs(rows) {
-  rows.reduce((before, [r, frame]) => before.then(async () => {
-    if (pictures.has(r.id)) return;
-    const [op, { evidence }] = await Promise.all([operation(r.surgery), load(r.id), atlas.ready]);
-    await previewSettled;
-    await idleYield(120); // let the lobby camera orbit & input breathe between WebGL snapshots
-    await previewSettled;
-    if (!frame.isConnected || document.body.dataset.screen !== 'compete' || previewRaf) return;
-    // Close any idle preview session briefly so photograph() owns the renderer cleanly.
-    if (previewSession) { previewSession.close(); previewSession = null; }
-    const { steps } = read(evidence, atlas.carve);
-    const picture = atlas.photograph({
-      show: [...op.show, ...SURFACE], hide: ['dura'], place: () => look(PICTURES[op.id]),
-      cut: (carve) => apply(carve, atlas.renderer, steps.map((s) => s.cut)),
-    }, 288, 192);
-    pictures.set(r.id, picture);
-    frame.append(picture);
-  }).catch((err) => { console.warn(`No picture of run ${r.id}`, err); }), Promise.resolve());
 }
 
 function seg(sel, pick) {

@@ -232,7 +232,7 @@ clock still shows the time they took. The camera follows the surgeon's until the
 head. What is kept is not video but the bone each stroke took and how the tool and the camera moved
 (`src/compete/film.js`), so it is small, and nothing but this head can be shown. The movement only
 decides in which order the bone goes (`src/compete/wear.js`): every stroke ends with exactly the bone
-that was scored. The pictures of the best three are drawn from the same recordings. A replay also works
+that was scored. A replay also works
 the score out again, and says so if it is not the one that was handed in.
 
 The head behind the Compete page turns to the approach that is picked (`src/compete/turn.js`).
