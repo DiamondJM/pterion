@@ -35,6 +35,8 @@ script puts every part in one labelled volume (0.5 mm voxels) and works on that:
     them). Sulci (cortex against cortex), cisterns and fissures are left open. This runs twice,
     and then any closed pocket of empty space that is not a sulcus is filled. Where the two
     lateral ventricles meet through holes in the dataset's septum pellucidum, septum fills in.
+    The space the choroid plexus and the vessels on the ventricle walls leave (VENTRICULAR) becomes
+    ventricle, so each ventricle is one closed body that meets its walls.
 4.  Surfaces. The volume becomes one set of surfaces, each face lying between two labels, so
     neighbouring parts share their vertices exactly. The surfaces are smoothed, then thinned
     one shared patch at a time with the edges where three parts meet held still, so the parts
@@ -66,6 +68,8 @@ CARVE_MARGIN = 1   # voxels of clearance round a carved vessel
 CARVE_DEPTH = 3.0  # mm: a vessel deeper in the brain than this is not carved out (a perforator)
 REACH = 6.0        # mm: an empty voxel further than this from tissue is never filled
 MAX_VERTS = 64000  # per part: indices are Uint16
+SMOOTH_SIGMA = 0.75  # mm: the reach of the label smoothing (step 3, end)
+SMOOTH_KEEP = 0.75   # a part left with less than this share of its voxels keeps them all
 
 # ---------------------------------------------------------------- which part is what
 
@@ -123,6 +127,13 @@ CARVE_GROUPS = {'Circle of Willis', 'Internal carotid artery', 'Anterior cerebra
                 'Posterior cerebral artery', 'Vertebrobasilar system', 'Deep cerebral veins'}
 CARVE_NAMES = re.compile(r'(sphenoid|insular) part of .*middle cerebral|inferior sagittal sinus|straight sinus', re.I)
 BARRIER_GROUPS = {'Middle cerebral artery', 'Cortical veins'}
+# The small veins on the surface of the brainstem lie on it without grooving it: barriers, not carved.
+SURFACE_VEINS = re.compile(r'(medullary|pontine|pontomesencephalic|mesencephalic|lateral recess) vein', re.I)
+# Vessels that lie in a ventricle or under its lining, and the choroid plexus: the space they leave
+# becomes ventricle (step 3), so the ventricle meets its wall rather than a gutter with no wall.
+VENTRICULAR = re.compile(r'choroid plexus|choroid vein|choroidal artery|septum pellucidum|vein of .*caudate|'
+                         r'thalamostriate', re.I)
+VENT_REACH = 4.0   # mm a ventricle reaches along such a vessel's channel
 PERFORATOR = re.compile(r'central branch|striate|thalamoperforat|thalamogeniculate|thalamotuberal|'
                         r'hypothalamic branch|mammillary artery|perforat', re.I)
 NOT_BRAIN = re.compile(r'meningeal|cavernous|clivus|tentorial|petrous|caroticotympanic|neck part|'
@@ -420,6 +431,36 @@ def tidy(L, nlab, min_voxels=64):
 
 # ---------------------------------------------------------------- surfaces
 
+def smooth_labels(L, nlab, h, keep_open, sigma=SMOOTH_SIGMA, keep=SMOOTH_KEEP):
+    """Each voxel goes to the label most present round it, weighted by a Gaussian of `sigma` mm,
+    open space (label 0) included: single-voxel pits and bumps and ragged edges between parts go,
+    and shapes larger than a millimetre or so stay. Open space in `keep_open` (the channels of
+    vessels, nerves and dura) stays open, and a part that would lose more than 1 - keep of its
+    voxels (a thin one) keeps all it had."""
+    s = sigma / h
+    pad = int(np.ceil(3 * s)) + 1
+    best = ndi.gaussian_filter((L == 0).astype(np.float32), s, mode='nearest')
+    out = np.zeros_like(L)
+    for i, sl in enumerate(ndi.find_objects(L, max_label=nlab)):
+        if sl is None:
+            continue
+        sl = tuple(slice(max(a.start - pad, 0), a.stop + pad) for a in sl)
+        score = ndi.gaussian_filter((L[sl] == i + 1).astype(np.float32), s, mode='constant')
+        b, o = best[sl], out[sl]
+        win = score > b
+        b[win] = score[win]
+        o[win] = i + 1
+    del best
+    out[keep_open & (L == 0)] = 0
+    before = np.bincount(L.ravel(), minlength=nlab + 1)
+    after = np.bincount(out.ravel(), minlength=nlab + 1)
+    thin = [i for i in range(1, nlab + 1) if before[i] and after[i] < keep * before[i]]
+    for i in thin:
+        out[L == i] = i
+    changed = (out != L).sum()
+    return out, changed, thin
+
+
 def interfaces(L):
     """Faces between 6-neighbouring voxels of different label, as quads on the voxel-corner
     lattice. a is the label on the low side, b on the high side; each quad's winding gives a
@@ -504,7 +545,7 @@ def thin(V, T, ratio):
     return Vo.astype(np.float64), To.astype(np.int64)
 
 
-def meshes(L, nlab, g, open_between=(), ratio=0.17):
+def meshes(L, nlab, g, open_between=(), ratio=0.17, fine=(), fine_ratio=0.5):
     """One closed mesh per label, all sharing their common surfaces. Labels in open_between get
     no surface where they meet each other (one ventricle opening into the next)."""
     t = time.time()
@@ -523,7 +564,8 @@ def meshes(L, nlab, g, open_between=(), ratio=0.17):
     tris = np.bincount(np.concatenate([lo_, hi_]), minlength=nlab + 1) * 2
     per = np.ones(nlab + 1)
     while True:
-        rate = np.minimum(ratio, 1.9 * MAX_VERTS / np.maximum(tris, 1) * per)
+        cap = 1.9 * MAX_VERTS / np.maximum(tris, 1) * per
+        rate = np.minimum(ratio, cap)
         pts = {}            # rounded position -> global vertex id, for patch borders
         verts = []
         faces = {i: [] for i in range(1, nlab + 1)}
@@ -539,6 +581,8 @@ def meshes(L, nlab, g, open_between=(), ratio=0.17):
             if la in open_between and lb in open_between:
                 continue
             r = min(rate[la] if la else 1, rate[lb])
+            if la in fine or lb in fine:   # seen through: thinned less, as far as the parts have room
+                r = min(fine_ratio, cap[la] if la else 1, cap[lb])
             Vp, Tp = thin(V, T[order[s0:e0]], r)
             ids = np.array([vid(p) for p in Vp])
             Tg = ids[Tp]
@@ -609,6 +653,7 @@ def main():
     # 2. Vessels, nerves and dura.
     carve = np.zeros(g.shape, bool)
     barrier = np.zeros(g.shape, bool)
+    ventricular = np.zeros(g.shape, bool)
     lo_w, hi_w = g.lo, g.lo + np.array(g.shape) * g.h
     ncarve = 0
     for m in meta['parts']:
@@ -617,7 +662,9 @@ def main():
         if kind in ('artery', 'vein'):
             if NOT_BRAIN.search(name) or PERFORATOR.search(name):
                 continue
-            if group in CARVE_GROUPS or CARVE_NAMES.search(name):
+            if SURFACE_VEINS.search(name):
+                target = barrier
+            elif group in CARVE_GROUPS or CARVE_NAMES.search(name):
                 target = carve
             elif group in BARRIER_GROUPS:
                 target = barrier
@@ -638,6 +685,8 @@ def main():
             got = solid(v, f, g)
             if got:
                 paint(target, got[0], got[1], True)
+                if VENTRICULAR.search(nm):
+                    paint(ventricular, got[0], got[1], True)
                 ncarve += target is carve
                 if os.environ.get('BRAIN_DEBUG'):
                     sl = tuple(slice(got[0][d], got[0][d] + got[1].shape[d]) for d in range(3))
@@ -668,6 +717,8 @@ def main():
         q = np.rint(a + (b - a) * t).astype(np.int64)
         carve[q[:, 0], q[:, 1], q[:, 2]] = True
     del depth
+    vent_labels = [i + 1 for i, c in enumerate(cls) if c == 'V']
+    carve &= ~np.isin(L, vent_labels)          # a vessel in a ventricle stays in it, not in a tunnel
     taken = (carve & (L > 0)).sum()
     L[carve] = 0
     contested &= ~carve
@@ -680,6 +731,25 @@ def main():
     L[L == X] = 0
     L = tidy(L, len(parts))
     print('gaps closed (%.0fs)' % (time.time() - t0))
+
+    # The channels of the plexus and of the vessels on the ventricle walls become ventricle, as far
+    # as VENT_REACH from it, each voxel joining the ventricle it touches first.
+    ventricular = ndi.binary_dilation(ventricular, iterations=CARVE_MARGIN + 1)
+    box = tuple(slice(max(a.min() - 2, 0), a.max() + 3) for a in np.nonzero(ventricular))
+    Lb, free = L[box], ventricular[box] & (L[box] == 0)
+    grown = 0
+    for _ in range(int(round(VENT_REACH / g.h))):
+        step = 0
+        for v in vent_labels:
+            add = free & ndi.binary_dilation(Lb == v)
+            Lb[add] = v
+            free &= ~add
+            step += add.sum()
+        grown += step
+        if not step:
+            break
+    del ventricular, free
+    print('ventricles: %d voxels along the plexus and the vessels on their walls' % grown)
     # The dataset's septum pellucidum has holes, where the two lateral ventricles meet head on. With
     # no surface between ventricles (step 4) a hole would show; close it with septum, 1 mm a side.
     lv = [names.index(n) + 1 for n in ('Left lateral ventricle', 'Right lateral ventricle')]
@@ -689,11 +759,17 @@ def main():
     L[wall] = sep
     print('septum: %d voxels where the lateral ventricles met' % wall.sum())
 
+    L, changed, thin = smooth_labels(L, len(parts), g.h, carve | barrier)
+    L = tidy(L, len(parts))
+    print('smoothed: %d voxels changed; kept as they were: %s (%.0fs)'
+          % (changed, ', '.join(names[i - 1] for i in thin) or 'none', time.time() - t0))
+
     if os.environ.get('BRAIN_DEBUG'):
         np.savez_compressed(os.environ['BRAIN_DEBUG'], L=L, lo=g.lo, h=g.h, cls=np.array(cls), names=np.array(names))
 
     # 4. Surfaces.
-    out = meshes(L, len(parts), g, open_between={i + 1 for i, c in enumerate(cls) if c == 'V'})
+    vents = {i + 1 for i, c in enumerate(cls) if c == 'V'}
+    out = meshes(L, len(parts), g, open_between=vents, fine=vents)
     replace = {}
     for i, p in enumerate(parts):
         v, f = out[i + 1]

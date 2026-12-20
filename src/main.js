@@ -149,11 +149,13 @@ function injectMask(shader, id) {
       'if (uMaskOn > 0.5) { gl_FragColor = vec4(uMaskId, 0.0, 0.0, 1.0); return; }\n#include <map_fragment>');
 }
 
-function materialSet(hex, roughness, envMapIntensity = 0.6) {
+function materialSet(hex, roughness, envMapIntensity = 0.6, glass = 0) {
   const base = new THREE.MeshStandardMaterial({
     color: hex, roughness, metalness: 0, side: THREE.FrontSide, envMapIntensity,
     shadowSide: THREE.FrontSide, clipShadows: true,
   });
+  // See-through: both sides drawn (three draws the far side first), nothing hidden behind it.
+  if (glass) Object.assign(base, { transparent: true, opacity: glass, depthWrite: false, side: THREE.DoubleSide });
   const hover = base.clone();
   hover.emissive = new THREE.Color(hex).multiplyScalar(0.3);
   const sel = base.clone();
@@ -173,18 +175,21 @@ const mats = {
 // Brain, ventricles, dura and nerves. Each part's tissue (from the data) picks its surface
 // colour and the colour of its cut face. The cut fills are painted in `order`, later over
 // earlier, so on a slice the deep nuclei show inside the white matter that encloses them.
-// A hollow tissue has no cut fill: the ventricles are spaces, and a cut through one opens into
-// it, onto the brain that walls it (tools/build_brain.py makes those walls meet the ventricle).
+// A hollow tissue has no cut fill, and a glass one is drawn see-through at that opacity: the
+// ventricles are light blue casts of fluid, and a cut through one opens into it, onto the brain
+// that walls it (tools/build_brain.py makes those walls meet the ventricle).
 const TISSUE = {
   white: { color: 0xefe5d4, rough: 0.55, cut: 0xe2d8c6, order: -7 },
   grey: { color: 0xd9a99a, rough: 0.5, cut: 0xa9786e, order: -6 },
   nucleus: { color: 0xb5857f, rough: 0.55, cut: 0x7d5556, order: -5 },
-  csf: { color: 0x6fc0d6, rough: 0.3, cut: 0x1c5670, order: -4, hollow: true },
+  csf: { color: 0x4aa8dc, rough: 0.25, cut: 0x1c5670, order: -4, hollow: true, glass: 0.45 },
   plexus: { color: 0xcf5f6a, rough: 0.5, cut: 0xc9505c, order: -3 },
   dura: { color: 0xb7b4c4, rough: 0.7, cut: 0x6c6790, order: -2 },
   nerve: { color: 0xf0cf4a, rough: 0.45, cut: 0xf5d23c, order: -1 },
+  // The fluid spaces of the inner ear, hollowed out of the temporal bone (tools/labyrinth.py).
+  labyrinth: { color: 0x9fd3ea, rough: 0.3, cut: 0x4c9cc2, order: 0 },
 };
-for (const [key, t] of Object.entries(TISSUE)) mats[key] = materialSet(t.color, t.rough, 0.7);
+for (const [key, t] of Object.entries(TISSUE)) mats[key] = materialSet(t.color, t.rough, 0.7, t.glass);
 // Thin, branching structures. They are left out of the outline mask (see VESSEL_LAYER) and
 // are not outlined themselves.
 const THREADLIKE = new Set(['artery', 'vein', 'sinus', 'nerve']);
@@ -663,7 +668,7 @@ function addPart(meta, id, name, positions, indices) {
   const mesh = new THREE.Mesh(geometry, mats[matKey].base);
   // Draw outer shells before interior anatomy so hardware Early-Z skips occluded brain/vessels.
   mesh.renderOrder = capKey === 'bone' ? 8 : meta.kind === 'dura' ? 9 : 10;
-  mesh.castShadow = true;
+  mesh.castShadow = !TISSUE[matKey]?.glass;
   mesh.receiveShadow = true;
   const stencil = [caps[capKey].back, caps[capKey].front].map((m) => {
     const s = new THREE.Mesh(geometry, m);
@@ -1106,7 +1111,7 @@ function pickAt(clientX, clientY, hit) {
   let bestBoneDist = Infinity, bestBone = null;
   for (let i = 0; i < candidates.length; i++) {
     const { part, near } = candidates[i];
-    const isGhostBone = ghostSkull && part.kind === 'bone';
+    const isGhostBone = (ghostSkull && part.kind === 'bone') || !!TISSUE[part.matKey]?.glass; // see-through: last choice
     if (!isGhostBone && near >= bestDist) break;
     if (isGhostBone && (bestPart !== null || near >= bestBoneDist)) continue;
     const clipped = isClipped(part);

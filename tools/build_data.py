@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves this folder off the path
 import facial  # noqa: E402  the internal acoustic canal, and CN VII and VIII through it
+import labyrinth  # noqa: E402  the cochlea, vestibule and semicircular canals
 
 ORIGIN = (0.0, -85.0, 1530.0)  # BodyParts3D mm; roughly the centre of the cranium
 
@@ -1416,6 +1417,13 @@ def collect(raw):
                 print('  blind %-8s %s: %.1f mm of wall, %d wall triangles%s'
                       % (fj, name, did['span'][1] - did['span'][0], did['wall'],
                          ', NOT CLOSED' if closed_surface(verts, faces) else ''))
+            hollow = labyrinth.shell(fj)
+            if hollow:  # the labyrinth's wall, as an inner surface: the bone is hollow there
+                base = len(verts)
+                verts = verts + hollow[0]
+                faces = faces + [(a + base, b + base, c + base) for a, b, c in hollow[1]]
+                print('  inner %-8s %s: the labyrinth, %d triangles%s'
+                      % (fj, name, len(hollow[1]), ', NOT CLOSED' if closed_surface(verts, faces) else ''))
         elif name.lower().endswith('tooth'):
             kind, group, mirror = 'bone', 'Teeth', False
         elif re.search(r'\b(bone|vertebra|maxilla|mandible|atlas|axis|ethmoid|vomer|concha)$', name, re.I):
@@ -1474,6 +1482,7 @@ def collect(raw):
                           verts=verts, faces=faces))
 
     parts += cns_parts(raw)
+    parts += labyrinth.parts()
     tuck_under_dura(parts)
     return parts
 
@@ -1515,7 +1524,9 @@ def write(parts, out):
         f.write(blob)
     with open(os.path.join(out, 'atlas.json'), 'w') as f:
         json.dump(dict(units='mm', groups=GROUP_ORDER, defaultOff=sorted(DEFAULT_OFF),
-                       source='BodyParts3D 4.3, (c) The Database Center for Life Science, CC BY-SA 2.1 Japan',
+                       source='BodyParts3D 4.3, (c) The Database Center for Life Science, CC BY-SA 2.1 Japan; '
+                              'inner ear: Wuerzburg inner ear CT dataset (doi:10.5281/zenodo.8277159) and OpenEar '
+                              '(doi:10.5281/zenodo.1473724), CC BY 4.0',
                        parts=meta), f, separators=(',', ':'))
 
     print('%d parts, %.1f MB' % (len(meta), len(blob) / 1e6))

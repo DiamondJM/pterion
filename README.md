@@ -262,6 +262,8 @@ in `src/config.js`, each browser keeps its own.
     data/                atlas.bin + atlas.json + orbits.json, generated
     source-meshes/       BodyParts3D .obj files the data is built from (not in the repository)
     tools/build_data.py  rebuilds the atlas in data/ from source-meshes/
+    tools/facial.py, tools/labyrinth.py  the internal acoustic canal, CN VII and VIII, and the
+                         inner ear (tools/labyrinth.obj), for build_data.py
     tools/build_brain.py  refits the brain and ventricles in data/ so the parts meet
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
@@ -290,6 +292,13 @@ Meshes are from BodyParts3D / Anatomography 4.3, (c) The Database Center for Lif
 licensed CC BY-SA 2.1 Japan (https://creativecommons.org/licenses/by-sa/2.1/jp/). Keep this
 attribution, and share any redistributed derivative under the same licence.
 
+The inner ear (`tools/labyrinth.obj`) is made from two CC BY 4.0 datasets: the University of
+Wuerzburg's "Human Inner Ear Anatomy: Labeled Volume CT Data of Inner Ear Fluid Space and
+Anatomical Landmarks", specimen 1 (https://doi.org/10.5281/zenodo.8277159), for its shape, and
+the OpenEar library, specimen ZETA (Sieber et al., Sci Data 2019;6:41,
+https://doi.org/10.5281/zenodo.1473724), for where it sits and for the course of the facial
+nerve beside it.
+
 Things to know about the data:
 
 - The dataset models most vessels on the right only. Left-sided vessels here are mirror images
@@ -314,14 +323,22 @@ Things to know about the data:
   and 10 mm between the capsule and a nucleus. Sulci and cisterns stay open. Vessels of the
   circle of Willis, the ACA, PCA and vertebrobasilar trees, the M1 and M2 segments and the
   deep veins are cut out of the brain where they lie within 3 mm of its surface. Cortical
-  branches, the nerves, the falx and the tentorium act as walls the growth stops at. Neighbouring
-  parts then share one surface, so they meet exactly on a cut. The result was checked by eye
+  branches, the small veins on the brainstem, the nerves, the falx and the tentorium act as
+  walls the growth stops at. The labels are then smoothed (`smooth_labels`): each voxel goes
+  to the part most present within about 0.75 mm of it, which takes away single-voxel pits,
+  bumps and ragged edges but keeps shapes of a millimetre and more; vessel channels stay
+  open, and a thin part that would lose much of itself (the aqueduct) is left as it was.
+  Neighbouring parts then share one surface, so they meet exactly on a cut. The result was checked by eye
   against the MNI ICBM152 2009c template, registered onto this head. The gyri still include
   their own white matter, so on a cut the cortex is thicker than a real ribbon.
-- The ventricles are spaces, not solids: a cut through one shows no fill and opens onto the
-  caudate, thalamus, septum, fornix and choroid plexus that wall it. No surface is
-  drawn where one ventricle meets another, so where they touch they open into each other. Where the third ventricle's roof faces the internal cerebral veins, its
-  surface stands in for the tela choroidea.
+- The ventricles are drawn as see-through light blue casts of the fluid in them (`glass` in
+  `TISSUE`, `src/main.js`). The choroid plexus shows inside them, and a cut through one has no
+  fill: it opens into the ventricle, onto the caudate, thalamus, septum and fornix that wall it,
+  seen through the tint. `build_brain.py` makes each ventricle one closed body. The space that
+  the plexus and the vessels on the ventricle walls leave becomes ventricle (`VENTRICULAR`), and
+  no vessel is cut out of a ventricle. No surface is drawn where one ventricle meets another, so
+  the lateral ventricles open into the third through the interventricular foramina, and the
+  third into the aqueduct and the fourth.
 - A few meshes are mislabelled in the dataset (for example a right glossopharyngeal nerve
   named "left"). `build_data.py` renames them (`CNS_RENAME_BY_ID`) and drops the older of any
   duplicated structure (`CNS_DROP`).
@@ -348,11 +365,21 @@ Things to know about the data:
   as it does in the facial canal: the labyrinthine segment, the geniculate ganglion and first
   genu, the tympanic segment, the second genu and the mastoid segment. It leaves through the
   stylomastoid foramen and rejoins the original mesh about 6 mm below it, on its way to the
-  parotid. The proportions follow published morphometry: a labyrinthine segment of 3 to 4 mm,
-  a tympanic segment of about 10 mm, a mastoid segment of about 12 mm. The facial canal itself
-  is not bored, so inside the bone the nerve shows only once the bone over it is drilled away or
-  the skull is made see-through. The cochlea, the vestibule and the semicircular canals are not
-  modelled yet.
+  parotid. Beyond the fundus it follows the facial nerve of a segmented temporal bone (OpenEar,
+  below), set against the labyrinth: over the cochlea, under the lateral semicircular canal and
+  over the oval window. The facial canal itself is not bored, so inside the bone the nerve shows
+  only once the bone over it is drilled away or the skull is made see-through.
+- The dataset has no inner ear. `tools/labyrinth.py` adds one: the fluid space of the cochlea,
+  the vestibule and the semicircular canals from a micro-CT of a real right temporal bone, as
+  three parts in the CN VIII group, hollowed out of each temporal bone (the left is the right
+  mirrored). It is turned so that its canals lie at the mean orientations measured in 44
+  labyrinths (Della Santina et al., JARO 2005), within 4 degrees each, placed by their measured
+  positions relative to the external acoustic meatus, then moved 4.6 mm so that a second
+  specimen's internal acoustic canal meets this skull's fundus. Checked afterwards, without
+  being fitted to: it lies wholly inside the bone under at least 0.5 mm of it, and the second
+  specimen's ear canal and facial nerve land within about 1 to 2 mm of this skull's meatus and
+  stylomastoid foramen. The fitted mesh is kept as `tools/labyrinth.obj`; `python3
+  tools/labyrinth.py 1.hdf5 openear-folder` makes it again (numpy, scipy, h5py, pyfqmr).
 - The dataset's dura and brain overlap in places. `build_data.py` pulls cortex that would poke
   through the dura back inside it (`tuck_under_dura`, at most about 5 mm). The dura also runs
   through thick bone in a few spots (the sphenoid wing), where it shows in a craniotomy before

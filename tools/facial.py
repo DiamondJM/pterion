@@ -21,10 +21,14 @@ is cut where it has left the brainstem and led on from there along a new course:
 The fallopian canal itself is not bored: inside the bone the nerve is hidden, as it is in a
 real temporal bone, until the burr opens the bone over it.
 
-Proportions follow published morphometry: canal about 9 mm long and 4.4 mm across, labyrinthine
-segment 3 to 4 mm, tympanic segment about 10 mm, mastoid segment about 12 mm, a first genu of
-about 110 degrees of turn and a second of about 65. They are scaled to where this skull puts the
-porus (the dimple) and the stylomastoid foramen (the cleft behind the base of the styloid).
+The canal's size follows published morphometry (about 9 mm long and 4.4 mm across), scaled to
+where this skull puts the porus (the dimple). Beyond the fundus the facial nerve follows the
+course of the OpenEar specimen ZETA's facial nerve, set against the bony labyrinth fitted in
+tools/labyrinth.py (see there): over the cochlea, under the lateral semicircular canal and over
+the oval window, and down the mastoid to the stylomastoid foramen (the cleft behind the base of
+the styloid), which that specimen's nerve reaches within 1.7 mm. Its centre stays at least 1 mm
+from the labyrinth's fluid space, which leaves a few tenths of a millimetre of bone round a
+nerve 1.4 mm thick.
 
 All positions are in viewer millimetres (X = patient left, Y = up, Z = anterior), worked out on
 the right side. The left side of this skull is the right side mirrored 1.3 mm off the midline,
@@ -76,7 +80,7 @@ VIII_OFF = _mul(_FRONT_UP, -0.9)
 # styloid process, along the last of the mastoid segment, so the nerve leaves the bone through
 # an opening rather than out of the solid surface.
 SMF = (-45.4, -34.6, -5.9)
-_SMF_UP = _unit((0.7, 4.1, -0.4))                # the mastoid segment's direction, upward
+_SMF_UP = _unit((-1.0, 4.0, -1.0))               # the mastoid segment's direction, upward
 SMF_RADIUS = 1.4
 
 # Bone id -> the blind canals bored in it, each (from, to, radius): from out in the open to
@@ -95,13 +99,17 @@ _VII = dict(cut_x=-15.0, join_y=-40.5, path=[
     _add(axis_at(3.0), VII_OFF),              # in the canal
     _add(axis_at(7.0), VII_OFF),
     _add(axis_at(10.3), VII_OFF),             # at the fundus, leaving it by its front upper quarter
-    (-36.4, -20.0, -1.3),                     # labyrinthine segment, forward and outward
-    (-37.3, -19.8, 0.3),                      # geniculate ganglion; the first genu
-    (-38.7, -20.6, -1.2),                     # tympanic segment, back, out and down
-    (-41.2, -22.1, -4.0),
-    (-43.3, -23.4, -6.3),                     # the second genu
-    (-44.0, -26.0, -6.6),                     # mastoid segment, straight down
-    (-44.7, -30.5, -6.3),
+    (-36.4, -19.6, -2.5),                     # labyrinthine segment, forward, outward and up,
+    (-37.6, -18.7, -1.3),                     #   over the cochlea
+    (-39.1, -18.4, 0.1),                      # geniculate ganglion; the first genu
+    (-40.7, -19.2, 0.0),
+    (-42.3, -20.2, -1.2),                     # tympanic segment, back, out and down, under the
+    (-43.9, -21.4, -2.8),                     #   lateral canal and over the oval window
+    (-45.4, -22.2, -4.5),
+    (-46.3, -23.4, -5.9),                     # the second genu
+    (-46.6, -25.6, -6.9),
+    (-46.7, -28.5, -7.0),                     # mastoid segment, straight down
+    (-46.3, -31.6, -6.8),
     SMF,                                      # stylomastoid foramen
     (-46.4, -37.4, -3.7),                     # forward, outward and down, out of the bone
 ])

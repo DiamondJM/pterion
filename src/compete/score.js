@@ -27,7 +27,12 @@
 //    (tools/build_brain.py), which sets its surface some 0.3 mm further out, so the sphenoid ridge zone takes
 //    about 10% more bone; CN VIII lies in the cerebellopontine angle and is graded major. Small enough that the
 //    runs under the rules before stay on the boards (2026-12-20)
-export const RULES = { 'pterional': 8, 'orbitozygomatic': 8, 'far-lateral': 7 };
+// 9 (pterional, orbitozygomatic), 8 (far-lateral): the cochlea, vestibule and semicircular canals are hollowed
+//    out of each temporal bone and graded major (tools/labyrinth.py); CN VII takes a new course through the
+//    bone. Only a run that drills into the petrous bone can tell the difference, so the runs before stay. Under
+//    the same numbers the brain's surfaces are smoothed (tools/build_brain.py), which gives back some of the
+//    sphenoid ridge zone that 8 added (about 1730 cells to 1665) (2026-12-20)
+export const RULES = { 'pterional': 9, 'orbitozygomatic': 9, 'far-lateral': 8 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };
 /** Whether a run is one its operation's board lists. */

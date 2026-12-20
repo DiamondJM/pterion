@@ -15,6 +15,20 @@ is the program that does this.
 The files in `data/` are offered under the same licence, CC BY-SA 2.1 Japan. If you pass them
 on, keep the attribution above, say what you changed, and use the same licence.
 
+The inner ear (the cochlea, vestibule and semicircular canals, `tools/labyrinth.obj` and the parts
+made from it in `data/`) comes from two datasets licensed under
+[Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- its shape, from "Human Inner Ear Anatomy: Labeled Volume CT Data of Inner Ear Fluid Space and
+  Anatomical Landmarks", University of Wuerzburg, specimen 1,
+  [doi:10.5281/zenodo.8277159](https://doi.org/10.5281/zenodo.8277159);
+- its placement, and the course of the facial nerve beside it, from the OpenEar library,
+  specimen ZETA (Sieber et al., Scientific Data 2019;6:41),
+  [doi:10.5281/zenodo.1473724](https://doi.org/10.5281/zenodo.1473724).
+
+The labelled volume was resampled to 0.2 mm, made into surfaces, smoothed and thinned, then
+turned, moved and mirrored to fit this skull (`tools/labyrinth.py`).
+
 ## three.js
 
 `vendor/` holds three.js and three of its add-ons, (c) three.js authors, under the MIT licence

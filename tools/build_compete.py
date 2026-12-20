@@ -301,6 +301,10 @@ def structures(H, op):
                 c = {'expected': 'free', 'outside': 'free', 'orbital': 'orbital'}.get(where)
                 if c is None:
                     c = ('major' if E.major(name, p['kind'], group) else 'minor') + ('+' if group == 'Dural venous sinuses' else '')
+                # The inner ear lies in the bone, where the test above calls it outside the skull;
+                # opening it costs the hearing and balance on that side.
+                if p.get('tissue') == 'labyrinth':
+                    c = 'major'
                 # The lower cranial nerves are the far lateral approach's own, in the canal and out of it.
                 if op == 'far-lateral' and 'neck part' not in low and group in ('CN IX Glossopharyngeal', 'CN X Vagus', 'CN XI Accessory', 'CN XII Hypoglossal'):
                     c = 'major'
