@@ -1,0 +1,709 @@
+#!/usr/bin/env python3
+"""Fit the parts of the brain together, hollow out the ventricles, and clear the vessels that run
+through brain tissue.
+
+Usage:  python3 tools/build_brain.py source-meshes data      (after tools/build_data.py)
+
+Needs numpy, scipy and pyfqmr. Rewrites the brain and ventricle parts in data/atlas.bin and
+data/atlas.json in place and leaves every other part as it is. It always starts again from the
+BodyParts3D meshes, so it can be run more than once.
+
+The dataset's gyri, white matter, deep nuclei and ventricles were modelled separately. They
+overlap in places and leave gaps of a millimetre or more elsewhere: on a cut there is empty space
+between cortex and white matter, round the internal capsule, the lentiform nucleus and the
+thalamus, and the caudate and the lateral ventricle overlap by a third of the caudate. This
+script puts every part in one labelled volume (0.5 mm voxels) and works on that:
+
+1.  Overlaps. Where two parts claim a voxel the more specific one keeps it (PRIORITY): deep
+    nuclei over the commissures over cortex over the cerebral white matter, as the viewer's cut
+    colours already layered them. Parts of equal priority split their overlap down the middle;
+    that is what sets the wall between the caudate and the lateral ventricle, which on the MNI
+    ICBM152 template lies between the two meshes.
+2.  Vessels. The vessel meshes come from another model and run through brain tissue in places:
+    the pericallosal arteries lie in the bottom edge of the cingulate gyrus, the internal
+    cerebral veins in the top of the thalami. Each vessel in CARVE, with half a millimetre round
+    it, is taken out of the brain, which leaves it in a groove of open space (the callosal
+    sulcus, the velum interpositum): none of them lies more than 3 mm deep. Perforating arteries,
+    which do run inside the brain, are left in it. Every other cisternal vessel, the cranial
+    nerves, the falx and the tentorium are barriers: brain does not grow over or towards them.
+3.  Gaps. Each empty voxel is assigned to its nearest part A. A line from A's nearest point
+    through the voxel is followed until it reaches another part B. If A and B are a pair that
+    touch in a real brain (RULES) and the gap between them is narrow enough, the voxel is filled:
+    with whichever of the two is nearer, or with the white matter where cortex meets white
+    matter (the gyri in this dataset are thicker than real cortex, the white matter cores
+    thinner), and never with a ventricle (ventricles keep their size; their walls come to meet
+    them). Sulci (cortex against cortex), cisterns and fissures are left open. This runs twice,
+    and then any closed pocket of empty space that is not a sulcus is filled. Where the two
+    lateral ventricles meet through holes in the dataset's septum pellucidum, septum fills in.
+4.  Surfaces. The volume becomes one set of surfaces, each face lying between two labels, so
+    neighbouring parts share their vertices exactly. The surfaces are smoothed, then thinned
+    one shared patch at a time with the edges where three parts meet held still, so the parts
+    still fit after thinning.
+
+The ventricles stay as their own parts, now with walls that coincide with the brain around them;
+the viewer does not fill their cut faces (see TISSUE in src/main.js), so a cut through them opens
+into an empty cavity. The small parts listed in NESTED (hypothalamic nuclei, red nucleus,
+substantia nigra, colliculi and the like, the pituitary, the choroid plexus) are left as they were.
+
+Viewer space: X = patient left, Y = superior, Z = anterior, mm.
+"""
+import json
+import os
+import re
+import struct
+import sys
+import time
+
+import numpy as np
+from scipy import ndimage as ndi
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import build_data as B  # noqa: E402
+
+VOXEL = 0.5        # mm
+CARVE_MARGIN = 1   # voxels of clearance round a carved vessel
+CARVE_DEPTH = 3.0  # mm: a vessel deeper in the brain than this is not carved out (a perforator)
+REACH = 6.0        # mm: an empty voxel further than this from tissue is never filled
+MAX_VERTS = 64000  # per part: indices are Uint16
+
+# ---------------------------------------------------------------- which part is what
+
+# Parts kept as they are: small structures nested in or hanging off a larger one.
+NESTED = re.compile(
+    r'hypothalam(ic|us) nucleus|nucleus of hypothalamus|preoptic|supraoptic|suprachiasmatic|'
+    r'periventricular nucleus|red nucleus|substantia nigra|colliculus|mammill|pituitary|pineal|'
+    r'habenula|stria medullaris|tuber cinereum|posterior commissure|choroid plexus|spinal cord', re.I)
+
+
+def classify(name, kind):
+    """Class of a brain or ventricle part, or None for one left as it is."""
+    n = name.lower()
+    if NESTED.search(n):
+        return None
+    if kind == 'ventricle':
+        return 'V'
+    for pat, c in (('cerebral white matter', 'WM'), ('corpus callosum', 'CC'),
+                   ('internal capsule|anterior commissure', 'W'), ('fornix|septum', 'W4'),
+                   ('hippocampus|amygdala', 'L'),
+                   ('caudate|putamen|pallidus|thalamus|subthalamic|geniculate', 'N'),
+                   ('midbrain|pons|medulla', 'B'), ('cerebell', 'Cb')):
+        if re.search(pat, n):
+            return c
+    return 'C'  # a gyrus
+
+
+CLASSES = ['WM', 'CC', 'W', 'W4', 'C', 'L', 'N', 'B', 'Cb', 'V', 'X']   # X: vessel, nerve or dura
+PRIORITY = {'WM': 1, 'C': 2, 'CC': 3, 'W': 3, 'W4': 4, 'L': 4, 'N': 4, 'B': 4, 'Cb': 4, 'V': 4}
+
+# Pairs of classes that touch in a real brain: the widest gap (mm) closed between them, and who
+# fills it. near: the nearer part; white: the white matter; notV: the part that is not a
+# ventricle; wm: the cerebral white matter of that side (for cortex against a deep nucleus).
+WHITE = ['WM', 'CC', 'W', 'W4']
+RULES = [
+    (['WM', 'W'], ['WM', 'W', 'CC', 'W4'], 10, 'near'), ('CC', 'W4', 10, 'near'), ('W4', 'W4', 4, 'near'),
+    (['WM', 'W'], 'C', 9, 'white'), ('W4', 'C', 6, 'white'), ('CC', 'C', 6, 'near'),
+    (['WM', 'W', 'W4'], 'L', 6, 'near'), (['WM', 'W', 'CC'], 'N', 10, 'near'), ('W4', 'N', 4, 'near'),
+    (['WM', 'W'], 'B', 6, 'near'), (WHITE, 'V', 10, 'notV'),
+    ('N', 'N', 6, 'near'), ('N', 'B', 6, 'near'), ('N', 'V', 10, 'notV'),
+    ('L', 'V', 8, 'notV'), ('L', 'C', 4, 'near'),
+    ('B', 'B', 1.5, 'near'), ('B', 'V', 8, 'notV'), ('B', 'Cb', 3, 'near'),
+    ('Cb', 'V', 6, 'notV'), ('Cb', 'Cb', 3, 'near'),
+]
+# Particular parts that meet across white matter the dataset leaves out: the extreme and
+# external capsules between insula and putamen, the sublenticular white matter over the amygdala.
+PAIR_RULES = [
+    ('{s} insula', '{s} putamen', 8, 'wm'),
+    ('{s} amygdala', '{s} putamen', 5, 'wm'),
+    ('{s} amygdala', '{s} globus pallidus', 5, 'wm'),
+]
+
+# Vessels taken out of the brain (see the docstring), by group, then by name.
+CARVE_GROUPS = {'Circle of Willis', 'Internal carotid artery', 'Anterior cerebral artery',
+                'Posterior cerebral artery', 'Vertebrobasilar system', 'Deep cerebral veins'}
+CARVE_NAMES = re.compile(r'(sphenoid|insular) part of .*middle cerebral|inferior sagittal sinus|straight sinus', re.I)
+BARRIER_GROUPS = {'Middle cerebral artery', 'Cortical veins'}
+PERFORATOR = re.compile(r'central branch|striate|thalamoperforat|thalamogeniculate|thalamotuberal|'
+                        r'hypothalamic branch|mammillary artery|perforat', re.I)
+NOT_BRAIN = re.compile(r'meningeal|cavernous|clivus|tentorial|petrous|caroticotympanic|neck part|'
+                       r'extracranial|cervical|ophthalmic', re.I)
+
+
+# ---------------------------------------------------------------- input and output
+
+def read_atlas(data):
+    meta = json.load(open(os.path.join(data, 'atlas.json')))
+    buf = open(os.path.join(data, 'atlas.bin'), 'rb').read()
+    return meta, buf
+
+
+def atlas_mesh(m, buf, mirror=False):
+    v = np.frombuffer(buf, '<f4', m['vCount'] * 3, m['vOff']).reshape(-1, 3).astype(np.float64)
+    f = np.frombuffer(buf, '<u2', m['iCount'], m['iOff']).reshape(-1, 3).astype(np.int64)
+    if mirror:
+        v = v * [-1, 1, 1]
+        f = f[:, [0, 2, 1]]
+    return v, f
+
+
+def to_viewer(verts):
+    ox, oy, oz = B.ORIGIN
+    v = np.asarray(verts, np.float64)
+    return np.stack([v[:, 0] - ox, v[:, 2] - oz, -(v[:, 1] - oy)], 1)
+
+
+def write_atlas(data, meta, buf, replace):
+    """Write the atlas again with the geometry of the parts in replace (id -> (verts, faces))."""
+    blob = bytearray()
+    for m in meta['parts']:
+        while len(blob) % 4:
+            blob.append(0)
+        if m['id'] in replace:
+            v, f = replace[m['id']]
+            vb = np.asarray(v, '<f4').tobytes()
+            ib = np.asarray(f, '<u2').tobytes()
+            m['vCount'], m['iCount'] = len(v), 3 * len(f)
+        else:
+            vb = buf[m['vOff']:m['vOff'] + 12 * m['vCount']]
+            ib = buf[m['iOff']:m['iOff'] + 2 * m['iCount']]
+        m['vOff'] = len(blob)
+        blob += vb
+        m['iOff'] = len(blob)
+        blob += ib
+    with open(os.path.join(data, 'atlas.bin'), 'wb') as f:
+        f.write(blob)
+    with open(os.path.join(data, 'atlas.json'), 'w') as f:
+        json.dump(meta, f, separators=(',', ':'))
+    return len(blob)
+
+
+# ---------------------------------------------------------------- voxels
+
+class Grid:
+    def __init__(self, lo, hi, h):
+        self.h = h
+        self.lo = np.floor(np.asarray(lo, float) / h) * h
+        self.shape = tuple(int(np.ceil((hi[i] - self.lo[i]) / h)) for i in range(3))
+
+
+def weld(verts, faces, tol=1e-4):
+    """Merge coincident vertices (the dataset repeats them along seams) and drop degenerate faces."""
+    q = np.round(verts / tol).astype(np.int64)
+    _, idx, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)
+    f = inv.reshape(-1)[faces]
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
+    return verts[idx], f
+
+
+def surface_voxels(verts, faces, g):
+    """Every voxel a triangle passes through, by sampling each triangle finer than a voxel."""
+    A, Bv, C = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
+    L = np.maximum.reduce([np.linalg.norm(Bv - A, axis=1), np.linalg.norm(C - Bv, axis=1),
+                           np.linalg.norm(A - C, axis=1)])
+    n = np.clip(np.ceil(L / (g.h * 0.4)).astype(int), 1, 200)
+    out = []
+    for k in np.unique(n):
+        sel = n == k
+        a, b, c = A[sel], Bv[sel], C[sel]
+        u, w = np.meshgrid(np.arange(k + 1), np.arange(k + 1), indexing='ij')
+        m = (u + w) <= k
+        u, w = u[m] / k, w[m] / k
+        pts = a[:, None] + (b - a)[:, None] * u[None, :, None] + (c - a)[:, None] * w[None, :, None]
+        out.append(np.floor((pts.reshape(-1, 3) - g.lo) / g.h).astype(np.int64))
+    ijk = np.concatenate(out)
+    return ijk[np.all((ijk >= 0) & (ijk < g.shape), axis=1)]
+
+
+def crossing_parity(verts, faces, g, lo, shape):
+    """Inside of a closed mesh, by the parity of surface crossings along x, in a sub-box."""
+    nx, ny, nz = shape
+    P = (verts - (g.lo + lo * g.h)) / g.h - 0.5
+    P[:, 1] += 1.234567e-4  # keep sample columns off vertices and edges
+    P[:, 2] += 2.345671e-4
+    A, Bv, C = P[faces[:, 0]], P[faces[:, 1]], P[faces[:, 2]]
+    ymin = np.ceil(np.minimum(np.minimum(A[:, 1], Bv[:, 1]), C[:, 1])).astype(int)
+    ymax = np.floor(np.maximum(np.maximum(A[:, 1], Bv[:, 1]), C[:, 1])).astype(int)
+    zmin = np.ceil(np.minimum(np.minimum(A[:, 2], Bv[:, 2]), C[:, 2])).astype(int)
+    zmax = np.floor(np.maximum(np.maximum(A[:, 2], Bv[:, 2]), C[:, 2])).astype(int)
+    ny_, nz_ = np.maximum(ymax - ymin + 1, 0), np.maximum(zmax - zmin + 1, 0)
+    cnt = ny_ * nz_
+    keep = np.nonzero(cnt > 0)[0]
+    tri = np.repeat(keep, cnt[keep])
+    local = np.arange(len(tri)) - np.repeat(np.cumsum(cnt[keep]) - cnt[keep], cnt[keep])
+    jj = ymin[tri] + local // nz_[tri]
+    kk = zmin[tri] + local % nz_[tri]
+    a, b, c = A[tri], Bv[tri], C[tri]
+
+    def edge(p, q):
+        return (q[:, 1] - p[:, 1]) * (kk - p[:, 2]) - (q[:, 2] - p[:, 2]) * (jj - p[:, 1])
+    e0, e1, e2 = edge(a, b), edge(b, c), edge(c, a)
+    area = e0 + e1 + e2
+    ins = (((e0 >= 0) & (e1 >= 0) & (e2 >= 0)) | ((e0 <= 0) & (e1 <= 0) & (e2 <= 0))) & (area != 0)
+    tri, jj, kk, e0, e1, e2, area = tri[ins], jj[ins], kk[ins], e0[ins], e1[ins], e2[ins], area[ins]
+    x = (A[tri, 0] * e1 + Bv[tri, 0] * e2 + C[tri, 0] * e0) / area
+    ok = (jj >= 0) & (jj < ny) & (kk >= 0) & (kk < nz)
+    ii = np.clip(np.ceil(x[ok]).astype(int), 0, nx)
+    count = np.zeros((nx + 1, ny, nz), np.uint8)
+    np.add.at(count, (ii, jj[ok], kk[ok]), 1)
+    return (np.cumsum(count, axis=0, dtype=np.uint8)[:nx] & 1).astype(bool)
+
+
+def solid(verts, faces, g):
+    """(lo corner, boolean sub-volume) of the voxels inside or on a mesh."""
+    v, f = weld(verts, faces)
+    s = surface_voxels(v, f, g)
+    if not len(s):
+        return None
+    lo = np.maximum(s.min(0) - 1, 0)
+    hi = np.minimum(s.max(0) + 2, g.shape)
+    m = crossing_parity(v, f, g, lo, tuple(hi - lo))
+    m[tuple((s - lo).T)] = True
+    return lo, m
+
+
+def paint(vol, lo, m, value):
+    sl = tuple(slice(lo[d], lo[d] + m.shape[d]) for d in range(3))
+    vol[sl][m] = value
+
+
+# ---------------------------------------------------------------- growing into the gaps
+
+def rule_tables():
+    ci = {c: i for i, c in enumerate(CLASSES)}
+    gap = np.zeros((len(CLASSES),) * 2, np.float32)
+    how = np.zeros((len(CLASSES),) * 2, np.int8)
+    code = {'near': 1, 'white': 2, 'notV': 3, 'wm': 4}
+    for a, b, g, r in RULES:
+        for x in (a if isinstance(a, list) else [a]):
+            for y in (b if isinstance(b, list) else [b]):
+                for p, q in ((x, y), (y, x)):
+                    gap[ci[p], ci[q]] = g
+                    how[ci[p], ci[q]] = code[r]
+    return ci, gap, how, code
+
+
+def grow(L, cls, names, h, forced=None):
+    """One pass of step 3 of the docstring. Returns the new volume and the nearest-label map."""
+    ci, GAP, HOW, code = rule_tables()
+    lab_cls = np.array([-1] + [ci[c] for c in cls], np.int8)
+    white = [ci[c] for c in WHITE]
+    empty = L == 0
+    d, ind = ndi.distance_transform_edt(empty, sampling=h, return_indices=True)
+    P1 = L[ind[0], ind[1], ind[2]]
+    wm = np.isin(L, [i + 1 for i, c in enumerate(cls) if c == 'WM'])
+    iwm = ndi.distance_transform_edt(~wm, sampling=h, return_distances=False, return_indices=True)
+    WM1 = L[iwm[0], iwm[1], iwm[2]]
+    del iwm
+    cand = np.nonzero(empty & (d <= REACH))
+    n = len(cand[0])
+    X = np.stack(cand, 1).astype(np.float32)
+    away = X - np.stack([ind[k][cand] for k in range(3)], 1).astype(np.float32)
+    del ind
+    away /= np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-6)
+    p1, d1 = P1[cand], d[cand]
+    partner = np.zeros(n, np.int16)
+    beyond = np.full(n, np.inf, np.float32)
+    open_ = np.zeros(n, bool)
+    active = np.ones(n, bool)
+    s = 0.5
+    while active.any() and s * h <= REACH + 0.01:
+        a = np.nonzero(active)[0]
+        q = np.rint(X[a] + away[a] * s).astype(np.int64)
+        inb = np.all((q >= 0) & (q < np.array(L.shape)), 1)
+        open_[a[~inb]] = True
+        active[a[~inb]] = False
+        a, q = a[inb], q[inb]
+        lab = P1[q[:, 0], q[:, 1], q[:, 2]]
+        far = d[q[:, 0], q[:, 1], q[:, 2]] > REACH
+        open_[a[far]] = True
+        active[a[far]] = False
+        hit = (~far) & (lab != p1[a])
+        partner[a[hit]] = lab[hit]
+        beyond[a[hit]] = s * h
+        active[a[hit]] = False
+        s += 0.5
+    width = 2 * (d1 + beyond)
+    ca = lab_cls[p1]
+    cb = np.where(partner > 0, lab_cls[partner], 0)
+    g, r = GAP[ca, cb].copy(), HOW[ca, cb].copy()
+    # particular pairs
+    index = {nm.lower(): i + 1 for i, nm in enumerate(names)}
+    for side in ('left', 'right'):
+        for x, y, gg, rr in PAIR_RULES:
+            i, j = index.get(x.format(s=side)), index.get(y.format(s=side))
+            if i and j:
+                m = ((p1 == i) & (partner == j)) | ((p1 == j) & (partner == i))
+                g[m], r[m] = gg, code[rr]
+    ok = (partner > 0) & ~open_ & (r > 0) & (width <= g)
+    new = np.zeros(n, np.int16)
+    m = ok & (r == 1)
+    new[m] = p1[m]
+    m = ok & (r == 2)
+    new[m] = np.where(np.isin(ca[m], white), p1[m], partner[m])
+    m = ok & (r == 3)
+    new[m] = np.where(ca[m] == ci['V'], partner[m], p1[m])
+    m = ok & (r == 4)
+    new[m] = WM1[tuple(c[m] for c in cand)]
+    if forced is not None:
+        fm = forced[cand]
+        new[fm] = p1[fm]
+    out = L.copy()
+    out[cand] = np.where(new > 0, new, out[cand])
+    if forced is not None:
+        rest = forced & (out == 0)
+        out[rest] = P1[rest]
+    print('  grow: %d empty voxels within reach, %d filled' % (n, (new > 0).sum()))
+    return out, P1
+
+
+def fill_pockets(L, cls, P1):
+    """Fill closed pockets of empty space, except those walled almost entirely by cortex (sulci)."""
+    ci = {c: i for i, c in enumerate(CLASSES)}
+    lab_cls = np.array([-1] + [ci[c] for c in cls], np.int8)
+    lab, nl = ndi.label(L == 0)
+    faces = [lab[0], lab[-1], lab[:, 0], lab[:, -1], lab[:, :, 0], lab[:, :, -1]]
+    pocket = np.ones(nl + 1, bool)
+    pocket[0] = False
+    pocket[np.unique(np.concatenate([f.ravel() for f in faces]))] = False
+    pm = pocket[lab]
+    del lab
+    plab, n = ndi.label(pm)
+    walls = np.zeros((n + 1, 2), np.int64)   # contacts with cortex, with anything else
+    for ax in range(3):
+        for sh in (1, -1):
+            nbr = np.roll(L, sh, axis=ax)
+            m = (plab > 0) & (nbr > 0)
+            np.add.at(walls, (plab[m], (lab_cls[nbr[m]] != ci['C']).astype(int)), 1)
+    sulcus = walls[:, 1] < 0.25 * walls.sum(1)
+    sulcus[0] = True
+    pm &= ~sulcus[plab]
+    out = L.copy()
+    out[pm] = P1[pm]
+    print('  pockets: %d, %d left open as sulci, %d voxels filled' % (n, sulcus[1:].sum(), pm.sum()))
+    return out
+
+
+def close_gaps(L, cls, names, h, contested):
+    L, P1 = grow(L, cls, names, h, forced=contested)
+    L, P1 = grow(L, cls, names, h)
+    return fill_pockets(L, cls, P1)
+
+
+def tidy(L, nlab, min_voxels=64):
+    """Give stray specks of a label (pieces cut off from its body) to the label round them."""
+    moved = 0
+    objs = ndi.find_objects(L, max_label=nlab)
+    for i, sl in enumerate(objs):
+        if sl is None:
+            continue
+        sl = tuple(slice(max(s.start - 1, 0), s.stop + 1) for s in sl)
+        sub = L[sl]
+        m = sub == i + 1
+        lab, n = ndi.label(m, structure=np.ones((3, 3, 3)))
+        if n < 2:
+            continue
+        size = np.bincount(lab.ravel())
+        size[0] = 0
+        small = (size < min_voxels) & (np.arange(n + 1) != size.argmax())
+        small[0] = False
+        sm = small[lab]
+        if not sm.any():
+            continue
+        ring = ndi.binary_dilation(sm) & ~m
+        vals = sub[ring]
+        fill = np.bincount(vals).argmax() if len(vals) else 0
+        sub[sm] = fill
+        moved += sm.sum()
+    print('  tidy: %d stray voxels reassigned' % moved)
+    return L
+
+
+# ---------------------------------------------------------------- surfaces
+
+def interfaces(L):
+    """Faces between 6-neighbouring voxels of different label, as quads on the voxel-corner
+    lattice. a is the label on the low side, b on the high side; each quad's winding gives a
+    normal from a to b."""
+    P = np.pad(L, 1)
+    NY, NZ = L.shape[1] + 3, L.shape[2] + 3
+
+    def cid(i, j, k):
+        return (i * NY + j) * NZ + k
+    qs, As, Bs = [], [], []
+    for ax in range(3):
+        lo_ = tuple(slice(0, -1) if d == ax else slice(None) for d in range(3))
+        hi_ = tuple(slice(1, None) if d == ax else slice(None) for d in range(3))
+        A, Bv = P[lo_], P[hi_]
+        i, j, k = np.nonzero(A != Bv)
+        if ax == 0:
+            c = [cid(i + 1, j, k), cid(i + 1, j + 1, k), cid(i + 1, j + 1, k + 1), cid(i + 1, j, k + 1)]
+        elif ax == 1:
+            c = [cid(i, j + 1, k), cid(i, j + 1, k + 1), cid(i + 1, j + 1, k + 1), cid(i + 1, j + 1, k)]
+        else:
+            c = [cid(i, j, k + 1), cid(i + 1, j, k + 1), cid(i + 1, j + 1, k + 1), cid(i, j + 1, k + 1)]
+        qs.append(np.stack(c, 1))
+        As.append(A[i, j, k])
+        Bs.append(Bv[i, j, k])
+    Q = np.concatenate(qs)
+    used, inv = np.unique(Q, return_inverse=True)
+    ijk = np.stack([used // (NY * NZ), (used // NZ) % NY, used % NZ], 1)
+    return ijk - 1, inv.reshape(Q.shape), np.concatenate(As), np.concatenate(Bs)
+
+
+def smooth(V, Q, pair, h, iters=30, lam=0.5, mu=-0.53, clamp=1.0):
+    """Taubin smoothing of the whole set of interfaces at once; a vertex moves at most clamp * h
+    along each axis from its lattice point, so the surfaces keep the shape of the voxels.
+
+    Lines where three or more parts meet (the lip of a sulcus between two gyri, say) are smoothed
+    as lines, along themselves only: pulled by the surfaces on either side as well, they would
+    keep the voxels' staircase. Where such lines branch, the point listens to all its branches."""
+    e = np.concatenate([Q[:, [0, 1]], Q[:, [1, 2]], Q[:, [2, 3]], Q[:, [3, 0]]])
+    e = np.sort(e, 1)
+    pk = np.tile(pair, 4)
+    ek = e[:, 0].astype(np.int64) * len(V) + e[:, 1]
+    trip = np.unique(np.stack([ek, pk], 1), axis=0)                 # edge, pair: once each
+    keys, kinds = np.unique(trip[:, 0], return_counts=True)
+    edges = np.stack([keys // len(V), keys % len(V)], 1)
+    seam = kinds >= 2                                               # an edge where patches meet
+    on_seam = np.zeros(len(V), bool)
+    on_seam[edges[seam].ravel()] = True
+    # a seam vertex listens only to its seam neighbours; any other vertex to all its neighbours
+    u, v = edges[:, 0], edges[:, 1]
+    u_hears = seam | ~on_seam[u]
+    v_hears = seam | ~on_seam[v]
+    src = np.concatenate([u[u_hears], v[v_hears]])
+    dst = np.concatenate([v[u_hears], u[v_hears]])
+    deg = np.bincount(src, minlength=len(V)).astype(np.float64)[:, None]
+    still = deg[:, 0] == 0
+    deg[still] = 1
+    V0, V = V, V.copy()
+    for _ in range(iters):
+        for f in (lam, mu):
+            S = np.zeros_like(V)
+            np.add.at(S, src, V[dst])
+            step = f * (S / deg - V)
+            step[still] = 0
+            V = V + step
+        V = V0 + np.clip(V - V0, -clamp * h, clamp * h)
+    return V
+
+
+def thin(V, T, ratio):
+    """Decimate an open patch, keeping its border vertices where they are."""
+    import pyfqmr
+    used, inv = np.unique(T, return_inverse=True)
+    Tl, Vl = inv.reshape(T.shape), V[used]
+    target = max(8, int(len(Tl) * ratio))
+    if target >= len(Tl):
+        return Vl, Tl
+    s = pyfqmr.Simplify()
+    s.setMesh(Vl, Tl)
+    s.simplify_mesh(target_count=target, aggressiveness=5, preserve_border=True, verbose=False,
+                    max_iterations=200)
+    Vo, To, _ = s.getMesh()
+    return Vo.astype(np.float64), To.astype(np.int64)
+
+
+def meshes(L, nlab, g, open_between=(), ratio=0.17):
+    """One closed mesh per label, all sharing their common surfaces. Labels in open_between get
+    no surface where they meet each other (one ventricle opening into the next)."""
+    t = time.time()
+    ijk, Q, a, b = interfaces(L)
+    V = g.lo + ijk * g.h
+    print('  %d faces, %d vertices' % (len(Q), len(V)))
+    lo_, hi_ = np.minimum(a, b), np.maximum(a, b)
+    V = smooth(V, Q, lo_.astype(np.int64) * 65536 + hi_, g.h)
+    print('  smoothed (%.0fs)' % (time.time() - t))
+    Q = np.where((a != lo_)[:, None], Q[:, ::-1], Q)          # normals from lo_ to hi_
+    T = np.concatenate([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]])
+    pair = np.tile(lo_.astype(np.int64) * 65536 + hi_, 2)
+    order = np.argsort(pair, kind='stable')
+    keys, starts = np.unique(pair[order], return_index=True)
+    ends = np.append(starts[1:], len(order))
+    tris = np.bincount(np.concatenate([lo_, hi_]), minlength=nlab + 1) * 2
+    per = np.ones(nlab + 1)
+    while True:
+        rate = np.minimum(ratio, 1.9 * MAX_VERTS / np.maximum(tris, 1) * per)
+        pts = {}            # rounded position -> global vertex id, for patch borders
+        verts = []
+        faces = {i: [] for i in range(1, nlab + 1)}
+
+        def vid(p):
+            key = tuple(np.round(p, 5))
+            if key not in pts:
+                pts[key] = len(verts)
+                verts.append(p)
+            return pts[key]
+        for k, s0, e0 in zip(keys, starts, ends):
+            la, lb = int(k // 65536), int(k % 65536)
+            if la in open_between and lb in open_between:
+                continue
+            r = min(rate[la] if la else 1, rate[lb])
+            Vp, Tp = thin(V, T[order[s0:e0]], r)
+            ids = np.array([vid(p) for p in Vp])
+            Tg = ids[Tp]
+            if la:
+                faces[la].append(Tg)
+            faces[lb].append(Tg[:, ::-1])
+        verts = np.array(verts)
+        out, worst = {}, 0
+        for i in range(1, nlab + 1):
+            f = np.concatenate(faces[i]) if faces[i] else np.zeros((0, 3), np.int64)
+            used, inv = np.unique(f, return_inverse=True)
+            out[i] = (verts[used], inv.reshape(f.shape))
+            if len(used) > MAX_VERTS:
+                per[i] *= 0.8 * MAX_VERTS / len(used)
+                worst = max(worst, len(used))
+        if not worst:
+            break
+        print('  a part had %d vertices; thinning harder' % worst)
+    print('  %d vertices, %d triangles in all (%.0fs)'
+          % (sum(len(v) for v, _ in out.values()), sum(len(f) for _, f in out.values()), time.time() - t))
+    return out
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    raw, data = sys.argv[1], sys.argv[2]
+    t0 = time.time()
+    meta, buf = read_atlas(data)
+    entry = {m['id']: m for m in meta['parts']}
+
+    # Brain and ventricles as build_data.py made them, before anything here touched them.
+    src = [p for p in B.cns_parts(raw) if p['kind'] in ('brain', 'ventricle', 'dura')]
+    B.tuck_under_dura(src)
+    parts = []
+    for p in src:
+        if p['kind'] == 'dura' or p['fj'] not in entry:
+            continue
+        c = classify(p['name'], p['kind'])
+        if c:
+            parts.append(dict(id=p['fj'], name=p['name'], cls=c, verts=to_viewer(p['verts']),
+                              faces=np.asarray(p['faces'], np.int64)))
+    print('%d brain and ventricle parts to fit (%.0fs)' % (len(parts), time.time() - t0))
+
+    allv = np.concatenate([p['verts'] for p in parts])
+    g = Grid(allv.min(0) - 4, allv.max(0) + 4, VOXEL)
+    print('grid %s at %.1f mm' % (g.shape, g.h))
+    names = [p['name'] for p in parts]
+    cls = [p['cls'] for p in parts]
+
+    # 1. Overlaps.
+    L = np.zeros(g.shape, np.int16)
+    P = np.zeros(g.shape, np.int8)
+    contested = np.zeros(g.shape, bool)
+    for i in sorted(range(len(parts)), key=lambda i: PRIORITY[cls[i]]):
+        lo, m = solid(parts[i]['verts'], parts[i]['faces'], g)
+        sl = tuple(slice(lo[d], lo[d] + m.shape[d]) for d in range(3))
+        Ls, Ps, Cs = L[sl], P[sl], contested[sl]
+        pr = PRIORITY[cls[i]]
+        win = m & (pr > Ps)
+        tie = m & (pr == Ps) & (Ls != 0)
+        Ls[win], Ps[win], Cs[win] = i + 1, pr, False
+        Cs[tie] = True
+    del P
+    L[contested] = 0
+    print('labelled; %d voxels claimed by two parts (%.0fs)' % (contested.sum(), time.time() - t0))
+
+    # 2. Vessels, nerves and dura.
+    carve = np.zeros(g.shape, bool)
+    barrier = np.zeros(g.shape, bool)
+    lo_w, hi_w = g.lo, g.lo + np.array(g.shape) * g.h
+    ncarve = 0
+    for m in meta['parts']:
+        kind, group, name = m['kind'], m['group'], m['name']
+        sides = [(m['id'], name, False)] + ([(m['id'] + '-L', m['mirrorName'], True)] if m.get('mirrorName') else [])
+        if kind in ('artery', 'vein'):
+            if NOT_BRAIN.search(name) or PERFORATOR.search(name):
+                continue
+            if group in CARVE_GROUPS or CARVE_NAMES.search(name):
+                target = carve
+            elif group in BARRIER_GROUPS:
+                target = barrier
+            else:
+                continue
+        elif kind == 'nerve':
+            target = barrier
+        elif kind == 'dura' and re.search(r'falx|tentorium', name, re.I):
+            target = barrier
+        elif kind == 'ventricle' and re.search(r'choroid plexus', name, re.I):
+            target = barrier
+        else:
+            continue
+        for _, nm, mirror in sides:
+            v, f = atlas_mesh(m, buf, mirror)
+            if np.any(v.max(0) < lo_w) or np.any(v.min(0) > hi_w):
+                continue
+            got = solid(v, f, g)
+            if got:
+                paint(target, got[0], got[1], True)
+                ncarve += target is carve
+                if os.environ.get('BRAIN_DEBUG'):
+                    sl = tuple(slice(got[0][d], got[0][d] + got[1].shape[d]) for d in range(3))
+                    inside = (got[1] & (L[sl] > 0)).sum()
+                    if inside > 500:
+                        print('    %-6s %-55s %6d voxels in tissue' % ('carve' if target is carve else 'bar', nm[:55], inside))
+    X = len(parts) + 1
+    cls_x = cls + ['X']
+    # Depth is measured in the brain with its gaps closed, so a vessel beside a gap that is about
+    # to be filled is not mistaken for one on the surface.
+    trial = L.copy()
+    trial[(carve | barrier) & (L == 0)] = X
+    trial = close_gaps(trial, cls_x, names, g.h, contested)
+    depth, near = ndi.distance_transform_edt((trial > 0) & (trial != X), sampling=g.h, return_indices=True)
+    del trial
+    deep = carve & (depth > CARVE_DEPTH)
+    carve &= ~deep
+    barrier |= deep & (L == 0)
+    core = carve & (depth > 0)
+    carve = ndi.binary_dilation(carve, iterations=CARVE_MARGIN) & (depth <= CARVE_DEPTH + g.h)
+    # A vessel under the surface would be left in a tunnel: cut a slit from it to the open space
+    # nearest to it, so it lies in a groove, as a vessel in a sulcus or a fissure does.
+    a = np.argwhere(core).astype(np.float32)
+    b = np.stack([near[k][core] for k in range(3)], 1).astype(np.float32)
+    del near
+    steps = int(np.ceil(CARVE_DEPTH / g.h)) * 2 + 1
+    for t in np.linspace(0, 1, steps):
+        q = np.rint(a + (b - a) * t).astype(np.int64)
+        carve[q[:, 0], q[:, 1], q[:, 2]] = True
+    del depth
+    taken = (carve & (L > 0)).sum()
+    L[carve] = 0
+    contested &= ~carve
+    L[carve | (barrier & (L == 0))] = X
+    print('vessels: %d carved, %d tissue voxels cleared, %d left deeper than %g mm (%.0fs)'
+          % (ncarve, taken, deep.sum(), CARVE_DEPTH, time.time() - t0))
+
+    # 3. Gaps.
+    L = close_gaps(L, cls_x, names, g.h, contested)
+    L[L == X] = 0
+    L = tidy(L, len(parts))
+    print('gaps closed (%.0fs)' % (time.time() - t0))
+    # The dataset's septum pellucidum has holes, where the two lateral ventricles meet head on. With
+    # no surface between ventricles (step 4) a hole would show; close it with septum, 1 mm a side.
+    lv = [names.index(n) + 1 for n in ('Left lateral ventricle', 'Right lateral ventricle')]
+    sep = names.index('Septum of telencephalon') + 1
+    near = [ndi.binary_dilation(L == i, iterations=2) for i in lv]
+    wall = ((L == lv[0]) & near[1]) | ((L == lv[1]) & near[0])
+    L[wall] = sep
+    print('septum: %d voxels where the lateral ventricles met' % wall.sum())
+
+    if os.environ.get('BRAIN_DEBUG'):
+        np.savez_compressed(os.environ['BRAIN_DEBUG'], L=L, lo=g.lo, h=g.h, cls=np.array(cls), names=np.array(names))
+
+    # 4. Surfaces.
+    out = meshes(L, len(parts), g, open_between={i + 1 for i, c in enumerate(cls) if c == 'V'})
+    replace = {}
+    for i, p in enumerate(parts):
+        v, f = out[i + 1]
+        if not len(f):
+            print('  %s is empty after fitting; kept as it was' % p['name'])
+            continue
+        replace[p['id']] = (v, f)
+    size = write_atlas(data, meta, buf, replace)
+    print('%d parts rewritten, atlas %.1f MB (%.0fs)' % (len(replace), size / 1e6, time.time() - t0))
+
+
+if __name__ == '__main__':
+    main()

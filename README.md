@@ -42,6 +42,13 @@ described further down. `#train` and `#compete` in the address go straight to ei
 | Undo a cut or a removal | Undo (Z) |
 | Put all cut bone back | Restore bone |
 | See what the tools touched | Tool log, under the tools; Save writes it to a file |
+| Point something out | Arrow (A), then drag from the tail to the tip; click an arrow, or press Delete for the last one, to delete it; Clear arrows deletes them all |
+
+Teaching arrows are drawn over the view for pointing things out in Train; Compete has none.
+The tip of an arrow is pinned to whatever is under it and the tail to the same depth, so the
+arrow keeps pointing at the same structure while the head is turned or zoomed. While the
+Arrow button is on, a drag draws rather than turning the head (right-drag still pans, and the
+scroll wheel still zooms); Esc or A puts the pen away. Arrows are not saved.
 
 The atlas opens with "Major vessels and nerves only" on: every small artery, vein and nerve
 branch is unticked in the Structures list. Press M, or use the Small pills, to bring them in;
@@ -234,9 +241,11 @@ The head behind the Compete page turns to the approach that is picked (`src/comp
 The pterional zones follow the textbook outline in `tools/pterional.py`; the zones of the other two are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
 The points for harm are in `src/compete/score.js`. Each operation has its own number in `RULES` there: raise it when anything about that operation changes, so
-that old and new scores are not ranked together; a change to the harm that all three share raises all
-three. That also starts that operation's board empty: the runs made under earlier rules stay in the
-database but are no longer listed.
+every run records the rules it was scored under; a change to the harm that all three share raises all
+three. An operation's board lists the runs made under its `BOARD_FROM` and every rule since. When a
+change is small enough that old scores can stand beside new ones (the refitted brain was such a
+change), leave `BOARD_FROM` alone. Otherwise raise it to `RULES` as well, which starts that board
+empty: the runs made under earlier rules stay in the database but are no longer listed.
 
 Finished runs go to the score service in `server/` (see `server/README.md`). Until its address is
 in `src/config.js`, each browser keeps its own.
@@ -253,13 +262,17 @@ in `src/config.js`, each browser keeps its own.
     data/                atlas.bin + atlas.json + orbits.json, generated
     source-meshes/       BodyParts3D .obj files the data is built from (not in the repository)
     tools/build_data.py  rebuilds the atlas in data/ from source-meshes/
+    tools/build_brain.py  refits the brain and ventricles in data/ so the parts meet
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
 
-Rebuild the data after changing grouping, names or which meshes are included:
+Rebuild the data after changing grouping, names or which meshes are included.
+`build_brain.py` needs numpy, scipy and pyfqmr (`pip install numpy scipy pyfqmr`), takes a
+few minutes, and always starts again from the source meshes, so it can be run more than once:
 
     python3 tools/build_data.py source-meshes data
+    python3 tools/build_brain.py source-meshes data
     python3 tools/build_orbits.py data
     python3 tools/build_compete.py
 
@@ -289,9 +302,26 @@ Things to know about the data:
 - The dura is three pieces: the lining of the cranial vault, the falx and the tentorium. The
   dataset has no arachnoid or pia, and no skull-base dura. Nor is there any below the foramen
   magnum, so the cord and medulla at C1 are bare to the tools.
-- The gyri are solid blocks that include their own white matter, so on a cut the cortex is not
-  a thin ribbon, and there are gaps between neighbouring pieces where you see the surface
-  behind the cut.
+- In the dataset the brain's parts do not meet: on a cut there were gaps between cortex and
+  white matter, between the white matter and the internal capsule, and between the capsule and
+  the caudate. The pericallosal arteries ran through the cingulate gyri, and the internal
+  cerebral veins through the thalami. `build_brain.py` refits every part of the brain and
+  ventricles on a 0.5 mm grid. Where two parts overlap, the more specific one keeps the overlap
+  (deep nuclei over the commissures over cortex over white matter); parts of equal standing,
+  such as the caudate and the lateral ventricle, split it down the middle. Each gap
+  is then filled from whichever side is nearer, up to a width set for each pair of tissues in
+  `RULES`: up to 9 mm where cortex faces white matter, for example (filled with white matter),
+  and 10 mm between the capsule and a nucleus. Sulci and cisterns stay open. Vessels of the
+  circle of Willis, the ACA, PCA and vertebrobasilar trees, the M1 and M2 segments and the
+  deep veins are cut out of the brain where they lie within 3 mm of its surface. Cortical
+  branches, the nerves, the falx and the tentorium act as walls the growth stops at. Neighbouring
+  parts then share one surface, so they meet exactly on a cut. The result was checked by eye
+  against the MNI ICBM152 2009c template, registered onto this head. The gyri still include
+  their own white matter, so on a cut the cortex is thicker than a real ribbon.
+- The ventricles are spaces, not solids: a cut through one shows no fill and opens onto the
+  caudate, thalamus, septum, fornix and choroid plexus that wall it. No surface is
+  drawn where one ventricle meets another, so where they touch they open into each other. Where the third ventricle's roof faces the internal cerebral veins, its
+  surface stands in for the tela choroidea.
 - A few meshes are mislabelled in the dataset (for example a right glossopharyngeal nerve
   named "left"). `build_data.py` renames them (`CNS_RENAME_BY_ID`) and drops the older of any
   duplicated structure (`CNS_DROP`).
@@ -306,6 +336,23 @@ Things to know about the data:
   the midline, from the wall of the foramen magnum above the middle third of the condyle to the
   front of the bone above the condyle's front third, about 4 mm medial to the jugular foramen,
   with some 9 mm of bone along its length. It is a fit to this skull, not a copy of one scan.
+- The dataset's internal acoustic canal is a dimple about 4 mm deep. Its vestibulocochlear
+  nerve ran on through solid petrous bone below it, and its facial nerve never entered the bone:
+  it looped under the petrous ridge, past the jugular foramen, and down beside the styloid.
+  `tools/facial.py` puts this right. It bores the canal on as a blind tube 4.4 mm across, about
+  9 mm from the porus to a closed fundus, running laterally and 15 degrees forward, and bores a
+  short stylomastoid foramen into the cleft behind the base of the styloid (`CANALS`, with
+  `drill(..., blind=True)`). Both nerves are cut where they leave the brainstem and led on
+  (`NERVES`, `reroute`). CN VIII crosses the angle and runs along the back and lower half of the
+  canal, ending at the fundus. CN VII runs along its front and upper half, then through the bone
+  as it does in the facial canal: the labyrinthine segment, the geniculate ganglion and first
+  genu, the tympanic segment, the second genu and the mastoid segment. It leaves through the
+  stylomastoid foramen and rejoins the original mesh about 6 mm below it, on its way to the
+  parotid. The proportions follow published morphometry: a labyrinthine segment of 3 to 4 mm,
+  a tympanic segment of about 10 mm, a mastoid segment of about 12 mm. The facial canal itself
+  is not bored, so inside the bone the nerve shows only once the bone over it is drilled away or
+  the skull is made see-through. The cochlea, the vestibule and the semicircular canals are not
+  modelled yet.
 - The dataset's dura and brain overlap in places. `build_data.py` pulls cortex that would poke
   through the dura back inside it (`tuck_under_dura`, at most about 5 mm). The dura also runs
   through thick bone in a few spots (the sphenoid wing), where it shows in a craniotomy before

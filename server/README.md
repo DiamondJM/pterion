@@ -107,5 +107,6 @@ To make it strict, the service would have to work the score out again from the e
 ## When the scoring changes
 
 Raise that operation's number in `RULES` in `src/compete/score.js` (each operation has its own). A
-leaderboard only shows runs scored under the rules the site is using for that operation; the older
-ones stay in the database.
+leaderboard shows the runs scored under that operation's `BOARD_FROM` and every rule since. The
+site asks for each rule in turn (`GET /runs?rules=`) and merges them, so the service needs no
+change. Raise `BOARD_FROM` too to start the board empty; the older runs stay in the database.

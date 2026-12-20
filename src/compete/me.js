@@ -4,7 +4,7 @@
 // figures, the chart and the best, as they are left off the leaderboards.
 
 import * as account from './account.js';
-import { OPERATIONS, RULES } from './score.js';
+import { OPERATIONS, listed } from './score.js';
 
 const $ = (s) => document.querySelector(s);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -30,7 +30,7 @@ const day = (iso) => {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }) });
 };
 const watch = (r, text = 'Watch →') => Object.assign(el('a', 'me-watch', text), { href: `#compete/watch/${r.id}` });
-const current = (r) => r.rules === RULES[r.surgery];
+const current = listed; // scored under rules its board still lists
 
 export function install(lent) {
   ctx = lent;

@@ -244,7 +244,8 @@ body.competing #sidebar-toggle, body.competing #sec-toggle, body.competing #topb
 body.competing #update-note, body.competing #info-empty, body.competing #btn-isolate,
 body.competing #click-removes-wrap, body.competing #carve-reset, body.competing #log-toggle,
 body.competing #log-popover, body.competing #tool-advanced-row, body.competing #tool-help,
-body.competing #btn-undo:disabled,
+body.competing #btn-undo:disabled, body.competing #btn-arrow, body.competing #btn-arrows-clear,
+body.competing #arrow-overlay, body.watching #btn-arrow, body.watching #btn-arrows-clear, body.watching #arrow-overlay,
 body.watching .hud-actions, body.watching #info, body.watching #tool { display: none !important; }
 
 #hud {

@@ -172,13 +172,14 @@ const mats = {
 };
 // Brain, ventricles, dura and nerves. Each part's tissue (from the data) picks its surface
 // colour and the colour of its cut face. The cut fills are painted in `order`, later over
-// earlier, so on a slice the deep nuclei show inside the white matter that encloses them and
-// the ventricles show inside both.
+// earlier, so on a slice the deep nuclei show inside the white matter that encloses them.
+// A hollow tissue has no cut fill: the ventricles are spaces, and a cut through one opens into
+// it, onto the brain that walls it (tools/build_brain.py makes those walls meet the ventricle).
 const TISSUE = {
   white: { color: 0xefe5d4, rough: 0.55, cut: 0xe2d8c6, order: -7 },
   grey: { color: 0xd9a99a, rough: 0.5, cut: 0xa9786e, order: -6 },
   nucleus: { color: 0xb5857f, rough: 0.55, cut: 0x7d5556, order: -5 },
-  csf: { color: 0x6fc0d6, rough: 0.3, cut: 0x1c5670, order: -4 },
+  csf: { color: 0x6fc0d6, rough: 0.3, cut: 0x1c5670, order: -4, hollow: true },
   plexus: { color: 0xcf5f6a, rough: 0.5, cut: 0xc9505c, order: -3 },
   dura: { color: 0xb7b4c4, rough: 0.7, cut: 0x6c6790, order: -2 },
   nerve: { color: 0xf0cf4a, rough: 0.45, cut: 0xf5d23c, order: -1 },
@@ -795,8 +796,9 @@ function syncClipCulling() {
     const side = boxSideOfClip(p.mesh.geometry.boundingBox);
     p.mesh.visible = side >= 0;
     const straddles = side === 0;
-    p.stencil[0].visible = p.stencil[1].visible = straddles;
-    if (straddles) capActive[p.capKey] = true;
+    const filled = straddles && !TISSUE[p.capKey]?.hollow;
+    p.stencil[0].visible = p.stencil[1].visible = filled;
+    if (filled) capActive[p.capKey] = true;
   }
   for (const [key, entry] of Object.entries(caps)) {
     const show = on && !!capActive[key];
@@ -1084,7 +1086,8 @@ function sphereNearDist(part) {
   return near > 0 ? near : 0;
 }
 
-function pickAt(clientX, clientY) {
+/** The structure under the pointer. Given `hit`, also sets hit.t, the distance along raycaster.ray to it. */
+function pickAt(clientX, clientY, hit) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
@@ -1124,6 +1127,7 @@ function pickAt(clientX, clientY) {
       return false;
     });
   }
+  if (hit) hit.t = bestPart ? bestDist : bestBone ? bestBoneDist : Infinity;
   return bestPart || bestBone;
 }
 
@@ -1733,7 +1737,7 @@ let planeDrag = null;
 const qDrag = new THREE.Quaternion();
 stage.addEventListener('pointerdown', (e) => {
   const s = state.section;
-  if (!s.on || e.target !== canvas || e.button !== 0 || e.shiftKey || spaceDown || planeDrag || pinchDrag || touchHold || !(s.drag === 'plane' || e.altKey)) return;
+  if (!s.on || e.target !== canvas || e.button !== 0 || e.shiftKey || spaceDown || planeDrag || pinchDrag || touchHold || !(s.drag === 'plane' || e.altKey) || arrowMode) return;
   if (gizmo.enabled && gizmo.axis !== null) return; // on a ring: let the ring handle it
   if (state.tool !== 'pointer' && !e.altKey) return; // a bone tool is active: only Alt-drag turns the plane
   e.stopPropagation();
@@ -2072,6 +2076,7 @@ function toolRunAt(clientX, clientY) {
 
 function setTool(tool) {
   if (state.locked) tool = 'pointer';
+  if (tool !== 'pointer' && arrowMode) setArrowMode(false); // a bone tool and the arrow pen take the same drag
   state.tool = tool;
   setHovered(null);
   tooltip.hidden = true;
@@ -2305,6 +2310,7 @@ function endStroke() {
  * training are left in the browser's storage; a reload brings them back.
  */
 function beginCompete(show = []) {
+  clearArrows(true); // teaching arrows belong to Train
   state.compete = state.locked = false;
   state.isolated = null;
   clearPanOffset();
@@ -3066,6 +3072,146 @@ function onRollEnd(e) {
   if (!touchHold) controls.enabled = !anim;
 }
 
+// ---------------------------------------------------------------- teaching arrows
+// Train only. With the Arrow button (A) on, a drag draws a block arrow over the view, from its
+// tail to its tip. The tip is pinned to the structure under it, and the tail to the same depth,
+// so an arrow keeps pointing at the same thing while the head is turned or zoomed. Clicking an
+// arrow (or Delete, for the last one) takes it away; Clear arrows takes them all. They are not
+// saved, and a Compete run starts without them.
+const arrowLayer = $('#arrow-overlay');
+const ARROW_MIN = 14;   // px: a shorter drag is a click, not an arrow
+const arrows = [];      // { tip, tail: THREE.Vector3 in world space, el: SVGPathElement }
+let arrowMode = false, arrowDraft = null;
+const vArrow = new THREE.Vector3();
+
+/** The outline of a block arrow from (x0, y0) to its point at (x1, y1), in stage pixels. */
+function arrowOutline(x0, y0, x1, y1) {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+  if (len < 2) return '';
+  const k = Math.min(1, len / 150);              // short arrows are slimmer
+  const head = Math.min(len * 0.55, 10 + 38 * k), half = 7 + 19 * k, shaft = 3 + 7 * k;
+  const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+  const bx = x1 - ux * head, by = y1 - uy * head;
+  const pts = [
+    [x0 + nx * shaft, y0 + ny * shaft], [bx + nx * shaft, by + ny * shaft], [bx + nx * half, by + ny * half],
+    [x1, y1],
+    [bx - nx * half, by - ny * half], [bx - nx * shaft, by - ny * shaft], [x0 - nx * shaft, y0 - ny * shaft],
+  ];
+  return `M${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z`;
+}
+
+/** A world point in stage pixels, or null when it is behind the camera. */
+function toStage(p) {
+  vArrow.copy(p).project(camera);
+  if (vArrow.z > 1) return null;
+  const c = canvas.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  return [(vArrow.x + 1) / 2 * c.width + c.left - s.left, (1 - vArrow.y) / 2 * c.height + c.top - s.top];
+}
+
+function drawArrows() {
+  for (const a of arrows) {
+    const t = toStage(a.tail), h = toStage(a.tip);
+    a.el.setAttribute('d', t && h ? arrowOutline(t[0], t[1], h[0], h[1]) : '');
+  }
+}
+
+function syncArrowUI() {
+  $('#btn-arrow').setAttribute('aria-pressed', String(arrowMode));
+  $('#btn-arrows-clear').hidden = !arrows.length;
+  stage.classList.toggle('arrowing', arrowMode);
+}
+
+function setArrowMode(on) {
+  on = !!on && !state.compete;
+  if (on === arrowMode) return;
+  arrowMode = on;
+  if (on) {
+    setTool('pointer');
+    setHovered(null);
+    tooltip.hidden = true;
+  }
+  syncArrowUI();
+}
+
+function removeArrow(a) {
+  const i = arrows.indexOf(a);
+  if (i < 0) return;
+  arrows.splice(i, 1);
+  a.el.remove();
+  syncArrowUI();
+}
+
+/** Delete every arrow; with stopPen, put the pen away as well. */
+function clearArrows(stopPen = false) {
+  for (const a of arrows.splice(0)) a.el.remove();
+  if (arrowDraft) onArrowEnd();
+  if (stopPen) setArrowMode(false);
+  syncArrowUI();
+}
+
+stage.addEventListener('pointerdown', (e) => {
+  if (!arrowMode || e.target !== canvas || e.button !== 0 || e.shiftKey || spaceDown || pinchDrag || anim) return;
+  e.stopPropagation();
+  e.preventDefault();
+  const s = stage.getBoundingClientRect();
+  const el = document.createElementNS(SVG_NS, 'path');
+  el.classList.add('draft');
+  arrowLayer.appendChild(el);
+  arrowDraft = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, left: s.left, top: s.top, el };
+  controls.enabled = false;
+  window.addEventListener('pointermove', onArrowMove);
+  window.addEventListener('pointerup', onArrowEnd);
+  window.addEventListener('pointercancel', onArrowEnd);
+}, { capture: true });
+
+function onArrowMove(e) {
+  const d = arrowDraft;
+  d.x = e.clientX; d.y = e.clientY;
+  d.el.setAttribute('d', Math.hypot(d.x - d.x0, d.y - d.y0) < ARROW_MIN ? ''
+    : arrowOutline(d.x0 - d.left, d.y0 - d.top, d.x - d.left, d.y - d.top));
+}
+
+function onArrowEnd(e) {
+  window.removeEventListener('pointermove', onArrowMove);
+  window.removeEventListener('pointerup', onArrowEnd);
+  window.removeEventListener('pointercancel', onArrowEnd);
+  const d = arrowDraft;
+  arrowDraft = null;
+  controls.enabled = !anim;
+  if (!d) return;
+  if (!e || e.type !== 'pointerup' || Math.hypot(d.x - d.x0, d.y - d.y0) < ARROW_MIN) { d.el.remove(); return; }
+  // The tip: on whatever is drawn under it, else level with the centre of the view.
+  const hit = {};
+  pickAt(d.x, d.y, hit);
+  const tip = new THREE.Vector3();
+  if (Number.isFinite(hit.t)) raycaster.ray.at(hit.t, tip);
+  else {
+    const facing = vArrow.copy(controls.target).sub(camera.position).normalize();
+    if (!raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(facing, controls.target), tip)) {
+      d.el.remove();
+      return;
+    }
+  }
+  // The tail: under where the drag began, at the tip's depth.
+  const depth = vArrow.copy(tip).project(camera).z;
+  const c = canvas.getBoundingClientRect();
+  const tail = new THREE.Vector3((d.x0 - c.left) / c.width * 2 - 1, -((d.y0 - c.top) / c.height) * 2 + 1, depth).unproject(camera);
+  d.el.classList.remove('draft');
+  const a = { tip, tail, el: d.el };
+  d.el.addEventListener('pointerdown', (ev) => {
+    if (!arrowMode || ev.button !== 0) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    removeArrow(a);
+  });
+  arrows.push(a);
+  drawArrows();
+  syncArrowUI();
+}
+
+$('#btn-arrow').addEventListener('click', () => setArrowMode(!arrowMode));
+$('#btn-arrows-clear').addEventListener('click', () => clearArrows());
+
 const VIEWS = {
   anterior: [Z, Y], posterior: [Z.clone().negate(), Y],
   left: [X, Y], right: [X.clone().negate(), Y],
@@ -3233,14 +3379,20 @@ window.addEventListener('keydown', (e) => {
     case '/':
       if (!state.compete) { setSidebarOpen(true); $('#search').focus(); }
       break;
-    case 'Delete': case 'Backspace': case 'h': case 'H':
+    case 'Delete': case 'Backspace':
+      if (arrowMode && arrows.length) { removeArrow(arrows[arrows.length - 1]); break; } // drawing arrows: the last one goes
       if (state.selected) removeParts([state.selected]);
       break;
+    case 'h': case 'H':
+      if (state.selected) removeParts([state.selected]);
+      break;
+    case 'a': case 'A': if (!state.compete) setArrowMode(!arrowMode); break;
     case 'z': case 'Z': undoRemove(); break;
     case 'Escape':
       if ($('#log-popover') && !$('#log-popover').hidden) setLogOpen(false);
       else if (window.innerWidth <= 960 && !$('#app').classList.contains('no-sidebar')) setSidebarOpen(false);
       else if (state.tool !== 'pointer') setTool('pointer');
+      else if (arrowMode) setArrowMode(false);
       else setSelected(null);
       break;
     case 'k': case 'K': setTool(state.tool === 'craniotome' ? 'pointer' : 'craniotome'); break;
@@ -3305,6 +3457,7 @@ function frame(now) {
     renderHighlightMask();
     renderer.render(scene, camera);
     updateOrient();
+    drawArrows();
   }
 }
 
@@ -3342,6 +3495,8 @@ window.atlas = {
   },
   burrTarget, boneRunAt, softBarrier, toolRunAt,
   get flying() { return !!anim; },
+  /** Teaching arrows: their world tips and tails, and the pen. */
+  arrows: { get list() { return arrows.map(({ tip, tail }) => ({ tip, tail })); }, set: setArrowMode, clear: clearArrows, get on() { return arrowMode; } },
   /** Finish a camera move at once, without waiting for the frames it would take. */
   land() { if (anim) stepAnim(anim.start + anim.ms); },
 };

@@ -420,6 +420,7 @@
         <div id="tooltip" hidden></div>
         <div id="train-note" role="status" hidden></div>
         <svg id="tool-overlay"><path d=""/><circle r="0" visibility="hidden"/></svg>
+        <svg id="arrow-overlay" aria-hidden="true"></svg>
 
         <div id="info" class="stage-card" hidden>
           <div id="info-body" hidden>
@@ -687,6 +688,8 @@
         <div id="info-empty" class="stage-status-hint">Click structure to inspect &middot; Drag orbit &middot; Space-drag pan &middot; Shift-drag roll</div>
 
         <div class="stage-bar-actions">
+          <button id="btn-arrows-clear" class="stage-btn" type="button" hidden title="Delete every arrow">Clear arrows</button>
+          <button id="btn-arrow" class="stage-btn" type="button" aria-pressed="false" title="Teaching arrows: drag from the tail to the tip; click an arrow to delete it (A)">Arrow <kbd>A</kbd></button>
           <button id="btn-undo" class="stage-btn" type="button" disabled title="Undo last structure removal or bone cut (Z)">Undo <kbd>Z</kbd></button>
           <label class="stage-btn bar-check" id="click-removes-wrap" title="Clicking a structure immediately hides it">
             <input type="checkbox" id="click-removes"><span>Click removes</span>

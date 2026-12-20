@@ -8,7 +8,9 @@
 //
 // Nothing here touches the page. damage() needs only the tool log. progressOf() looks at which
 // cells of the bone grid are gone, against the zones tools/build_compete.py worked out. If any of
-// it changes, raise that operation's RULES: a leaderboard only compares runs scored under the same rules.
+// it changes, raise that operation's RULES, so every run records the rules it was scored under. Its
+// board lists the runs scored under its BOARD_FROM and every rule since: leave BOARD_FROM where it is
+// when the old scores can still stand beside the new, or raise it to RULES too to start the board empty.
 
 // 2: time costs from the start, and more (2026-12-15). 3: dura opens, and covers what is under it until then (2026-12-16).
 // 4: scored as under 3, but runs are recorded with their movement; the boards start empty (2026-12-16)
@@ -21,7 +23,15 @@
 // 7: (orbitozygomatic) scored by its cuts: a McCarty keyhole, the lateral wall down to the inferior orbital
 //    fissure, the malar eminence, the arch, roof and rims, each counted only as far as its bone came away in a
 //    piece rather than ground down (2026-12-17)
-export const RULES = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };
+// 8 (pterional, orbitozygomatic), 7 (far-lateral): the brain is refitted so that its parts meet
+//    (tools/build_brain.py), which sets its surface some 0.3 mm further out, so the sphenoid ridge zone takes
+//    about 10% more bone; CN VIII lies in the cerebellopontine angle and is graded major. Small enough that the
+//    runs under the rules before stay on the boards (2026-12-20)
+export const RULES = { 'pterional': 8, 'orbitozygomatic': 8, 'far-lateral': 7 };
+/** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
+export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };
+/** Whether a run is one its operation's board lists. */
+export const listed = (r) => r.rules >= BOARD_FROM[r.surgery] && r.rules <= RULES[r.surgery];
 export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
 
 export const HEALTH = 50;     // what the health bar starts at: a point of harm takes one off it

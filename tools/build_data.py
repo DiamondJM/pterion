@@ -20,6 +20,9 @@ import re
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves this folder off the path
+import facial  # noqa: E402  the internal acoustic canal, and CN VII and VIII through it
+
 ORIGIN = (0.0, -85.0, 1530.0)  # BodyParts3D mm; roughly the centre of the cranium
 
 # Skull: the dataset carries two near-identical generations; this is the complete one.
@@ -493,6 +496,11 @@ def cns_parts(raw):
             print('  canal %-8s %s: rootlets leaned %.1f mm, %.1f mm of new nerve %.1f mm thick%s'
                   % (fj, name, did['shift'], did['length'], 2 * did['girth'][1],
                      ', NOT CLOSED' if did['open'] else ''))
+        if fj in facial.NERVES:
+            verts, faces, did = facial.reroute(verts, faces, facial.NERVES[fj])
+            print('  IAC   %-8s %s: %.1f mm of new nerve, %.1f to %.1f mm thick%s'
+                  % (fj, name, did['length'], 2 * did['girth'][0], 2 * did['girth'][1],
+                     ', NOT CLOSED' if did['open'] else ''))
         group = q['group']
         if group == 'Spinal cord':
             out.append(dict(base, fj=fj, name='Cervical spinal cord', group=group, verts=verts, faces=faces))
@@ -869,13 +877,17 @@ def improve(pts, tris, fixed, longest, make):
     swap_all()
 
 
-def drill(verts, faces, a, b, radius, grain=0.5):
+def drill(verts, faces, a, b, radius, grain=0.5, blind=False):
     """Bore a round hole through a closed mesh.
 
     Everything within `radius` of the straight line from a to b is taken out and the hole is
     lined with the wall of that cylinder, so the result is still one closed surface. Both a
     and b must lie out in the open, more than the radius clear of the mesh, with the mesh
     crossing the cylinder twice: once going in and once coming out.
+
+    With blind=True the hole stops at b instead, which must lie inside the mesh with the
+    whole end of the cylinder buried: the mesh crosses the cylinder once, and the hole is
+    closed there with a shallow cone (the internal acoustic canal, tools/facial.py).
 
     The surface is first divided finer where the cylinder meets it (edges of `grain` mm), then
     cut exactly along the cylinder. The wall is flattened to a plane (angle round the axis
@@ -1065,11 +1077,25 @@ def drill(verts, faces, a, b, radius, grain=0.5):
             raise ValueError('canal: a cut outline does not close')
         turn = sum(wrap(angle(ring[(k + 1) % len(ring)]) - angle(ring[k])) for k in range(len(ring)))
         loops.append((int(round(turn / (2 * math.pi))), ring))
-    if sorted(n for n, _ in loops) != [-1, 1]:
-        raise ValueError('canal: expected one way in and one way out, found outlines winding %s'
-                         % sorted(n for n, _ in loops))
-    ring_a = next(r for n, r in loops if n == 1)
-    ring_b = next(r for n, r in loops if n == -1)
+    windings = sorted(n for n, _ in loops)
+    if windings != [-1, 1] and not (blind and windings in ([-1], [1])):
+        raise ValueError('canal: expected one way in%s, found outlines winding %s'
+                         % ('' if blind else ' and one way out', windings))
+    if blind:
+        # The far end is buried: stand in a ring round the end of the cylinder, running the
+        # other way round from the way in, for the wall to end on.
+        n_in, ring_in = loops[0]
+        end_ring = []
+        steps = max(12, int(2 * math.pi * radius / grain))
+        for k in range(steps):
+            theta = -n_in * 2 * math.pi * k / steps
+            pol[len(pts)] = (length, math.cos(theta) * radius, math.sin(theta) * radius)
+            end_ring.append(len(pts))
+            pts.append(on_wall(theta, length))
+        ring_a, ring_b = (ring_in, end_ring) if n_in == 1 else (end_ring, ring_in)
+    else:
+        ring_a = next(r for n, r in loops if n == 1)
+        ring_b = next(r for n, r in loops if n == -1)
 
     # Join the two outlines where they come closest, and walk: round one, across, back round
     # the other, and across again. Unrolled, that is one simple polygon.
@@ -1147,6 +1173,16 @@ def drill(verts, faces, a, b, radius, grain=0.5):
         pts.append(pts[i])
     ids = [twin.get(i, i) for i in ids]
     kept += [(ids[i], ids[j], ids[k]) for i, j, k in wall]
+    if blind:
+        # Close the far end: a fan from the wall's own copies of the end ring to a point a
+        # little further on, each triangle running against the wall triangle it shares an edge with.
+        rim = [twin[i] for i in end_ring]
+        walled = {(f[x], f[(x + 1) % 3]) for f in kept[-len(wall):] for x in range(3)}
+        tip = len(pts)
+        pts.append(v_add(a, axis, length + 0.35 * radius))
+        for k in range(len(rim)):
+            p, q = rim[k], rim[(k + 1) % len(rim)]
+            kept.append((q, p, tip) if (p, q) in walled else (p, q, tip))
 
     # 5. Drop vertices nothing uses any more.
     out_f = [f for f, _ in far] + kept
@@ -1348,8 +1384,8 @@ def side_name(name, side):
     return out
 
 
-def main():
-    raw, out = sys.argv[1], sys.argv[2]
+def collect(raw):
+    """Every part of the atlas, read from the .obj files in raw, in BodyParts3D coordinates."""
     ids = sorted(f[:-4] for f in os.listdir(raw) if f.endswith('.obj'))
     parts = []
     kept = {'artery': [], 'vein': []}  # (name, dilated cell set) of vessels already kept
@@ -1373,6 +1409,11 @@ def main():
             for a, b in CANALS.get(fj, ()):
                 verts, faces, did = drill(verts, faces, raw_point(a), raw_point(b), CANAL_RADIUS)
                 print('  canal %-8s %s: %.1f mm long, %d wall triangles%s'
+                      % (fj, name, did['span'][1] - did['span'][0], did['wall'],
+                         ', NOT CLOSED' if closed_surface(verts, faces) else ''))
+            for a, b, r in facial.CANALS.get(fj, ()):
+                verts, faces, did = drill(verts, faces, raw_point(a), raw_point(b), r, blind=True)
+                print('  blind %-8s %s: %.1f mm of wall, %d wall triangles%s'
                       % (fj, name, did['span'][1] - did['span'][0], did['wall'],
                          ', NOT CLOSED' if closed_surface(verts, faces) else ''))
         elif name.lower().endswith('tooth'):
@@ -1434,6 +1475,11 @@ def main():
 
     parts += cns_parts(raw)
     tuck_under_dura(parts)
+    return parts
+
+
+def write(parts, out):
+    """Pack the parts into out/atlas.bin and out/atlas.json."""
     parts.sort(key=lambda p: (GROUP_ORDER.index(p['group']), p['name']))
     blob = bytearray()
     meta = []
@@ -1479,6 +1525,10 @@ def main():
         for m in ps:
             print('   %s %s%s%s' % (m['id'], m['name'], '  [+mirror]' if 'mirrorName' in m else '',
                                     '  [MAJOR]' if m.get('major') else ''))
+
+
+def main():
+    write(collect(sys.argv[1]), sys.argv[2])
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@
 // a copy of the site on someone's own computer: trying things out should not reach the real board.
 
 import { SCORES } from '../config.js';
-import { RULES } from './score.js';
+import { RULES, BOARD_FROM, listed } from './score.js';
 import { still } from './film.js';
 
 const KEY = 'pterion-runs';
@@ -66,12 +66,16 @@ const BOARD = 10; // runs a leaderboard shows
 
 /** The best runs of one operation, at most BOARD of them. `player` is 'human', 'agent' or 'both'. */
 export async function leaderboard(surgery, player = 'both') {
-  const local = () => kept().filter((r) => r.surgery === surgery && r.rules === RULES[surgery] && (player === 'both' || r.player === player));
+  const local = () => kept().filter((r) => r.surgery === surgery && listed(r) && (player === 'both' || r.player === player));
   if (!SCORES) return local().sort(order).slice(0, BOARD);
   try {
-    const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES[surgery] })}`);
-    if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
-    const remote = (await res.json()).runs.slice(0, BOARD).map((r) => ({ ...r, film: true }));
+    // The service lists one rules at a time, best first; the best of them all are among the best of each.
+    const lists = await Promise.all(Array.from({ length: RULES[surgery] - BOARD_FROM[surgery] + 1 }, async (_, i) => {
+      const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: BOARD_FROM[surgery] + i })}`);
+      if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
+      return (await res.json()).runs;
+    }));
+    const remote = lists.flat().sort(order).slice(0, BOARD).map((r) => ({ ...r, film: true }));
     if (shared) return remote;
     const seen = new Set(remote.map((r) => r.id));
     return [...remote, ...local().filter((r) => !seen.has(r.id))].sort(order).slice(0, BOARD);

@@ -550,6 +550,19 @@ body.competing #train-note { display: none; }
 #tool-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 4; }
 #tool-overlay path { fill: rgba(232, 116, 59, 0.14); stroke: var(--stage-accent); stroke-width: 1.5; stroke-dasharray: 5 4; stroke-linejoin: round; }
 #tool-overlay circle { fill: none; stroke: #fff; stroke-width: 1.25; opacity: 0.85; }
+/* Teaching arrows (Train only): pointer-events only while drawing them, so they can be clicked away. */
+#arrow-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 4; }
+#arrow-overlay path {
+  fill: #1a6488; stroke: #0b2a3a; stroke-width: 1.5; stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+#arrow-overlay path.draft { opacity: 0.75; }
+#stage.arrowing #view { cursor: crosshair; }
+#stage.arrowing #arrow-overlay path:not(.draft) { pointer-events: visiblePainted; cursor: pointer; }
+#stage.arrowing #arrow-overlay path:not(.draft):hover { fill: #b8462e; stroke: #4a160b; }
+.stage-btn[aria-pressed='true'] {
+  border-color: var(--stage-accent); color: var(--stage-ink); background: rgba(232, 116, 59, 0.16);
+}
 
 #loading {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center;
@@ -745,6 +758,8 @@ body.competing #train-note { display: none; }
   #views button, .stage-bar-actions > * { flex: 1 1 0; }
   #views button { padding: 0 4px; }
   #views button.wide { flex: 1.5 1 0; }
+  .stage-bar-actions { flex-wrap: wrap; }
+  .stage-bar-actions > * { flex: 1 0 auto; }
   .stage-reticle { --reticle-arm: 6px; inset: 8px; }
   #orient, #app:not(.no-sidebar) #orient { width: 56px; height: 56px; left: 16px; bottom: 16px; }
   #info, #app:not(.no-sidebar) #info { top: 16px; left: 16px; width: calc(100% - 32px); padding: 8px 10px; }
