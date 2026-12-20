@@ -2,8 +2,7 @@
 // from Clerk's own address when the page starts; the username and the runs are the score
 // service's (server/worker.js), which checks Clerk's session token on every call.
 //
-// Without a Clerk key for this address (src/config.js) there are no accounts: `accounts` is
-// false and everyone types a username, as before.
+// Without a Clerk key for this address (src/config.js) sign-in is unavailable (`accounts` is false).
 
 import { SCORES, CLERK, CLERK_TEST } from '../config.js';
 import { LOCAL, keptBy } from './store.js';
@@ -127,7 +126,7 @@ export async function claim(username) {
   return out.username;
 }
 
-/** Forget the account here and at Clerk. Its runs stay on the boards, without the check mark. */
+/** Forget the account here and at Clerk. Its existing runs stay on the boards under its last name. */
 export async function forget() {
   await call('/me', { method: 'DELETE' });
   try { localStorage.removeItem(AGENT_KEY); } catch { /* private window */ }
@@ -204,14 +203,6 @@ function browserLabel() {
   const system = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android'
     : /CrOS/.test(ua) ? 'ChromeOS' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
   return system ? `${browser} on ${system}` : browser;
-}
-
-/** Whether an account holds this username, so that nobody else may hand in runs under it. */
-export async function taken(username) {
-  if (!accounts || LOCAL) return false;
-  const res = await fetch(`${SCORES}/name?${new URLSearchParams({ username })}`);
-  if (!res.ok) return false; // the hand-in will say so if it matters
-  return (await res.json()).account;
 }
 
 /** Whose an agent key is: their username. Throws if it is nobody's. */

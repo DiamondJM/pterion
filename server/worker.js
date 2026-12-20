@@ -2,8 +2,7 @@
 //
 //   GET    /runs?surgery=pterional&player=both&rules=2   { runs: [...] }, best first, at most 100
 //   GET    /runs/<id>                                    { run, evidence }: one run with its recording
-//   POST   /runs                                         one run, as src/compete/store.js sends it
-//   GET    /name?username=…                              { account }: whether an account holds that name
+//   POST   /runs                                         one run, as src/compete/store.js sends it (requires auth)
 //
 // Accounts. Signing in is Clerk's (src/compete/account.js); the browser sends Clerk's session
 // token as "Authorization: Bearer …" and it is checked here against Clerk's public keys. The
@@ -11,18 +10,17 @@
 //
 //   GET    /me                                           { username, keys, since }; username is null until chosen
 //   PUT    /me          { username }                     choose or change it
-//   DELETE /me                                           forget the account; its runs stay, without the check mark
+//   DELETE /me                                           forget the account; its runs stay under its last name
 //   GET    /me/runs                                      { runs }: every run of the account and its agents
 //   GET    /me/keys                                      { keys: [{ id, label, at, used }] }: the account's agent keys
 //   POST   /me/keys     { label }                        { key, id }: a new agent key, for one browser
 //   DELETE /me/keys?id=…                                 that key stops working
 //   GET    /key         (Authorization: Agent …)         { username }: whose agent key it is
 //
-// A run handed in while signed in, or by an agent with its person's key, is tied to the account,
-// and shows with a check mark under the account's name. Nobody else can hand in a run under a
-// name an account holds. An account has a key for each browser it sends agents from, so that
-// making one in a second browser does not stop the first one's. An agent with a key may give a
-// nickname, shown on the boards before its model.
+// Every submitted run must be authenticated: either by a signed-in person (Bearer) or by an agent
+// with its person's key (Agent). An account has a key for each browser it sends agents from, so
+// that making one in a second browser does not stop the first one's. An agent may give a nickname,
+// shown on the boards before its model.
 //
 // The browser works out the score, so a run is only as honest as whoever sent it. The service
 // refuses what cannot be a run, limits how many one address can send, and keeps the evidence
@@ -43,7 +41,7 @@ const MAX_KEYS = 20;              // agent keys an account may hold at once
 
 // A run as the boards show it: under the account's present name when it has one.
 const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, COALESCE(u.username, r.username) AS username, r.model,
-  r.nickname, r.outcome, r.score, r.health, r.seconds, u.id IS NOT NULL AS verified`;
+  r.nickname, r.outcome, r.score, r.health, r.seconds`;
 const JOINED = 'runs r LEFT JOIN users u ON u.id = r.account';
 
 const reply = (value, status, headers) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -165,9 +163,8 @@ async function list(url, env) {
      WHERE r.surgery = ?1 AND r.rules = ?2 AND r.hidden = 0 AND (?3 = 'both' OR r.player = ?3)
      ORDER BY r.score DESC, r.outcome <> 'completed', r.seconds LIMIT 100`,
   ).bind(surgery, rules, player).all();
-  return { runs: results.map(flags) };
+  return { runs: results };
 }
-const flags = (r) => ({ ...r, verified: !!r.verified });
 
 async function single(id, env) {
   const { results } = await env.DB.prepare(
@@ -175,27 +172,28 @@ async function single(id, env) {
   ).bind(id).all();
   if (!results.length) return null;
   const { data, ...run } = results[0];
-  return { run: flags(run), evidence: data };
+  return { run, evidence: data };
 }
 
 async function add(request, env) {
   const who = await caller(request, env);
+  if (!who) throw new Refusal('sign in (or pass an agent key) to submit a run', 401);
+  if (!who.user) throw new Refusal('choose a username for your account first', 409);
   const b = await json(request);
   const player = one(b.player, 'player', PLAYERS), outcome = one(b.outcome, 'outcome', OUTCOMES);
-  if (who && !who.user) throw new Refusal('choose a username for your account first', 409);
-  if (who && who.agent && player !== 'agent') throw new Refusal('an agent key hands in agent runs only', 403);
+  if (who.agent && player !== 'agent') throw new Refusal('an agent key hands in agent runs only', 403);
+  if (!who.agent && player === 'agent') throw new Refusal('agent runs must be handed in with an agent key', 403);
   const given = typeof b.nickname === 'string' && b.nickname.trim() !== '';
-  if (given && !(who && who.agent)) throw new Refusal('a nickname goes with an agent key only', 400);
+  if (given && !who.agent) throw new Refusal('a nickname goes with an agent key only', 400);
   const run = {
     id: crypto.randomUUID(), at: new Date().toISOString(), rules: number(b.rules, 'rules', 1, 1000),
     surgery: one(b.surgery, 'surgery', SURGERIES), player,
-    username: who ? who.user.username : line(b.username, 'username', 32), model: player === 'agent' ? line(b.model, 'model', 60) : null,
+    username: who.user.username, model: player === 'agent' ? line(b.model, 'model', 60) : null,
     nickname: given ? line(b.nickname, 'nickname', 24) : null, outcome,
     score: outcome === 'completed' ? number(b.score, 'score', 0, 100) : 0,
     health: number(b.health, 'health', 0, 100), seconds: Math.round(number(b.seconds, 'seconds', 1, 3700)),
   };
   if (typeof b.evidence !== 'string' || !/^[A-Za-z0-9+/]+=*$/.test(b.evidence)) throw new Refusal('the evidence is missing');
-  if (!who && await holder(run.username, env)) throw new Refusal(`the username ${run.username} belongs to an account: sign in to use it`, 409);
 
   // Slow down floods without keeping addresses: only a hash, and only for an hour.
   const now = Date.now();
@@ -209,10 +207,10 @@ async function add(request, env) {
     env.DB.prepare(
       `INSERT INTO runs (id, at, rules, surgery, player, username, model, nickname, outcome, score, health, seconds, account)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
-    ).bind(run.id, run.at, run.rules, run.surgery, run.player, run.username, run.model, run.nickname, run.outcome, run.score, run.health, run.seconds, who ? who.id : null),
+    ).bind(run.id, run.at, run.rules, run.surgery, run.player, run.username, run.model, run.nickname, run.outcome, run.score, run.health, run.seconds, who.id),
     env.DB.prepare('INSERT INTO evidence (run, data) VALUES (?1, ?2)').bind(run.id, b.evidence),
   ]);
-  return { status: 201, value: { ...run, verified: !!who } };
+  return { status: 201, value: run };
 }
 
 // ---------------------------------------------------------------- accounts
@@ -257,7 +255,7 @@ async function mine(request, env) {
   const { results } = await env.DB.prepare(
     `SELECT ${COLUMNS} FROM ${JOINED} WHERE r.account = ?1 AND r.hidden = 0 ORDER BY r.at DESC LIMIT 2000`,
   ).bind(who.id).all();
-  return { runs: results.map(flags) };
+  return { runs: results };
 }
 
 // A key is shown once, when it is made: only its SHA-256 is kept. Its id is the start of that.
@@ -289,7 +287,6 @@ async function keys(request, env, url) {
 
 const ROUTES = {
   '/runs': { GET: (rq, env, url) => list(url, env), POST: (rq, env) => add(rq, env) },
-  '/name': { GET: async (rq, env, url) => ({ account: !!await holder(line(url.searchParams.get('username'), 'username', 32), env) }) },
   '/me': { GET: me, PUT: me, DELETE: me },
   '/me/runs': { GET: mine },
   '/me/keys': { GET: keys, POST: keys, DELETE: keys },

@@ -1,8 +1,7 @@
 // Where finished runs go and where the leaderboards come from.
 //
 // A run is { id, surgery, rules, player: 'human' | 'agent', username, model, score, health,
-// seconds, outcome, at, verified }; verified when it was handed in under an account (account.js).
-// A run with outcome 'critical' scores 0; its health is what safety it had left when a great
+// seconds, outcome, at }. A run with outcome 'critical' scores 0; its health is what safety it had left when a great
 // artery was opened, or 0 if the bar itself ran out. With a score service set in src/config.js they are shared by everyone;
 // without one, or when it cannot be reached, they are kept in this browser. So are those made on
 // a copy of the site on someone's own computer: trying things out should not reach the real board.
@@ -21,7 +20,7 @@ function kept() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
 }
 export async function keep(run, evidence, account = null) {
-  const row = { id: crypto.randomUUID(), at: new Date().toISOString(), ...run, verified: !!account, account };
+  const row = { id: crypto.randomUUID(), at: new Date().toISOString(), ...run, account };
   try { await shelf('readwrite', (s) => s.put(evidence, row.id)); row.film = true; } catch (err) { console.warn('The recording could not be kept', err); }
   try { localStorage.setItem(KEY, JSON.stringify([...kept(), row].slice(-500))); } catch (err) { console.warn('The run could not be kept', err); }
   return row;
