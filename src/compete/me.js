@@ -8,7 +8,7 @@ import { OPERATIONS, listed } from './score.js';
 
 const $ = (s) => document.querySelector(s);
 const SVG = 'http://www.w3.org/2000/svg';
-let ctx = null;              // what compete.js lends: titles, askName, board, tick, fate, agentName
+let ctx = null;              // what compete.js lends: titles, askName, board, fate, agentName
 let op = OPERATIONS[0], whose = 'human';
 let runs = null, asked = 0;
 
@@ -101,7 +101,7 @@ function status(text, action) {
 
 function head() {
   const m = account.me;
-  $('#me-name').replaceChildren(...[m.username || 'No username yet', m.username ? ctx.tick({ verified: true }) : null].filter(Boolean));
+  $('#me-name').textContent = m.username || 'No username yet';
   $('#me-about').textContent = [m.email, m.since && `on the leaderboards since ${day(m.since)}`].filter(Boolean).join(' · ');
   $('#me-rename').textContent = m.username ? 'Change username' : 'Choose a username';
 }
@@ -262,7 +262,7 @@ async function revokeKey(k, here) {
 
 async function forget() {
   const name = account.me.username || 'your account';
-  if (!confirm(`Delete ${name}? This cannot be undone. Your runs stay on the leaderboards under the name, without the check mark, and anyone may then use the name.`)) return;
+  if (!confirm(`Delete ${name}? This cannot be undone. Your existing runs stay on the leaderboards under that name, and anyone may then claim it.`)) return;
   try {
     await account.forget();
     location.hash = '#compete';

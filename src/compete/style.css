@@ -154,7 +154,6 @@ body:not(.watching) #player { display: none; }
 
 #board .num { text-align: right; font: 12.5px/19.5px var(--mono); white-space: nowrap; }
 #board td.rank-cell { width: 34px; color: var(--muted); font-weight: 600; }
-#board td.shot-cell { width: 1px; padding: 7px 6px 7px 4px; vertical-align: top; }
 #board td.who { max-width: 280px; overflow-wrap: anywhere; }
 #board td.who strong { font-weight: 600; transition: color 0.12s; }
 #board td.who small { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: 11.5px; line-height: 1.45; margin-top: 2px; }
@@ -171,13 +170,6 @@ body:not(.watching) #player { display: none; }
 }
 #board .empty { padding: 28px 18px; color: var(--muted); line-height: 1.5; margin: 0; }
 #board-note:not([hidden]) { margin-top: 10px; color: var(--muted); }
-
-.shot {
-  display: block; width: 78px; aspect-ratio: 3 / 2; border-radius: 2px; overflow: hidden;
-  background: var(--stage-bg); border: 1px solid var(--rule); transition: border-color 0.12s;
-}
-.shot canvas { display: block; width: 100%; height: 100%; }
-#board tbody tr:hover .shot, .shot:focus-visible { border-color: var(--accent); }
 
 /* ---------- Unified Editorial Dialogs (#agent-dialog & #verdict) ---------- */
 dialog.agent-dialog, .verdict-card {
@@ -375,7 +367,6 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 }
 @media (max-width: 680px) {
   #ops, #me-ops { grid-template-columns: 1fr; gap: 7px; }
-  .shot { width: 54px; }
 }
 @media (max-width: 600px) {
   .agent-dialog-body, .verdict-card { padding: 18px 18px 22px; }
@@ -385,10 +376,9 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 @media (max-width: 560px) {
   #board table { --cell-y: 8px; --cell-x: 6px; }
   #board td.rank-cell { width: 22px; }
-  #board table tr > :nth-child(5) { display: none; }
 }
 
-/* ---------- accounts: the corner button, check marks, the username dialog, My Account ---------- */
+/* ---------- accounts: the corner button, the username dialog, My Account ---------- */
 .account-slot { display: flex; align-items: center; min-width: 0; }
 .account-slot[hidden] { display: none; }
 .account-button {
@@ -406,14 +396,6 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 680px) { .account-name { display: none; } .account-button { padding: 3px; } }
 
-.tick, .tick-inline {
-  display: inline-grid; place-items: center; width: 15px; height: 15px; margin-left: 5px; vertical-align: -2px;
-  border-radius: 50%; background: var(--accent); color: var(--accent-ink);
-  font: 700 9.5px/1 var(--sans); flex: none;
-}
-.tick-inline { margin: 0 1px; }
-#board td.who small .tick { margin-left: 2px; }
-
 .signed-as {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
   padding: 8px 11px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface-subtle);
@@ -423,7 +405,6 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 .nickname-row[hidden] { display: none; }
 .nickname-row .optional { margin-left: 4px; font-weight: 400; color: var(--muted); }
 .signed-as strong { font-weight: 600; }
-.account-hint[hidden] { display: none; }
 .linkish {
   padding: 0; border: 0; background: none; font: inherit; color: var(--accent);
   text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
@@ -447,7 +428,6 @@ dialog.name-dialog { width: min(calc(100vw - 32px), 440px); }
 #me-page.empty > :not(.me-head):not(.me-status) { display: none; }
 .me-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .me-head h1 { display: flex; align-items: center; }
-.me-head h1 .tick { width: 22px; height: 22px; margin-left: 10px; font-size: 13px; }
 .me-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .me-actions .btn { padding: 7px 12px; }
 .me-status:not([hidden]) { margin: 6px 0 0; font-size: 14px; color: var(--ink-secondary); }

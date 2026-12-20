@@ -10,7 +10,7 @@
 
 import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
-import { encode, apply, read, Recorder } from './film.js';
+import { encode, apply, Recorder } from './film.js';
 import * as player from './watch.js';
 import * as account from './account.js';
 import * as mePage from './me.js';
@@ -23,12 +23,6 @@ const ABOUT = {
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
 };
 const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };
-// Where the leaderboard's pictures are taken from, with the dura off so that what was exposed is seen.
-const PICTURES = {
-  'pterional': { az: 84, el: 8, target: [-45, 8, 24], dist: 200 },
-  'orbitozygomatic': { az: 62, el: 8, target: [-40, 0, 34], dist: 230 },
-  'far-lateral': { az: 150, el: -24, target: [-14, -38, -30], dist: 220 },
-};
 // Framed 2x-Retina WebGL preview angles for the lobby's specimen window (aspect 2:1).
 const PREVIEW_VIEWS = {
   'pterional': { az: 78, el: 10, target: [-18, -6, 16], dist: 420 },
@@ -215,26 +209,17 @@ async function board() {
     rows.replaceChildren(el('p', 'empty', `No ${whose === 'human' ? 'human' : whose === 'agent' ? 'agent' : ''} runs yet. The first one takes the top of the board.`.replace('  ', ' ')));
     return;
   }
-  const best = [];
-  const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
+  const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const name = r.player === 'agent'
-      ? [el('strong', '', r.nickname || agentName(r)), el('small', 'who-sub', `${r.nickname ? `${agentName(r)} · ` : ''}agent of ${r.username}`, checkMark(r))]
-      : [el('strong', '', r.username, checkMark(r)), whose === 'both' ? el('small', 'who-sub', 'human') : null];
-    let shot = null;
-    if (k < 3 && !over && r.film) {
-      shot = watchLink(r, pictures.get(r.id) || null);
-      shot.className = 'shot';
-      shot.setAttribute('aria-label', `Watch number ${k + 1}`);
-      best.push([r, shot]);
-    }
+      ? [el('strong', '', r.nickname || agentName(r)), el('small', 'who-sub', `${r.nickname ? `${agentName(r)} · ` : ''}agent of ${r.username}`)]
+      : [el('strong', '', r.username), whose === 'both' ? el('small', 'who-sub', 'human') : null];
     const label = over ? fate(r) : null;
     const scoreTd = el('td', 'num score', r.score.toFixed(1), label ? el('small', 'fate', label) : null);
     if (label) scoreTd.dataset.fate = label;
     const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''} ${r.film ? 'watchable' : ''}`.trim(),
       el('td', 'num rank-cell', over ? '' : String(k + 1)),
-      el('td', 'shot-cell', shot),
       el('td', 'who', ...name.filter(Boolean)),
       scoreTd,
       el('td', 'num', over ? '' : r.health.toFixed(1)),
@@ -257,16 +242,6 @@ async function board() {
     return tr;
   });
   rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
-  photographs(best);
-}
-
-/** The check mark of a run handed in under an account: whose it says it is, it is. */
-export function checkMark(r) {
-  if (!r.verified) return null;
-  const t = el('span', 'tick', '✓');
-  t.title = 'Handed in from a signed-in account';
-  t.setAttribute('aria-label', 'signed-in account');
-  return t;
 }
 
 /** Why a run ended with zero: a critical-bleed row keeps the safety it had left; an empty bar left none. */
@@ -276,10 +251,6 @@ export const agentName = (r) => r.model || 'Agent';
 /** The agent with its nickname first, when its person gave it one. */
 export const agentFull = (r) => (r.nickname ? `${r.nickname} · ${agentName(r)}` : agentName(r));
 
-const watchLink = (r, ...kids) => Object.assign(el('a', '', ...kids), { href: `#compete/watch/${r.id}` });
-
-/** Small pictures of the best three, as each left the head, drawn here from the recordings. */
-const pictures = new Map();
 const idleYield = (ms = 80) => new Promise((resolve) => {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: ms + 250 });
   else setTimeout(resolve, ms);
@@ -521,33 +492,15 @@ async function showApproachPreview(id) {
   }
 }
 
-function photographs(rows) {
-  rows.reduce((before, [r, frame]) => before.then(async () => {
-    if (pictures.has(r.id)) return;
-    const [op, { evidence }] = await Promise.all([operation(r.surgery), load(r.id), atlas.ready]);
-    await previewSettled;
-    await idleYield(120); // let the lobby camera orbit & input breathe between WebGL snapshots
-    await previewSettled;
-    if (!frame.isConnected || document.body.dataset.screen !== 'compete' || previewRaf) return;
-    // Close any idle preview session briefly so photograph() owns the renderer cleanly.
-    if (previewSession) { previewSession.close(); previewSession = null; }
-    const { steps } = read(evidence, atlas.carve);
-    const picture = atlas.photograph({
-      show: [...op.show, ...SURFACE], hide: ['dura'], place: () => look(PICTURES[op.id]),
-      cut: (carve) => apply(carve, atlas.renderer, steps.map((s) => s.cut)),
-    }, 288, 192);
-    pictures.set(r.id, picture);
-    frame.append(picture);
-  }).catch((err) => { console.warn(`No picture of run ${r.id}`, err); }), Promise.resolve());
-}
-
 function seg(sel, pick) {
   $(sel).addEventListener('click', (e) => { if (e.target.dataset.v) pick(e.target.dataset.v); });
 }
 seg('#board-who', (v) => { who = v; board(); });
 const HINTS = {
-  human: 'The run is recorded, so others can watch it from the leaderboard. Dry run scores the same way but sends nothing to the leaderboard.',
-  agent: 'Open the agent instructions or copy the ready-to-paste prompt. Your agent operates through window.pterion and appears on the leaderboard with its model and your username.',
+  human: 'The run is recorded, so others can watch it from the leaderboard. Dry run scores the same way without submitting.',
+  humanOut: 'Sign in to submit runs to the leaderboard. Dry run scores locally with no account needed.',
+  agent: 'Open the agent instructions or copy the ready-to-paste prompt. Your agent uses your account\'s key and appears on the leaderboard with its model and your username.',
+  agentOut: 'Sign in to get an agent key and prompt. Only runs authenticated with an account key can be submitted to the leaderboard.',
 };
 let as = 'human';
 function enterAs(v) {
@@ -555,11 +508,31 @@ function enterAs(v) {
   for (const b of $('#enter-as').children) b.classList.toggle('on', b.dataset.v === v);
   $('#enter-human').hidden = v !== 'human';
   $('#enter-agent').hidden = v !== 'agent';
-  $('#enter-hint').textContent = HINTS[v];
-  nicknameShown();
+  syncEnter();
 }
-/** An agent sent from an account may be given a nickname, kept here for next time. */
-function nicknameShown() { $('#nickname-row').hidden = !(as === 'agent' && signedUp()); }
+function syncEnter() {
+  const authed = signedUp(), m = account.me;
+  const startBtn = $('#start'), manualBtn = $('#get-manual'), copyBtn = $('#copy-prompt');
+  if (authed) {
+    startBtn.textContent = 'Start operating';
+    manualBtn.textContent = 'Agent instructions';
+    copyBtn.hidden = false;
+  } else if (m.signedIn) {
+    startBtn.textContent = 'Choose username';
+    manualBtn.textContent = 'Choose username';
+    copyBtn.hidden = true;
+  } else {
+    startBtn.textContent = 'Sign in to compete';
+    manualBtn.textContent = 'Sign in for agent key';
+    copyBtn.hidden = true;
+  }
+  const canSignIn = account.accounts && !m.error;
+  startBtn.disabled = manualBtn.disabled = !authed && !m.signedIn && (!m.ready || !canSignIn);
+  $('#enter-hint').textContent = m.error && !authed
+    ? `${m.error} Dry run still works locally.`
+    : HINTS[authed ? as : `${as}Out`];
+  $('#nickname-row').hidden = !(as === 'agent' && authed);
+}
 try { $('#nickname').value = localStorage.getItem('pterion-nickname') || ''; } catch { /* private window */ }
 function nickname() {
   if (!signedUp()) return '';
@@ -571,20 +544,14 @@ function nickname() {
 // ---------------------------------------------------------------- accounts in the lobby
 
 const signedUp = () => account.me.signedIn && !!account.me.username;
-/** The top right corner and the username line follow whoever is signed in. */
+/** The top right corner and the operate card follow whoever is signed in. */
 function accountShown(m) {
   const slot = $('#account-slot');
   slot.hidden = !account.accounts;
-  $('#account-hint').hidden = !account.accounts || !m.ready || m.signedIn;
-  const input = $('#username'), as_ = $('#signed-as');
-  input.hidden = signedUp();
-  input.required = !signedUp();
+  const as_ = $('#signed-as');
   as_.hidden = !signedUp();
-  $('label[for=username]').textContent = signedUp() ? 'Operating as' : 'Username';
-  if (signedUp()) {
-    as_.replaceChildren(el('strong', '', m.username, checkMark({ verified: true })), el('span', 'hint', 'Your account'));
-  }
-  nicknameShown();
+  if (signedUp()) as_.replaceChildren(el('strong', '', m.username), el('span', 'hint', 'Your account'));
+  syncEnter();
   if (!account.accounts) return;
   if (!m.ready) { slot.replaceChildren(); return; }
   if (!m.signedIn) {
@@ -605,7 +572,6 @@ function accountShown(m) {
 account.onChange(accountShown);
 account.onChange((m) => { if (m.ready && m.signedIn && m.username === null && !m.error) askName(); });
 accountShown(account.me);
-$('#account-hint-in').addEventListener('click', () => account.signIn());
 
 // Choosing a username: right after signing up, and from My Account.
 const nameDialog = $('#name-dialog');
@@ -613,12 +579,12 @@ let asked_ = false;
 export function askName({ change = false } = {}) {
   if (nameDialog.open || (!change && asked_)) return;
   asked_ = true;
-  const guess = (() => { try { return localStorage.getItem('pterion-username') || ''; } catch { return ''; } })();
-  $('#name-dialog-title').textContent = change ? 'Change your username' : 'Choose your username';
-  $('#name-dialog-text').textContent = change
+  const changing = change && !!account.me.username;
+  $('#name-dialog-title').textContent = changing ? 'Change your username' : 'Choose your username';
+  $('#name-dialog-text').textContent = changing
     ? 'Your runs move with you: the leaderboards show them under the new name. The old one is free for others.'
-    : 'It is shown on the leaderboards with a check mark, and nobody else can use it. You can change it later.';
-  $('#name-input').value = account.me.username || guess;
+    : 'It is shown on the leaderboards, and nobody else can claim it. You can change it later.';
+  $('#name-input').value = account.me.username || '';
   $('#name-error').textContent = '';
   nameDialog.showModal();
   $('#name-input').select();
@@ -637,39 +603,21 @@ $('#name-form').addEventListener('submit', async (e) => {
   }
   btn.disabled = false;
 });
-mePage.install({ titles: TITLES, askName, board, tick: checkMark, fate: (r) => fate(r), agentName: (r) => agentFull(r) });
+mePage.install({ titles: TITLES, askName, board, fate: (r) => fate(r), agentName: (r) => agentFull(r) });
 seg('#enter-as', enterAs);
 
-try { $('#username').value = localStorage.getItem('pterion-username') || ''; } catch { /* private window */ }
-/** The username typed in, kept for next time; empty (with validation shown) if there is none. */
-function username() {
-  if (signedUp()) return account.me.username;
-  const input = $('#username'), name = input.value.trim();
-  if (!name) {
-    input.value = '';
-    $('#enter-form').reportValidity();
-    input.focus();
-    return '';
-  }
-  try { localStorage.setItem('pterion-username', name); } catch { /* private window */ }
-  return name;
-}
-
-/** False, with the reason shown, when a guest has typed a name an account holds. */
-async function free(name) {
-  if (signedUp() || !(await account.taken(name))) return true;
-  $('#enter-hint').textContent = `${name} belongs to an account. Sign in to use it, or choose another name.`;
-  $('#username').focus();
+function requireAccount() {
+  if (signedUp()) return true;
+  if (account.me.signedIn) askName({ change: true });
+  else account.signIn();
   return false;
 }
 
 async function launchHuman(btn, { dryRun = false } = {}) {
-  // A dry run is not listed anywhere, so it needs no name.
-  const name = dryRun ? (username.typed() || 'dry run') : username();
-  if (!name) return;
+  if (!dryRun && !requireAccount()) return;
+  const name = dryRun ? (account.me.username || 'dry run') : account.me.username;
   const idle = btn.textContent;
   btn.disabled = true;
-  if (!dryRun && !(await free(name))) { btn.disabled = false; return; }
   btn.textContent = 'Getting the head ready';
   try { await start({ surgery: chosen, player: 'human', username: name, dryRun }); } catch (err) {
     $('#op-about').textContent = `The run could not start: ${err.message}`;
@@ -677,20 +625,19 @@ async function launchHuman(btn, { dryRun = false } = {}) {
   btn.disabled = false;
   btn.textContent = idle;
 }
-username.typed = () => (signedUp() ? account.me.username : $('#username').value.trim());
 /** The account's agent key, for prompts, when someone signed in is sending an agent. */
 async function keyFor() {
-  if (!signedUp()) return null;
   try { return await account.agentKey(); } catch (err) {
-    $('#enter-hint').textContent = `No agent key could be made (${err.message}). The prompt goes without one.`;
+    $('#enter-hint').textContent = `No agent key could be made (${err.message}).`;
     return null;
   }
 }
 $('#enter-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (as === 'agent') {
-    const name = username();
-    if (name && await free(name)) openAgentDialog(name, await keyFor(), nickname());
+    if (!requireAccount()) return;
+    const key = await keyFor();
+    if (key) openAgentDialog(account.me.username, key, nickname());
     return;
   }
   launchHuman($('#start'));
@@ -698,7 +645,7 @@ $('#enter-form').addEventListener('submit', async (e) => {
 $('#dry-run').addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
 
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
-const task = (name, key, nick) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}${key ? `, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key, in place of a username)${nick ? ` and the nickname ${JSON.stringify(nick)} (give it as nickname)` : ''}` : ' (that is the username to give)'}`;
+const task = (name, key, nick) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key)${nick ? ` and the nickname ${JSON.stringify(nick)} (give it as nickname)` : ''}`;
 const promptText = (name, key, nick) => `Read ${manualAt()} and follow it to perform ${task(name, key, nick)} in Pterion's competition.`;
 
 async function copyText(text, btn, idleText) {
@@ -806,9 +753,9 @@ $('#dialog-download-manual')?.addEventListener('click', () => {
 });
 
 $('#copy-prompt').addEventListener('click', async (e) => {
-  const btn = e.currentTarget, name = username();
-  if (!name || !(await free(name))) return;
-  copyText(promptText(name, await keyFor(), nickname()), btn, 'Copy prompt');
+  if (!requireAccount()) return;
+  const btn = e.currentTarget, key = await keyFor();
+  if (key) copyText(promptText(account.me.username, key, nickname()), btn, 'Copy prompt');
 });
 enterAs('human');
 
