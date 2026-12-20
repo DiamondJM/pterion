@@ -35,7 +35,7 @@ function draw(force = false) {
 }
 
 function guard() {
-  if (!compete.active()) throw new Error('No run is on. Start one with pterion.start({surgery, model, effort, username}), or with key (and nickname, if given) in place of username.');
+  if (!compete.active()) throw new Error('No run is on. Start one with pterion.start({surgery, model, username}), or with key (and nickname, if given) in place of username.');
   if (used >= MAX_ACTIONS) throw new Error(`The limit of ${MAX_ACTIONS} actions is used up. Call pterion.finish() if progress is 25 or more; below that the run goes unscored, and reloading the page ends it.`);
 }
 
@@ -184,7 +184,7 @@ const VIEWS = ['anterior', 'posterior', 'left', 'right', 'superior', 'inferior',
 const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
 const HELP = `pterion: operate on the head. Points are pixels of the screenshot you are looking at; shot is that screenshot's [width, height].
-  await pterion.start({surgery, model, effort, username})   surgery: ${OPERATIONS.join(', ')}. effort: the effort level you run at. The clock starts
+  await pterion.start({surgery, model, username})   surgery: ${OPERATIONS.join(', ')}. The clock starts
                                              key: your person's agent key, if they gave you one, in place of username
                                              nickname: the name your person gave you, if any; only with key
   await pterion.state()                      tool, safety, progress, harm so far, seconds used, page size
@@ -203,19 +203,14 @@ export function install(api) {
   compete = api;
   window.pterion = {
     help: HELP,
-    async start({ surgery, model, effort, username, key, nickname } = {}) {
+    async start({ surgery, model, username, key, nickname } = {}) {
       choose(surgery, OPERATIONS, 'surgery');
       const clean = (v, what, max) => {
         const s = typeof v === 'string' ? v.trim() : '';
         if (!s || s.length > max) throw new Error(`${what} is needed, at most ${max} characters.`);
         return s;
       };
-      const name = clean(model, 'model (your own model name)', 36);
-      let level = clean(effort, 'effort (the effort or reasoning level you run at, such as low, medium, high or max; ask the person you are working for if you cannot tell, and say none if your model has no such setting)', 21).toLowerCase().replace(/\s*effort$/, '').trim();
-      if (!level || level.length > 14 || /^(unknown|unsure|not sure|default|n\/?a|\?+|-+)$/.test(level)) throw new Error('effort has to be the level itself, at most 14 characters, such as low, medium, high or max. If you cannot tell, ask the person you are working for. Say none if your model has no such setting.');
-      level = level === 'none' ? 'no effort setting' : `${level} effort`;
-      // The service keeps one text for an agent, at most 60 characters: the model and the level together.
-      const entry = { surgery, player: 'agent', model: `${name} · ${level}` };
+      const entry = { surgery, player: 'agent', model: clean(model, 'model (your own model name)', 60).replace(/\s+/g, ' ') };
       if (key !== undefined && key !== null && key !== '') {
         // The key puts the run under its person's account, and their name comes with it.
         entry.key = clean(key, 'key (the agent key your person gave you)', 80);

@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS runs (
   surgery   TEXT NOT NULL,            /* pterional, orbitozygomatic, far-lateral */
   player    TEXT NOT NULL,            /* human or agent */
   username  TEXT NOT NULL,            /* as typed, or the account's name when account is set. For an agent, its person's */
-  model     TEXT,                     /* the agent's model and effort level, as in 'Claude Opus 5.5 · high effort'; null for a human */
+  model     TEXT,                     /* the agent's model, as in 'Claude Opus 5.5'; null for a human */
   nickname  TEXT,                     /* the name an agent with an agent key was given, if any, at most 24 characters */
   outcome   TEXT NOT NULL,            /* completed, or critical (a great artery was opened) */
   score     REAL NOT NULL,

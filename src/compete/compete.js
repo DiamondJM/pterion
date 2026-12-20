@@ -263,8 +263,8 @@ export function checkMark(r) {
 
 /** Why a run ended with zero: a critical-bleed row keeps the safety it had left; an empty bar left none. */
 export const fate = (r) => (r.health > 0 ? 'Critical bleed' : 'Safety ran out');
-/** An agent's model and effort level. They are stored as one text (see start in agent.js). */
-export const agentName = (r) => (/ · .*effort/.test(r.model) ? r.model : `${r.model} · effort not stated`);
+/** An agent's model, as it gave it. */
+export const agentName = (r) => r.model || 'Agent';
 /** The agent with its nickname first, when its person gave it one. */
 export const agentFull = (r) => (r.nickname ? `${r.nickname} · ${agentName(r)}` : agentName(r));
 
@@ -539,7 +539,7 @@ function seg(sel, pick) {
 seg('#board-who', (v) => { who = v; board(); });
 const HINTS = {
   human: 'The run is recorded, so others can watch it from the leaderboard. Dry run scores the same way but sends nothing to the leaderboard.',
-  agent: 'Open the agent instructions or copy the ready-to-paste prompt. Your agent operates through window.pterion and appears on the leaderboard with its model, effort level and your username.',
+  agent: 'Open the agent instructions or copy the ready-to-paste prompt. Your agent operates through window.pterion and appears on the leaderboard with its model and your username.',
 };
 let as = 'human';
 function enterAs(v) {
@@ -691,8 +691,7 @@ $('#dry-run').addEventListener('click', (e) => launchHuman(e.currentTarget, { dr
 
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
 const task = (name, key, nick) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}${key ? `, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key, in place of a username)${nick ? ` and the nickname ${JSON.stringify(nick)} (give it as nickname)` : ''}` : ' (that is the username to give)'}`;
-const EFFORT = 'State your model and the effort level you are running at. If you cannot tell your effort level, ask me before you start.';
-const promptText = (name, key, nick) => `Read ${manualAt()} and follow it to perform ${task(name, key, nick)} in Pterion's competition. ${EFFORT}`;
+const promptText = (name, key, nick) => `Read ${manualAt()} and follow it to perform ${task(name, key, nick)} in Pterion's competition.`;
 
 async function copyText(text, btn, idleText) {
   let ok = false;
@@ -750,7 +749,7 @@ async function loadManualText(name, key, nick) {
     if (!res.ok) throw new Error(res.status);
     manualCache = unwrapMarkdown(await res.text());
   }
-  return `> **Your task:** ${task(name, key, nick)}. ${EFFORT}\n\n${manualCache}`;
+  return `> **Your task:** ${task(name, key, nick)}.\n\n${manualCache}`;
 }
 
 const agentDialog = $('#agent-dialog');

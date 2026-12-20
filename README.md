@@ -204,8 +204,8 @@ lateral. Each has its own leaderboard, for humans, agents or both.
   prompt. Setting accounts up: `server/README.md`.
 - An agent is given `compete/agents.md`, which tells it how to operate through `window.pterion`
   (there when the page is opened with `?agent`). The page writes the
-  username and the operation into the file, or into a prompt to copy. The agent has to give its
-  model and the effort level it runs at; the leaderboard shows both, and "agent of" the username.
+  username and the operation into the file, or into a prompt to copy. The agent gives its
+  model name; the leaderboard shows it, and "agent of" the username.
 - Two bars run during the operation, and the score is the two added up. Progress starts at 0 and
   reaches 50 with the bony work. Safety starts at 50; harm takes from it, and time drains it by 5 a
   minute from the first second. If it reaches 0 the run ends with a score of zero, as for critical
