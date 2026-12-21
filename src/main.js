@@ -298,8 +298,9 @@ function duraShader(shader) {
 function duraCapShader(shader) { injectTorn(shader); injectMask(shader, this.userData.maskId || 0); }
 function litShader(shader) { injectCarve(shader); injectMask(shader, this.userData.maskId || 0); }
 function resectShader(shader) { injectResect(shader); injectMask(shader, this.userData.maskId || 0); }
-// Brain and ventricles: what the aspirator or the burr has taken is not drawn.
-const RESECTABLE = new Set(['white', 'grey', 'limbic', 'nucleus', 'csf', 'plexus']);
+// Brain and ventricles: what the aspirator or the burr has taken is not drawn. The choroid plexus stays when
+// the brain round it goes, as the vessels do.
+const RESECTABLE = new Set(['white', 'grey', 'limbic', 'nucleus', 'csf']);
 for (const key of Object.keys(mats)) {
   if (THREADLIKE.has(key)) continue;
   mats[key].hover.userData.maskId = MASK.hover;
@@ -2225,7 +2226,7 @@ function crosses(list, tMax) {
   const kept = (t) => !resect.removedAt(vBar.copy(d).multiplyScalar(t).add(o)) && there(t); // nor where the brain has been taken
   for (const p of list) {
     const accept = p.kind === 'dura' && torn.active ? closed
-      : (p.kind === 'brain' || p.kind === 'ventricle') && resect.active ? kept
+      : (p.kind === 'brain' || p.kind === 'ventricle') && p.matKey !== 'plexus' && resect.active ? kept
         : state.section.on ? there : null;
     const g = p.mesh.geometry, sph = g.boundingSphere;
     const along = vBar.copy(sph.center).sub(o).dot(d);
@@ -2306,7 +2307,7 @@ function syncToolUI() {
       : state.tool === 'aspirator'
         ? {
           title: 'Ultrasonic aspirator',
-          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second it tears it, which counts as harm. Brain cut free all round comes away by itself.',
+          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second it tears it, which counts as harm. Choroid plexus stops it too, and is not taken. Brain cut free all round comes away by itself.',
           controls: ['Drag on brain to aspirate', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
         }
         : state.tool === 'bipolar'
@@ -3577,6 +3578,23 @@ function vesselUnder(clientX, clientY, r, t) {
   return best;
 }
 
+/** How far off choroid plexus is under a point of the screen, or Infinity. The aspirator does not take it, or go through it, however long it is held. */
+function plexusUnder(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  let best = Infinity;
+  for (const p of parts) {
+    if (p.matKey !== 'plexus' || !p.shown) continue;
+    bvhOf(p).anyHit(o.x, o.y, o.z, d.x, d.y, d.z, Infinity, (t) => {
+      if (t < best && notClipped(vBar.copy(d).multiplyScalar(t).add(o))) best = t;
+      return false;
+    });
+  }
+  return best;
+}
+
 /** The aspirator is on this vessel, or (null) on none: tear it once it has been there too long. */
 function leanOn(drag, hit, r, now) {
   const was = drag.lean;
@@ -3603,9 +3621,10 @@ function cusaAt(clientX, clientY) {
   if (now - drag.bit < CUSA_EVERY) { if (!drag.lean) showBurrRing(hit && { tIn: hit.t }, r); return; }
   drag.bit = now;
   const far = hit ? hit.t : drag.depth ?? camera.position.distanceTo(controls.target);
-  const vessel = vesselUnder(clientX, clientY, r, far), stopped = !!vessel && (!hit || vessel.t < hit.t);
-  leanOn(drag, stopped ? vessel : null, r, now);
-  showBurrRing(stopped ? { tIn: vessel.t } : hit && { tIn: hit.t }, r);
+  const vessel = vesselUnder(clientX, clientY, r, far), choroid = plexusUnder(clientX, clientY), first = Math.min(vessel ? vessel.t : Infinity, choroid);
+  const stopped = first < (hit ? hit.t : Infinity);
+  leanOn(drag, stopped && first < choroid ? vessel : null, r, now);
+  showBurrRing(stopped ? { tIn: first } : hit && { tIn: hit.t }, r);
   if (stopped || !hit) { drag.last = null; return; }
   const from = drag.at;
   drag.depth = hit.t;
@@ -3615,9 +3634,9 @@ function cusaAt(clientX, clientY) {
     const gap = last.distanceTo(c);
     if (gap < 4 * r) {
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
-        // Drawn quickly over a vessel, it does not take what is under that either.
-        const over = vesselUnder(from[0] + (clientX - from[0]) * k / n, from[1] + (clientY - from[1]) * k / n, r, hit.t);
-        if (over && over.t < hit.t + r) continue;
+        // Drawn quickly over a vessel or the choroid plexus, it does not take what is under that either.
+        const x = from[0] + (clientX - from[0]) * k / n, y = from[1] + (clientY - from[1]) * k / n, over = vesselUnder(x, y, r, hit.t);
+        if ((over && over.t < hit.t + r) || plexusUnder(x, y) < hit.t) continue;
         vCusa.lerpVectors(last, c, k / n);
         takeBrain(drag, vCusa, r, dir);
         touch(drag, vCusa, r, dir);

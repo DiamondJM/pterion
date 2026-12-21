@@ -146,6 +146,8 @@ sides is lifted out, as loose bone is: cut round the anterior temporal lobe, for
 comes away. Two parts that only touch across a fissure do not hold one another (`apart` in
 `src/braingrid.js`): the hemispheres, the frontal and temporal lobes, and the cerebellum and brainstem
 against the lobes. Knife cuts and resected brain are undone, saved and put back with the bone.
+The choroid plexus is not brain: it stays where it is when the brain round it is taken, and it stops
+the aspirator (`plexusUnder` in `src/main.js`).
 
 A vessel stops the aspirator: no brain is taken through it until it has been coagulated. The aspirator
 is gentle on it. Only held on one spot of a vessel does it tear it, after 1 second whatever its width
