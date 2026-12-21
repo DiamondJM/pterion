@@ -65,7 +65,7 @@ html[data-theme='light'] {
   --mono: 'IBM Plex Mono', ui-monospace, "SFMono-Regular", Menlo, Monaco, monospace;
   --radius: 3px;
   --topbar-h: 46px;
-  --sidebar-w: 288px;
+  --sidebar-w: 304px;
   --section-w: 276px;
 }
 
@@ -334,11 +334,14 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
 .pill-toggle.on { background: var(--accent-tint); border-color: var(--accent-border); color: var(--accent); }
 .pill-toggle.on kbd { border-color: var(--accent-border); color: var(--accent); background: transparent; }
 
-.pills { display: flex; gap: 2px; }
+/* A name is never squeezed by its buttons: where both do not fit, the buttons go below it. */
+.row:has(> .pills) { flex-wrap: wrap; row-gap: 2px; }
+.row:has(> .pills) .grow { min-width: max-content; }
+.pills { display: flex; gap: 2px; margin-left: auto; }
 .pill {
   background: var(--surface-muted); border: 1px solid var(--control-border);
-  border-radius: var(--radius); padding: 1px 7px; color: var(--muted);
-  font: 10.5px/17px var(--mono); transition: background 0.1s, color 0.1s, border-color 0.1s;
+  border-radius: var(--radius); padding: 1px 5px; color: var(--muted);
+  font: 10px/17px var(--mono); transition: background 0.1s, color 0.1s, border-color 0.1s;
 }
 .pill:hover { border-color: var(--muted); color: var(--ink); }
 .pill:active { transform: translateY(1px); }
