@@ -213,18 +213,35 @@ async function board() {
     rows.replaceChildren(el('p', 'empty', `No ${whose === 'human' ? 'human' : whose === 'agent' ? 'agent' : ''} runs yet. The first one takes the top of the board.`.replace('  ', ' ')));
     return;
   }
+  const agentBadge = () => {
+    const s = el('span', 'who-avatar agent-face');
+    s.setAttribute('aria-hidden', 'true');
+    s.innerHTML = '<svg viewBox="0 0 16 16"><rect x="3" y="4.5" width="10" height="8" rx="2"/><path d="M8 2v2.5M6 8.5h.01M10 8.5h.01M6.2 10.5h3.6"/></svg>';
+    return s;
+  };
   const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
-    const name = r.player === 'agent'
-      ? [el('strong', '', r.nickname || agentName(r)), el('small', 'who-sub', `${r.nickname ? `${agentName(r)} · ` : ''}agent of ${r.username}`)]
-      : [el('strong', '', r.username), whose === 'both' ? el('small', 'who-sub', 'human') : null];
+    const whoCell = r.player === 'agent'
+      ? el('div', 'who-cell',
+        agentBadge(),
+        el('div', 'who-text',
+          el('strong', '', r.nickname || agentName(r)),
+          el('small', 'who-sub',
+            `${r.nickname ? `${agentName(r)} · ` : ''}agent of `,
+            r.avatar ? account.avatarEl(r.username, r.avatar, 32, 'account-face who-owner-face') : null,
+            r.username)))
+      : el('div', 'who-cell',
+        account.avatarEl(r.username, r.avatar, 64, 'account-face who-avatar'),
+        el('div', 'who-text',
+          el('strong', '', r.username),
+          whose === 'both' ? el('small', 'who-sub', 'human') : null));
     const label = over ? fate(r) : null;
     const scoreTd = el('td', 'num score', r.score.toFixed(1), label ? el('small', 'fate', label) : null);
     if (label) scoreTd.dataset.fate = label;
     const tr = el('tr', `${r.id === mine ? 'mine' : ''} ${over ? 'over' : ''} ${r.film ? 'watchable' : ''}`.trim(),
       el('td', 'num rank-cell', over ? '' : String(k + 1)),
-      el('td', 'who', ...name.filter(Boolean)),
+      el('td', 'who', whoCell),
       scoreTd,
       el('td', 'num', over ? '' : r.health.toFixed(1)),
       el('td', 'num', clock(r.seconds)));
@@ -554,7 +571,12 @@ function accountShown(m) {
   slot.hidden = !account.accounts;
   const as_ = $('#signed-as');
   as_.hidden = !signedUp();
-  if (signedUp()) as_.replaceChildren(el('strong', '', m.username), el('span', 'hint', 'Your account'));
+  if (signedUp()) {
+    as_.replaceChildren(
+      el('span', 'signed-as-user', account.avatarEl(m.username, m.image, 48, 'account-face signed-as-face'), el('strong', '', m.username)),
+      el('span', 'hint', 'Your account'),
+    );
+  }
   syncEnter();
   if (!account.accounts) return;
   if (!m.ready) { slot.replaceChildren(); return; }
@@ -565,8 +587,7 @@ function accountShown(m) {
     slot.replaceChildren(b);
     return;
   }
-  const face = m.image ? Object.assign(el('img', 'account-face'), { src: m.image, alt: '', referrerPolicy: 'no-referrer' })
-    : el('span', 'account-face', (m.username || m.email || '?').trim().charAt(0).toUpperCase());
+  const face = account.avatarEl(m.username || m.email, m.image, 64, 'account-face');
   const a = el('a', 'account-button', face, el('span', 'account-name', m.username || 'Choose a username'));
   a.href = '#compete/me';
   a.title = 'My account';
@@ -611,8 +632,7 @@ function syncLobbyMenu(m) {
     box.replaceChildren(...kids);
     return;
   }
-  const face = m.image ? Object.assign(el('img', 'account-face'), { src: m.image, alt: '', referrerPolicy: 'no-referrer' })
-    : el('span', 'account-face', (m.username || m.email || '?').trim().charAt(0).toUpperCase());
+  const face = account.avatarEl(m.username || m.email, m.image, 64, 'account-face');
   const profile = Object.assign(el('a', 'lobby-drawer-item', 'View profile'), { href: '#compete/me' });
   box.replaceChildren(
     heading,
@@ -622,9 +642,16 @@ function syncLobbyMenu(m) {
     itemBtn('Sign out', async () => { await account.signOut(); location.hash = '#compete'; }),
   );
 }
+let seenAvatar = account.me.image;
 account.onChange(accountShown);
 account.onChange(syncLobbyMenu);
-account.onChange((m) => { if (m.ready && m.signedIn && m.username === null && !m.error) askName(); });
+account.onChange((m) => {
+  if (m.image !== seenAvatar) {
+    seenAvatar = m.image;
+    if (document.body.dataset.screen === 'compete' && !$('#lobby-home').hidden) board();
+  }
+  if (m.ready && m.signedIn && m.username === null && !m.error) askName();
+});
 accountShown(account.me);
 syncLobbyMenu(account.me);
 

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
   id        TEXT PRIMARY KEY,         /* Clerk's user id, as user_2abc... */
   username  TEXT NOT NULL,            /* as shown on the boards, at most 32 characters */
   handle    TEXT NOT NULL UNIQUE,     /* the username without case or accents: no two accounts share one */
+  avatar    TEXT,                     /* Clerk profile image URL (https://img.clerk.com/...), or null */
   at        TEXT NOT NULL,            /* when the username was first chosen, ISO 8601, UTC */
   agent_key TEXT                      /* no longer used: agent_keys has taken its place */
 );
@@ -60,4 +61,7 @@ CREATE INDEX IF NOT EXISTS recent_who ON recent (who, at);
    the two statements above that make agent_keys and agent_keys_account, and then, to keep the
    keys already made working:
      INSERT OR IGNORE INTO agent_keys (hash, account, label, at)
-       SELECT agent_key, id, 'Made before keys were per browser', at FROM users WHERE agent_key IS NOT NULL; */
+       SELECT agent_key, id, 'Made before keys were per browser', at FROM users WHERE agent_key IS NOT NULL;
+
+   One made before profile pictures needs:
+     ALTER TABLE users ADD COLUMN avatar TEXT; */

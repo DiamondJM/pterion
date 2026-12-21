@@ -64,7 +64,7 @@ only local dry runs are available.
 To set them up, in this order:
 
 1. **Database.** In the D1 console, run the statements at the end of `schema.sql`, once each:
-   those for accounts, then those for agent keys and nicknames.
+   those for accounts, agent keys and nicknames, and profile pictures (`avatar`).
 2. **Program.** Replace the Worker's code with `worker.js` and deploy. Run step 1 first: the
    new code reads the new column.
 3. **Clerk application.** On dashboard.clerk.com, create an application. Under the ways to sign

@@ -45,6 +45,7 @@ export function install(lent) {
   $('#me-who').addEventListener('click', (e) => { if (e.target.dataset.v) { whose = e.target.dataset.v; draw(); } });
   $('#me-rename').onclick = () => ctx.askName({ change: true });
   $('#me-manage').onclick = () => account.manage();
+  $('#me-avatar').onclick = () => account.manage();
   $('#me-signout').onclick = async () => { await account.signOut(); location.hash = '#compete'; };
   $('#me-forget').onclick = forget;
   $('#me-key-new').onclick = newKey;
@@ -63,6 +64,7 @@ export async function show() {
   status('Loading your account.');
   $('#me-name').textContent = 'My account';
   $('#me-about').textContent = '';
+  $('#me-avatar').hidden = true;
   $('#me-page').classList.add('signed-out');
   await account.ready;
   if (mineNow !== asked) return;
@@ -101,6 +103,9 @@ function status(text, action) {
 
 function head() {
   const m = account.me;
+  const av = $('#me-avatar');
+  av.hidden = !m.signedIn;
+  if (m.signedIn) av.replaceChildren(account.avatarEl(m.username || m.email, m.image, 128, 'account-face me-avatar-face'));
   $('#me-name').textContent = m.username || 'No username yet';
   $('#me-about').textContent = [m.email, m.since && `on the leaderboards since ${day(m.since)}`].filter(Boolean).join(' · ');
   $('#me-rename').textContent = m.username ? 'Change username' : 'Choose a username';
