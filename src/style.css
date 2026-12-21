@@ -717,14 +717,24 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
   .topbar-mod-slider input[type=range] { width: 72px; }
 }
 
+@media (max-width: 1040px) {
+  .topbar-toggle .topbar-label, .topbar-link, .theme-option span { display: none; }
+  .app-topbar .topbar-toggle { width: 30px; height: 30px; padding: 0; justify-content: center; }
+  .app-topbar .theme-switch { padding: 0; border: 0; background: transparent; height: 30px; }
+  .app-topbar .theme-option[aria-pressed='true'] { display: none; }
+  .app-topbar .theme-option[aria-pressed='false'] {
+    width: 30px; height: 30px; padding: 0; justify-content: center;
+    background: var(--control-bg); border: 1px solid var(--control-border);
+    border-radius: var(--radius); color: var(--ink-secondary);
+  }
+}
+
 @media (max-width: 960px) {
   #sidebar { position: fixed; width: min(86vw, 316px); z-index: 40; box-shadow: var(--shadow-drawer); }
   #app:not(.no-sidebar) #sidebar-backdrop { display: block; }
   #app:not(.no-sidebar) #info,
   #app:not(.no-sidebar) #orient,
   #app:not(.no-sidebar) .tool-guide { left: 22px; }
-  .theme-option span { display: none; }
-  .theme-option { padding: 0 6px; }
 }
 
 @media (max-width: 900px) {
@@ -750,8 +760,6 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
 @media (max-width: 860px) {
   .app-topbar { padding: 0 8px; gap: 6px; }
   .app-topbar .topbar-center { padding-left: 8px; margin-left: 2px; gap: 6px; }
-  .topbar-toggle .topbar-label { display: none; }
-  .topbar-toggle { padding: 0 7px; }
   .app-topbar #tool button { padding: 0 9px; font-size: 10.5px; }
   .tool-guide-content { display: block; }
   .tool-guide-content > div { max-width: none; }
@@ -764,7 +772,6 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
 @media (max-width: 760px) {
   .topbar-brand { padding: 2px; gap: 6px; }
   .topbar-wordmark { display: none; }
-  .topbar-link { padding: 0 7px; font-size: 10.5px; }
   .topbar-tool-mod { padding-left: 7px; margin-left: 0; }
   .topbar-mod-slider { padding: 0 7px; gap: 6px; }
   .topbar-mod-slider input[type=range] { width: 58px; }
@@ -792,18 +799,10 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
 }
 
 @media (max-width: 640px) {
-  .topbar-link { display: none; }
   .app-topbar { padding: 0 7px; gap: 5px; }
   .app-topbar .topbar-left, .app-topbar .topbar-right { gap: 4px; }
   .app-topbar .topbar-brand { padding: 0; }
-  .app-topbar .icon-btn, .app-topbar .topbar-toggle { width: 30px; height: 30px; padding: 0; justify-content: center; }
-  .app-topbar .theme-switch { padding: 0; border: 0; background: transparent; height: 30px; }
-  .app-topbar .theme-option[aria-pressed='true'] { display: none; }
-  .app-topbar .theme-option[aria-pressed='false'] {
-    width: 30px; height: 30px; padding: 0; justify-content: center;
-    background: var(--control-bg); border: 1px solid var(--control-border);
-    border-radius: var(--radius); color: var(--ink-secondary);
-  }
+  .app-topbar .icon-btn { width: 30px; height: 30px; padding: 0; justify-content: center; }
   .app-topbar .topbar-center { border-left: 0; padding-left: 0; margin-left: 0; gap: 5px; }
   #topbar .topbar-tool-mod { border-left: 0; padding-left: 0; }
   #topbar .topbar-mod-slider input[type=range] { width: 64px; }

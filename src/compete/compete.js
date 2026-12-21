@@ -60,6 +60,7 @@ function el(tag, cls, ...kids) {
 const RUNNING = '#compete/run';
 let lent = false; // the head has been used for a run or a replay, so training needs a fresh page
 function route() {
+  setLobbyMenu(false);
   const hash = location.hash;
   if (active() && hash !== RUNNING) {
     // Back, or a swipe on the trackpad: not a reason to lose a run. Leave does that.
@@ -569,9 +570,58 @@ function accountShown(m) {
   slot.replaceChildren(a);
   if (m.error) a.title = m.error;
 }
+
+function setLobbyMenu(open) {
+  const drawer = $('#lobby-drawer'), backdrop = $('#lobby-backdrop'), btn = $('#lobby-menu-toggle');
+  if (!drawer) return;
+  drawer.classList.toggle('open', open);
+  drawer.setAttribute('aria-hidden', String(!open));
+  drawer.inert = !open;
+  if (backdrop) backdrop.hidden = !open;
+  if (btn) btn.setAttribute('aria-expanded', String(open));
+}
+$('#lobby-menu-toggle')?.addEventListener('click', () => setLobbyMenu(!$('#lobby-drawer')?.classList.contains('open')));
+$('#lobby-drawer-close')?.addEventListener('click', () => setLobbyMenu(false));
+$('#lobby-backdrop')?.addEventListener('click', () => setLobbyMenu(false));
+$('#lobby-drawer')?.addEventListener('click', (e) => { if (e.target.closest('a.lobby-drawer-item')) setLobbyMenu(false); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#lobby-drawer')?.classList.contains('open')) setLobbyMenu(false); });
+
+function syncLobbyMenu(m) {
+  const box = $('#lobby-menu-account');
+  if (!box) return;
+  box.hidden = !account.accounts;
+  if (!account.accounts) return;
+  const heading = el('p', 'eyebrow', 'ACCOUNT');
+  const itemBtn = (label, onClick, disabled = false) => {
+    const b = el('button', 'lobby-drawer-item', label);
+    b.type = 'button';
+    b.disabled = disabled;
+    b.onclick = () => { setLobbyMenu(false); onClick(); };
+    return b;
+  };
+  if (!m.signedIn) {
+    const disabled = !m.ready || !!m.error;
+    const kids = [heading, itemBtn('Sign in', () => account.signIn(), disabled)];
+    if (m.error) kids.push(el('p', 'lobby-drawer-note', m.error));
+    box.replaceChildren(...kids);
+    return;
+  }
+  const face = m.image ? Object.assign(el('img', 'account-face'), { src: m.image, alt: '', referrerPolicy: 'no-referrer' })
+    : el('span', 'account-face', (m.username || m.email || '?').trim().charAt(0).toUpperCase());
+  const profile = Object.assign(el('a', 'lobby-drawer-item', 'View profile'), { href: '#compete/me' });
+  box.replaceChildren(
+    heading,
+    el('div', 'lobby-drawer-user', face, el('span', '', m.username || 'No username yet')),
+    profile,
+    itemBtn(m.username ? 'Change username' : 'Choose username', () => askName({ change: true })),
+    itemBtn('Sign out', async () => { await account.signOut(); location.hash = '#compete'; }),
+  );
+}
 account.onChange(accountShown);
+account.onChange(syncLobbyMenu);
 account.onChange((m) => { if (m.ready && m.signedIn && m.username === null && !m.error) askName(); });
 accountShown(account.me);
+syncLobbyMenu(account.me);
 
 // Choosing a username: right after signing up, and from My Account.
 const nameDialog = $('#name-dialog');
