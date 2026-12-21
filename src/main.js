@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { VOXEL, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms } from './carve.js';
+import { VOXEL, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole, injectPia } from './carve.js';
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
@@ -127,6 +127,7 @@ let carve = null; // bone removed by the craniotome and burr (see carve.js)
 let torn = null;  // dura opened by the burr or the dural knife, on the same grid
 let coag = null; // vessels the bipolar has closed (bipolar.js)
 let resect = null; // brain taken with the aspirator or the burr, on the same grid
+let pial = null; // pia that has been opened, on the same grid
 let brainGrid = null; // where the brain is, cell by cell (see braingrid.js)
 let grid = null;  // where the bone is, cell by cell (see bonegrid.js)
 let boneKey = ''; // the bones the grid was last built for
@@ -186,13 +187,16 @@ const mats = {
 // ventricles are light blue casts of fluid, and a cut through one opens into it, onto the brain
 // that walls it (tools/build_brain.py makes those walls meet the ventricle).
 const TISSUE = {
-  white: { color: 0xefe5d4, rough: 0.55, cut: 0xe2d8c6, order: -8 },
-  grey: { color: 0xd9a99a, rough: 0.5, cut: 0xa9786e, order: -7 },
+  white: { color: 0xefe5d4, rough: 0.55, cut: 0xe2d8c6, order: -9 },
+  grey: { color: 0xd9a99a, rough: 0.5, cut: 0xa9786e, order: -8 },
   // The hippocampus and amygdala: pale in the fresh brain, a shade lighter than the cortex.
-  limbic: { color: 0xe6c0b3, rough: 0.5, cut: 0xc69c90, order: -6 },
-  nucleus: { color: 0xb5857f, rough: 0.55, cut: 0x7d5556, order: -5 },
-  csf: { color: 0x4aa8dc, rough: 0.25, cut: 0x1c5670, order: -4, hollow: true, glass: 0.45 },
-  plexus: { color: 0xcf5f6a, rough: 0.5, cut: 0xc9505c, order: -3 },
+  limbic: { color: 0xe6c0b3, rough: 0.5, cut: 0xc69c90, order: -7 },
+  nucleus: { color: 0xb5857f, rough: 0.55, cut: 0x7d5556, order: -6 },
+  csf: { color: 0x4aa8dc, rough: 0.25, cut: 0x1c5670, order: -5, hollow: true, glass: 0.45 },
+  plexus: { color: 0xcf5f6a, rough: 0.5, cut: 0xc9505c, order: -4 },
+  // The pia is not a layer of its own to look at: from outside it is the surface of the cortex (injectResect). This
+  // is its underside, seen where the brain on it has been taken.
+  pia: { color: 0xd07a72, rough: 0.38, cut: 0xd07a72, order: -3, hollow: true },
   dura: { color: 0xb7b4c4, rough: 0.7, cut: 0x6c6790, order: -2 },
   nerve: { color: 0xf0cf4a, rough: 0.45, cut: 0xf5d23c, order: -1 },
   // The fluid spaces of the inner ear, hollowed out of the temporal bone (tools/labyrinth.py).
@@ -311,6 +315,9 @@ for (const key of ['bone', 'tooth']) {
 }
 for (const m of Object.values(mats.dura)) m.onBeforeCompile = duraShader;
 for (const key of RESECTABLE) for (const m of Object.values(mats[key])) m.onBeforeCompile = resectShader;
+for (const m of Object.values(mats.pia)) {
+  m.onBeforeCompile = function piaShader(shader) { injectPia(shader); injectMask(shader, this.userData.maskId || 0); };
+}
 // Shadows have to respect removed bone too, or a craniotomy would let no light in. The same for dura.
 const duraDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 duraDepthMat.onBeforeCompile = (shader) => injectTorn(shader);
@@ -688,6 +695,7 @@ async function fetchBuffer(url, size, onProgress) {
   return out.buffer;
 }
 
+const partById = new Map();
 function addPart(meta, id, name, positions, indices, tint = null) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -704,11 +712,17 @@ function addPart(meta, id, name, positions, indices, tint = null) {
     : meta.kind;
   const capKey = capKeyOf[matKey];
   if (matKey === 'bone') computeCavity(geometry);
+  let skin = null;
+  if (tint && (meta.kind === 'pia' || meta.kind === 'brain')) { // which face looks at brain; where the brain has pia on it
+    geometry.setAttribute(meta.kind === 'pia' ? 'inner' : 'pia', new THREE.BufferAttribute(tint, 1, true));
+    if (meta.kind === 'brain') skin = tint;
+    tint = null;
+  }
   if (matKey === 'dura') geometry.setAttribute('band', new THREE.BufferAttribute(new Uint8Array(2 * positions.length / 3), 2, true));
   const mesh = new THREE.Mesh(geometry, mats[matKey].base);
   // Draw outer shells before interior anatomy so hardware Early-Z skips occluded brain/vessels.
   mesh.renderOrder = capKey === 'bone' ? 8 : meta.kind === 'dura' ? 9 : 10;
-  mesh.castShadow = !TISSUE[matKey]?.glass;
+  mesh.castShadow = !TISSUE[matKey]?.glass && meta.kind !== 'pia';
   mesh.receiveShadow = true;
   const stencil = [caps[capKey].back, caps[capKey].front].map((m) => {
     const s = new THREE.Mesh(geometry, m);
@@ -738,13 +752,14 @@ function addPart(meta, id, name, positions, indices, tint = null) {
     id, name, kind: meta.kind, group: meta.group, matKey, capKey, mesh, stencil, carveMeshes,
     solid, vessel: meta.kind === 'artery' || meta.kind === 'vein',
     size: SIZED_KINDS.includes(meta.kind) ? meta.kind + (meta.major ? 'Large' : meta.zone === 'skull' ? 'Small' : 'Extra') : null,
-    large: !!meta.major, zone: meta.zone || null, gone: false, tint,
+    large: !!meta.major, zone: meta.zone || null, gone: false, tint, skin,
     on: false, shown: false, row: null,
   };
   part.on = startsOn(part);
   mesh.userData.part = part;
   scene.add(mesh);
   parts.push(part);
+  partById.set(id, part);
 }
 
 // Arteries, veins and nerves are large, or small inside the skull, or small outside it (the orbit is
@@ -790,6 +805,7 @@ async function load() {
   carve = new CarveVolume(skull);
   torn = new CarveVolume(skull, { uniforms: Object.values(tornUniforms), solid: false });
   resect = new CarveVolume(skull, { uniforms: Object.values(resectUniforms), solid: false });
+  pial = new CarveVolume(skull, { uniforms: Object.values(pialUniforms), solid: false });
   grid = new BoneGrid(carve);
   brainGrid = new BrainGrid(resect, parts.filter((p) => p.kind === 'brain'));
   brainWallUniforms.uBrainTex.value = brainGrid.texture;
@@ -809,6 +825,7 @@ async function load() {
 
 const LAYER_OF = { bone: 'bone', artery: 'vessels', vein: 'vessels', brain: 'brain', ventricle: 'ventricles', dura: 'dura', nerve: 'nerves' };
 function layerOn(p) {
+  if (p.kind === 'pia') return state.layers.brain && !state.compete; // not a structure a run is scored on
   return state.layers[LAYER_OF[p.kind]];
 }
 
@@ -864,13 +881,11 @@ function syncClipCulling() {
 
 function refreshVisibility() {
   pickables.length = 0;
-  for (const p of parts) {
-    const v = p.on && layerOn(p) && !p.gone;
-    p.shown = v;
-    if (v) pickables.push(p.mesh);
-  }
+  for (const p of parts) p.shown = (p.on || p.kind === 'pia') && layerOn(p) && !p.gone;
+  for (const p of parts) if (p.shown && p.kind !== 'pia') pickables.push(p.mesh); // the pia is known to the tools alone
+  pialWhole.value = state.compete ? 0 : 1;
   syncClipCulling();
-  barriers = parts.filter((p) => p.shown && p.solid && p.capKey !== 'bone');
+  barriers = parts.filter((p) => p.shown && p.solid && p.capKey !== 'bone' && p.kind !== 'pia');
   barrierShown = barriers.some((p) => p.kind === 'dura' || p.kind === 'brain');
   syncGrid();
   syncResect();
@@ -901,7 +916,7 @@ function syncGrid() {
 /** Note in the log which structures have just been shown or hidden. */
 let shownBefore = null;
 function logVisibility() {
-  const now = new Set(parts.filter((p) => p.shown));
+  const now = new Set(parts.filter((p) => p.shown && p.kind !== 'pia'));
   if (loaded && shownBefore) {
     const shown = [...now].filter((p) => !shownBefore.has(p)).map((p) => p.name);
     const hidden = [...shownBefore].filter((p) => !now.has(p)).map((p) => p.name);
@@ -1003,7 +1018,7 @@ function removeParts(list) {
 // Bone cuts are kept in the browser (IndexedDB) so they are still there after a reload. Only
 // the cuts are kept: not the undo history, the view, or which structures are shown.
 // (the database keeps the app's first name, so cuts saved before the rename are still found)
-const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts', TORN_KEY = 'dura', RESECT_KEY = 'brain', KNIFE_KEY = 'knife', COAG_KEY = 'vessels';
+const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts', TORN_KEY = 'dura', RESECT_KEY = 'brain', PIAL_KEY = 'pia', KNIFE_KEY = 'knife', COAG_KEY = 'vessels';
 function cutsStore(mode) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(CUTS_DB, 1);
@@ -1024,7 +1039,7 @@ function saveCuts() {
   cutsTimer = setTimeout(async () => {
     if (state.compete) return; // a run began in the meantime and cleared them
     try {
-      const snaps = [[CUTS_KEY, carve.snapshot()], [TORN_KEY, torn.snapshot()], [RESECT_KEY, resect.snapshot()],
+      const snaps = [[CUTS_KEY, carve.snapshot()], [TORN_KEY, torn.snapshot()], [RESECT_KEY, resect.snapshot()], [PIAL_KEY, pial.snapshot()],
         [KNIFE_KEY, knifeLines.length ? knifeLines.map(({ pts, n }) => ({ pts, n })) : null], [COAG_KEY, coag.active ? coag.marks : null]];
       const store = await cutsStore('readwrite');
       for (const [key, snap] of snaps) if (snap) store.put(snap, key); else store.delete(key);
@@ -1039,10 +1054,12 @@ async function loadCuts() {
       get.onsuccess = () => resolve(get.result);
       get.onerror = () => reject(get.error);
     });
-    const [cuts, holes, taken, knife, closed] = await Promise.all([CUTS_KEY, TORN_KEY, RESECT_KEY, KNIFE_KEY, COAG_KEY].map(read));
+    const [cuts, holes, taken, opened, knife, closed] = await Promise.all([CUTS_KEY, TORN_KEY, RESECT_KEY, PIAL_KEY, KNIFE_KEY, COAG_KEY].map(read));
     if (cuts) carve.restore(renderer, cuts);
     if (holes) torn.restore(renderer, holes);
     if (taken) resect.restore(renderer, taken);
+    // Brain saved before the pia had a volume of its own took the pia with it.
+    if (opened || taken) pial.restore(renderer, opened || taken);
     if (Array.isArray(knife)) knifeLines = knife.filter((l) => Array.isArray(l.pts) && Array.isArray(l.n));
     // Open the flaps again from the saved cuts: it only ever adds to the holes, and it fills in
     // anything a flap saved by an earlier version of knifeReflect left behind.
@@ -1063,6 +1080,7 @@ function undoRemove() {
     if (last.carve) carve.undo(renderer, last.carve);
     if (last.torn) torn.undo(renderer, last.torn);
     if (last.resect) resect.undo(renderer, last.resect);
+    if (last.pial) pial.undo(renderer, last.pial);
     if (last.closed) coag.reopen(last.closed.marks, last.closed.ids);
     if (last.knife) knifeLines = knifeLines.filter((l) => !last.knife.includes(l));
     if (last.event) last.event.undone = true;
@@ -1080,7 +1098,7 @@ function restoreAll() {
   for (const p of parts) p.on = startsOn(p);
   state.undo.length = 0;
   $('#btn-undo').disabled = true;
-  if (carve) { carve.clear(renderer); torn.clear(renderer); resect.clear(renderer); coag.clear(); knifeLines = []; syncCarve(); saveCuts(); bonePutBack('all'); }
+  if (carve) { carve.clear(renderer); torn.clear(renderer); resect.clear(renderer); pial.clear(renderer); coag.clear(); knifeLines = []; syncCarve(); saveCuts(); bonePutBack('all'); }
   refreshVisibility();
   syncIsolateUI();
 }
@@ -1091,6 +1109,7 @@ function restoreBone() {
   carve.clear(renderer);
   torn.clear(renderer);
   resect.clear(renderer);
+  pial.clear(renderer);
   coag.clear();
   knifeLines = [];
   state.undo = state.undo.filter(Array.isArray);
@@ -1147,7 +1166,7 @@ function syncCarve() {
   }
   carveClear.visible = show;
   if (state.section.on) syncClipCulling();
-  $('#carve-reset').disabled = !carve.active && !torn.active && !resect.active && !coag.active;
+  $('#carve-reset').disabled = !carve.active && !torn.active && !resect.active && !pial.active && !coag.active;
   syncResect();
   hlDirty = true;
   invalidateShadows();
@@ -1283,7 +1302,7 @@ function pickAt(clientX, clientY, hit) {
         if (clipped && clipPlane.distanceToPoint(vPick) < 0) return false;
         if (checkCarve && carve.removedAt(vPick)) return false;
         if (checkTorn && torn.removedAt(vPick)) return false;
-        if (checkResect && resect.removedAt(vPick)) return false;
+        if (checkResect && resect.removedAt(vPick) && !skinAt(part, tri, vPick)) return false;
       }
       limit = t;
       if (isGhostBone) { bestBoneDist = t; bestBone = part; }
@@ -1303,6 +1322,11 @@ function pickAt(clientX, clientY, hit) {
         ? brainGrid.partAt(x + y * v.nx + z * v.nx * v.ny) : null;
       if (owner && owner.mesh.visible) { bestPart = owner; bestDist = wall.t; }
     }
+  }
+  // The red underside of the pia belongs to the gyrus that was taken from it.
+  if (resect && resect.active) {
+    const film = piaRun(bestDist, true);
+    if (film && film.on) { bestPart = film.on; bestDist = film.t; }
   }
   if (hit) hit.t = bestPart ? bestDist : bestBone ? bestBoneDist : Infinity;
   return bestPart || bestBone;
@@ -1382,7 +1406,7 @@ function buildTree() {
   let lastKind = null;
   for (const g of groups) {
     const members = parts.filter((p) => p.group === g).sort((a, b) => a.name.localeCompare(b.name));
-    if (!members.length) continue;
+    if (!members.length || members[0].kind === 'pia') continue;
     if (members[0].kind !== lastKind) {
       lastKind = members[0].kind;
       const h = document.createElement('div');
@@ -2307,7 +2331,7 @@ function syncToolUI() {
       : state.tool === 'aspirator'
         ? {
           title: 'Ultrasonic aspirator',
-          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second it tears it, which counts as harm. Choroid plexus stops it too, and is not taken. Brain cut free all round comes away by itself.',
+          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second it tears it, which counts as harm. It goes straight through the pia from the surface, but from within, where the pia shows red, it stops there, so a gyrus can be emptied and its pia left; held on one spot for half a second, it goes through. Choroid plexus stops it too, and is not taken. Brain cut free all round comes away by itself.',
           controls: ['Drag on brain to aspirate', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
         }
         : state.tool === 'bipolar'
@@ -2422,6 +2446,7 @@ stage.addEventListener('pointerdown', (e) => {
       bipolarAt(e.clientX, e.clientY);
     } else {
       resect.begin();
+      pial.begin();
       cusaAt(e.clientX, e.clientY);
       toolDrag.timer = setInterval(() => {
         if (performance.now() - toolDrag.moved > 70) cusaAt(pointer.x, pointer.y);
@@ -2452,6 +2477,7 @@ stage.addEventListener('pointerdown', (e) => {
     carve.begin();
     torn.begin();
     resect.begin();
+    pial.begin();
     toolDrag.cutting = true;
     burrAt(e.clientX, e.clientY);
     // Holding still keeps grinding: each tick takes the newly exposed surface down further.
@@ -2566,9 +2592,9 @@ function finishStroke(drag) {
   duraGives(drag, true);
   const freed = liftLoose();
   drag.brainFreed = drag.tookBrain ? liftLooseBrain() : 0;
-  const op = carve.end(), holes = torn.end(), taken = resect.end();
+  const op = carve.end(), holes = torn.end(), taken = resect.end(), film = pial.end();
   drag.brainOp = taken;
-  pushCarveUndo(op, logStroke(drag, op, freed), holes, taken, null, drag.divided);
+  pushCarveUndo(op, logStroke(drag, op, freed), holes, taken, null, drag.divided, film);
   syncCarve();
   if (hooks.stroke) hooks.stroke(op, holes, taken, drag.severed?.marks);
   return freed;
@@ -2605,6 +2631,7 @@ function beginCompete(show = []) {
   carve.clear(renderer);
   torn.clear(renderer);
   resect.clear(renderer);
+  pial.clear(renderer);
   coag.clear();
   knifeLines = [];
   syncCarve();
@@ -2706,16 +2733,18 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
   };
 }
 
-function pushCarveUndo(op, event = null, holes = null, taken = null, knife = null, closed = null) {
-  if ((!op && !holes && !taken && !knife && !closed) || state.compete) return; // bone taken in a run stays taken
-  state.undo.push({ carve: op, torn: holes, resect: taken, knife, closed, event });
+function pushCarveUndo(op, event = null, holes = null, taken = null, knife = null, closed = null, film = null) {
+  if ((!op && !holes && !taken && !film && !knife && !closed) || state.compete) return; // bone taken in a run stays taken
+  state.undo.push({ carve: op, torn: holes, resect: taken, pial: film, knife, closed, event });
   $('#btn-undo').disabled = false;
   saveCuts();
 }
 
 // ---- what a stroke did, for the log (see log.js)
 
+// The pia is a film on the brain: whatever meets it meets the brain, so it is not counted on its own.
 let softParts = null;
+const isSoft = (p) => p.kind !== 'bone' && p.kind !== 'pia';
 const bvhOf = (p) => p.bvh || (p.bvh = new MeshBVH(p.mesh.geometry.attributes.position.array, p.mesh.geometry.index.array));
 
 // The dura is in the way of what lies under it. Taking the last of the bone off it does it no
@@ -2861,7 +2890,7 @@ function vesselsWent(some) {
  * through there and then; the aspirator slides past vessels (see leanOn).
  */
 function touch(drag, c, r, dir, footplate = false) {
-  if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  if (!softParts) softParts = parts.filter(isSoft);
   const dura = duraHere();
   // A ball that has sunk past the dura before it gave way has not got at what is below it yet. And
   // where the dura lies hard against the bone, or in it, the footplate is outside it all the same.
@@ -3461,7 +3490,7 @@ function brainTarget(clientX, clientY) {
   if (!hit) return null;
   const bone = state.layers.bone ? boneRun() : null;
   if (bone && bone.tIn < hit.t - 0.3) return null;           // bone in front
-  if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  if (!softParts) softParts = parts.filter(isSoft);
   if (crosses(duraHere(), hit.t - 0.2)) return null;          // dura that has not been opened
   return { t: hit.t, point: hit.point };
 }
@@ -3472,7 +3501,7 @@ function brainTarget(clientX, clientY) {
  * to the brain nearest by is open too.
  */
 function brainOpenTo(c, r, dir) {
-  if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  if (!softParts) softParts = parts.filter(isSoft);
   const dura = duraHere();
   if (covered(dura, vPole.copy(dir).multiplyScalar(-r).add(c), c.x, c.y, c.z)) return false;
   const v = resect, x = Math.floor((c.x - v.min.x) / VOXEL), y = Math.floor((c.y - v.min.y) / VOXEL), z = Math.floor((c.z - v.min.z) / VOXEL);
@@ -3492,8 +3521,11 @@ function brainOpenTo(c, r, dir) {
 function takeBrain(drag, c, r, dir) {
   if (!brainOpenTo(c, r, dir)) return false;
   // Cut whatever the ball is in, even a bite thinner than a cell: the volume ramps across its cells.
-  const counts = brainGrid.inBall(c, r);
-  resect.sphere(renderer, c, r);
+  // The aspirator leaves what is on the other side of pia that is whole.
+  const barred = drag.tool === 'aspirator' ? piaBars(c, r, dir) : null;
+  const counts = brainGrid.inBall(c, r, barred);
+  resect.sphere(renderer, c, r, barred);
+  if (!state.compete && (drag.tool === 'burr' || !piaParts().length)) pial.sphere(renderer, c, r);
   drag.tookBrain = true;
   if (drag.tool === 'aspirator') {
     // Brain is what it is for; only the brainstem is noted.
@@ -3537,24 +3569,27 @@ function liftLooseBrain() {
   let freed = 0;
   for (const piece of brainGrid.freePieces(resect.op)) {
     resect.removeCells(renderer, piece.cells, piece.box);
+    if (!state.compete) pial.removeCells(renderer, piece.cells, piece.box); // what comes away in a piece takes its pia with it
     freed += piece.volume;
   }
   return freed;
 }
 
 const vCusa = new THREE.Vector3();
+/** Whether t is out of an aspirator's reach: like the burr it stays at the depth it is working at, and does not drop through into a hole. */
+function beyond(drag, clientX, clientY, t) {
+  if (!drag || drag.depth === null) return false;
+  const slid = Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) * mmPerPixel(drag.depth);
+  return t > drag.depth + Math.max(state.cusaRadius, 2) + 2.5 * slid;
+}
 /** Where the aspirator would work with the cursor here: { t, c } or null. */
 function cusaTarget(clientX, clientY, drag) {
   const r = state.cusaRadius;
   const hit = brainTarget(clientX, clientY);
   if (!hit) return null;
-  if (drag && drag.depth !== null) {
-    // Like the burr it stays at the depth it is working at, and does not drop through into a hole.
-    const slid = Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) * mmPerPixel(drag.depth);
-    if (hit.t > drag.depth + Math.max(r, 2) + 2.5 * slid) return null;
-  }
+  if (beyond(drag, clientX, clientY, hit.t)) return null;
   const dir = raycaster.ray.direction.clone();
-  return { t: hit.t, dir, c: dir.clone().multiplyScalar(hit.t + CUSA_BITE - r).add(raycaster.ray.origin) };
+  return { t: hit.t, p: hit.point, dir, c: dir.clone().multiplyScalar(hit.t + CUSA_BITE - r).add(raycaster.ray.origin) };
 }
 
 // A vessel stops the aspirator: nothing is taken through it until it has been coagulated. The aspirator is gentle
@@ -3614,30 +3649,189 @@ function leanOn(drag, hit, r, now) {
   if (hooks.contact) hooks.contact(drag);
 }
 
+// The pia stops the aspirator too, but only from within, on the side that looks at brain (drawn red): a gyrus can be
+// emptied and its pia left standing, with the vessels and the next gyrus behind it. Held on one spot of it for half
+// a second, the aspirator goes through, as wide as its tip. From the surface it goes through at once.
+const PIA_MS = 500;    // held on the pia from within until it opens
+const PIA_SNUG = 0.6;  // mm the thinned film may lie under the untouched surface of the brain
+
+const piaParts = () => parts.filter((p) => p.kind === 'pia' && p.shown);
+
+/** Whether a ray along (dx, dy, dz) meets this triangle of the pia from within: on a face that looks at brain, from its front. */
+function fromWithin(part, tri, dx, dy, dz) {
+  const g = part.mesh.geometry, inner = g.attributes.inner.array, idx = g.index.array;
+  if (!(inner[idx[3 * tri]] && inner[idx[3 * tri + 1]] && inner[idx[3 * tri + 2]])) return false;
+  const n = triNormalOf(part.mesh, tri);
+  return n.x * dx + n.y * dy + n.z * dz < 0;
+}
+
+/** The part of the brain a point is in, whether it is still there or not, or null. */
+function brainPartAt(px, py, pz) {
+  const v = resect, x = Math.floor((px - v.min.x) / VOXEL), y = Math.floor((py - v.min.y) / VOXEL), z = Math.floor((pz - v.min.z) / VOXEL);
+  if (x < 1 || y < 1 || z < 1 || x > v.nx - 2 || y > v.ny - 2 || z > v.nz - 2) return null;
+  return brainGrid.partAt(x + y * v.nx + z * v.nx * v.ny);
+}
+/** A gyrus of a hemisphere: where two of them meet there is pia (tools/build_pia.py). */
+const isGyrus = (p) => !!p && p.matKey === 'grey' && !!p.skin && /lobe/.test(p.group);
+
+/** The part of the brain that a face of the pia, met at q, holds to. Null if there is none. */
+function piaOn(part, tri, q) {
+  const g = part.mesh.geometry, n = triNormalOf(part.mesh, tri);
+  const k = g.attributes.inner.array[g.index.array[3 * tri]] ? 0.6 : -0.6 - 0.35; // from its other side, through it
+  return brainPartAt(q.x + k * n.x, q.y + k * n.y, q.z + k * n.z);
+}
+
+/** Whether a point on this triangle of the brain, whose brain has been taken, is still there as pia (injectResect draws it so). */
+function skinAt(part, tri, q) {
+  if (!part.skin || state.compete || pial.removedAt(q)) return false;
+  const idx = part.mesh.geometry.index.array, s = part.skin;
+  return s[idx[3 * tri]] + s[idx[3 * tri + 1]] + s[idx[3 * tri + 2]] > 3 * 191;
+}
+
+/** The first pia still whole along the raycaster's ray, nearer than tMax: { part, t, point, within, on } or null. `on`: see piaOn. Pia on a gyrus that is hidden is passed over. `bared`: only where brain on one side of it is gone. */
+function piaRun(tMax, bared = false) {
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  let best = null, limit = tMax;
+  for (const part of parts) {
+    if (part.kind !== 'pia' || !part.mesh.visible || sphereNearDist(part) < 0) continue;
+    bvhOf(part).anyHit(o.x, o.y, o.z, d.x, d.y, d.z, limit, (t, tri) => {
+      if (t >= limit) return false;
+      const q = vPick.copy(d).multiplyScalar(t).add(o);
+      if (!notClipped(q) || pial.removedAt(q)) return false;
+      const on = piaOn(part, tri, q);
+      if (on && !on.shown) return false;
+      if (bared) {
+        const n = triNormalOf(part.mesh, tri), { x, y, z } = q;
+        if (!(resect.sample(x + 0.6 * n.x, y + 0.6 * n.y, z + 0.6 * n.z) > 0.5 || resect.sample(x - 0.6 * n.x, y - 0.6 * n.y, z - 0.6 * n.z) > 0.5)) return false;
+      }
+      limit = t;
+      best = { part, t, tri, on };
+      return false;
+    });
+  }
+  if (best) {
+    best.point = new THREE.Vector3().copy(d).multiplyScalar(best.t).add(o);
+    best.within = fromWithin(best.part, best.tri, d.x, d.y, d.z);
+  }
+  return best;
+}
+
+/** The pia the aspirator is on with the cursor here, given the brain it would work on (cusaTarget): as piaRun, or null. */
+function piaTarget(clientX, clientY, brain, drag) {
+  if (!piaParts().length) return null;
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  // On the brain's own surface the film counts though it lies a hair deeper; in a cavity, what is left before it goes first.
+  const whole = brain && !(resect.active && resect.sample(brain.p.x, brain.p.y, brain.p.z) > 0.1);
+  const hit = piaRun(brain ? brain.t + (whole ? PIA_SNUG : 0) : Infinity);
+  if (!hit || beyond(drag, clientX, clientY, hit.t)) return null;
+  if (!brain) {
+    const bone = state.layers.bone ? boneRun() : null;
+    if (bone && bone.tIn < hit.t - 0.3) return null;
+    if (crosses(duraHere(), hit.t - 0.2)) return null;
+  }
+  return hit;
+}
+
+/** For a ball of the aspirator at c: whether a point is behind whole pia that the tip would meet from within. Null if there is none near. */
+function piaBars(c, r, dir) {
+  const near = piaParts().filter((p) => p.mesh.geometry.boundingSphere.distanceToPoint(c) < r + 1 && bvhOf(p).nearest(c.x, c.y, c.z, r + 1) < r + 1);
+  if (!near.length) return null;
+  const s = dir.clone().multiplyScalar(r - CUSA_BITE + 0.02).add(c);
+  // Only brain has to be spared: held back in the open too, the edge of the brain's surface would be ragged.
+  // The sheet is a little coarser than the grid, so what is across a fold is known by the gyrus it is in as well.
+  const own = brainPartAt(s.x, s.y, s.z), from = isGyrus(own) ? own : null;
+  return (x, y, z) => {
+    if (!brainGrid.brainAt(vBar.set(x, y, z))) return false;
+    if (from && !pial.removedAt(vBar)) {
+      const p = brainPartAt(x, y, z);
+      if (p !== from && p.shown && isGyrus(p)) return true;
+    }
+    return piaBetween(near, s, x, y, z);
+  };
+}
+
+/** Whether pia that is whole, met from within, lies between s and a point. */
+function piaBetween(list, s, x, y, z) {
+  const dx = x - s.x, dy = y - s.y, dz = z - s.z, len = Math.hypot(dx, dy, dz);
+  if (len < 1e-4) return false;
+  const ux = dx / len, uy = dy / len, uz = dz / len;
+  return list.some((p) => bvhOf(p).anyHit(s.x, s.y, s.z, ux, uy, uz, len,
+    (t, tri) => {
+      if (!fromWithin(p, tri, ux, uy, uz) || pial.removedAt(vPick.set(s.x + ux * t, s.y + uy * t, s.z + uz * t))) return false;
+      return piaOn(p, tri, vPick)?.shown !== false;
+    }));
+}
+
+/**
+ * Open the pia from the surface around a point of it, as wide as the tip. What runs down a sulcus within reach is met
+ * from within there, and stays.
+ */
+function openPia(point, r, dir) {
+  const s = dir.clone().multiplyScalar(PIA_SNUG).add(point);
+  const near = piaParts().filter((p) => p.mesh.geometry.boundingSphere.distanceToPoint(s) < r + 2);
+  pial.sphere(renderer, point, r, (x, y, z) => {
+    // a cell's width further than the cell, whose edge would else be taken off that pia
+    const dx = x - s.x, dy = y - s.y, dz = z - s.z, k = 1 + 1.2 * VOXEL / (Math.hypot(dx, dy, dz) || 1);
+    return piaBetween(near, s, s.x + dx * k, s.y + dy * k, s.z + dz * k);
+  });
+}
+
+/** The aspirator is on this pia from within, or (null) on none: open it once it has been there long enough. */
+function pressPia(drag, hit, r, now) {
+  const was = drag.pia;
+  if (!hit) { drag.pia = null; return; }
+  if (!was || was.at.distanceTo(hit.point) > Math.max(LEAN_SPOT, r)) { drag.pia = { at: hit.point, since: now }; return; }
+  if (now - was.since < PIA_MS) return;
+  drag.pia = null;
+  pial.sphere(renderer, hit.point, r);
+  syncResect();
+}
+
 /** Work the aspirator at the cursor. */
 function cusaAt(clientX, clientY) {
   const drag = toolDrag, r = state.cusaRadius, now = performance.now();
   const hit = cusaTarget(clientX, clientY, drag);
-  if (now - drag.bit < CUSA_EVERY) { if (!drag.lean) showBurrRing(hit && { tIn: hit.t }, r); return; }
+  if (now - drag.bit < CUSA_EVERY) { if (!drag.lean && !drag.pia) showBurrRing(hit && { tIn: hit.t }, r); return; }
   drag.bit = now;
   const far = hit ? hit.t : drag.depth ?? camera.position.distanceTo(controls.target);
-  const vessel = vesselUnder(clientX, clientY, r, far), choroid = plexusUnder(clientX, clientY), first = Math.min(vessel ? vessel.t : Infinity, choroid);
-  const stopped = first < (hit ? hit.t : Infinity);
-  leanOn(drag, stopped && first < choroid ? vessel : null, r, now);
+  const vessel = vesselUnder(clientX, clientY, r, far), choroid = plexusUnder(clientX, clientY), seen = piaTarget(clientX, clientY, hit, drag);
+  const film = seen && seen.within ? seen : null;
+  const first = Math.min(vessel ? vessel.t : Infinity, choroid, film ? film.t : Infinity);
+  const stopped = !!film || first < (hit ? hit.t : Infinity);
+  leanOn(drag, stopped && vessel && first === vessel.t ? vessel : null, r, now);
+  pressPia(drag, film && first === film.t ? film : null, r, now);
   showBurrRing(stopped ? { tIn: first } : hit && { tIn: hit.t }, r);
-  if (stopped || !hit) { drag.last = null; return; }
+  if (stopped) { drag.last = drag.film = null; return; }
+  const skin = seen && !film ? seen : null, skinned = drag.film; // pia met from the surface, now and the last time
+  drag.film = skin && skin.point;
+  if (skin) {
+    openPia(skin.point, r, raycaster.ray.direction.clone());
+    if (!hit || hit.t > skin.t + 1) { // nothing under it: the brain there has gone already
+      drag.depth = skin.t;
+      drag.at = [clientX, clientY];
+      drag.last = null;
+      syncResect();
+      return;
+    }
+  }
+  if (!hit) { drag.last = null; return; }
   const from = drag.at;
   drag.depth = hit.t;
   drag.at = [clientX, clientY];
   const c = hit.c, dir = hit.dir, last = drag.last;
   if (last) {
     const gap = last.distanceTo(c);
-    if (gap < 4 * r) {
+    // Nor does it take what lies on the way if there is pia between here and there.
+    const tip = dir.clone().multiplyScalar(r - CUSA_BITE), to = hit.p;
+    if (gap < 4 * r && !piaBetween(piaParts(), tip.add(last), to.x, to.y, to.z)) {
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
         // Drawn quickly over a vessel or the choroid plexus, it does not take what is under that either.
         const x = from[0] + (clientX - from[0]) * k / n, y = from[1] + (clientY - from[1]) * k / n, over = vesselUnder(x, y, r, hit.t);
         if ((over && over.t < hit.t + r) || plexusUnder(x, y) < hit.t) continue;
         vCusa.lerpVectors(last, c, k / n);
+        if (skin && skinned) openPia(new THREE.Vector3().lerpVectors(skinned, skin.point, k / n), r, dir);
         takeBrain(drag, vCusa, r, dir);
         touch(drag, vCusa, r, dir);
       }
@@ -3664,7 +3858,7 @@ function vesselAt(clientX, clientY) {
   if (!state.layers.vessels) return null;
   const hit = {}, part = pickAt(clientX, clientY, hit);
   if (!part || !part.vessel) return null;
-  if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  if (!softParts) softParts = parts.filter(isSoft);
   if (!unshielded(part) && crosses(duraHere(), hit.t - 0.2)) return null;
   if (state.compete && !state.layers.brain && crosses(brainGrid.parts, hit.t - 1)) return null;
   const point = new THREE.Vector3().copy(raycaster.ray.direction).multiplyScalar(hit.t).add(raycaster.ray.origin);
@@ -4509,7 +4703,7 @@ window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
   ready, hooks, openPreview, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
   get torn() { return torn; },
-  get resect() { return resect; }, get coag() { return coag; }, bipolarTarget, closedAs, refreshVisibility, duraTakes, get brainGrid() { return brainGrid; }, get knifeLines() { return knifeLines; }, duraAt, brainTarget,
+  get resect() { return resect; }, get pial() { return pial; }, get coag() { return coag; }, bipolarTarget, closedAs, refreshVisibility, duraTakes, get brainGrid() { return brainGrid; }, get knifeLines() { return knifeLines; }, duraAt, brainTarget,
   /** Whether dura still drawn lies in front of the brain under a point of the screen (bone ignored). */
   duraLeftAt(clientX, clientY) {
     const r = canvas.getBoundingClientRect();

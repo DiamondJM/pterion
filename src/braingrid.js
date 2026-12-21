@@ -174,10 +174,10 @@ export class BrainGrid {
   }
 
   /**
-   * The cells of brain still there within r of c, counted by part: what a ball there would take.
-   * Returns a Map of part -> cells.
+   * The cells of brain still there within r of c, counted by part: what a ball there would take
+   * (less those `barred`, as in CarveVolume.sphere). Returns a Map of part -> cells.
    */
-  inBall(c, r) {
+  inBall(c, r, barred = null) {
     const v = this.vol, { nx, ny, nz } = v, sl = nx * ny, d = v.data, out = new Map();
     const lo = (q, m) => Math.max(1, Math.floor((q - r - m) / VOXEL));
     const x0 = lo(c.x, v.min.x), y0 = lo(c.y, v.min.y), z0 = lo(c.z, v.min.z);
@@ -192,7 +192,7 @@ export class BrainGrid {
           const o = this.owner[i];
           if (!o || d[i] > 127) continue;
           const dx = v.min.x + (x + 0.5) * VOXEL - c.x;
-          if (dx * dx + dy * dy + dz * dz >= r * r) continue;
+          if (dx * dx + dy * dy + dz * dz >= r * r || (barred && barred(c.x + dx, c.y + dy, c.z + dz))) continue;
           const p = this.parts[o - 1];
           out.set(p, (out.get(p) || 0) + 1);
         }

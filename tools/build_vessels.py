@@ -3,7 +3,7 @@
 
 Usage:  python3 tools/build_vessels.py data      (after tools/build_brain.py)
 
-Needs numpy. Rewrites the vessels it moves in data/atlas.bin and data/atlas.json in place and leaves
+Needs numpy and scipy. Rewrites the vessels it moves in data/atlas.bin and data/atlas.json in place and leaves
 every other part as it is. Each vessel is moved once: it is marked `fitted`, and a second run passes it over.
 
 The vessels and the dura come from different models in the dataset. The cortical arteries and veins
@@ -32,6 +32,7 @@ import re
 import sys
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 SAC = 'FJ3890'        # dura mater of the cranial vault
 GROUPS = {'Anterior cerebral artery', 'Middle cerebral artery', 'Posterior cerebral artery',
@@ -93,19 +94,19 @@ def inner_face(v, f, brain):
 def under(v, face, into):
     """How far inside the dura's inner face each point lies (negative: outside), and the way in."""
     depth, way = np.full(len(v), 99, np.float32), np.zeros_like(v)
-    for s in range(0, len(v), 1000):
-        q = v[s:s + 1000]
-        d2 = dist2(q, face)
-        k = np.argpartition(d2, 6, 1)[:, :6]
-        near = np.take_along_axis(d2, k, 1)
+    tree = cKDTree(face)
+    for s in range(0, len(v), 20000):
+        q = v[s:s + 20000]
+        near, k = tree.query(q, 6)
+        near = near ** 2
         w = 1 / (near + 0.2)
         n = (into[k] * w[..., None]).sum(1)
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
         off = ((q[:, None] - face[k]) * n[:, None]).sum(2)
         d = (off * w).sum(1) / w.sum(1)
         ok = near.min(1) < REACH ** 2
-        depth[s:s + 1000][ok] = d[ok]
-        way[s:s + 1000] = n
+        depth[s:s + 20000][ok] = d[ok]
+        way[s:s + 20000] = n
     return depth, way
 
 
@@ -118,9 +119,10 @@ def facing(q, tri):
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
     mid, out = tri.mean(1), np.empty(len(q))
     dot = lambda x, y: (x * y).sum(-1)
-    for s in range(0, len(q), 500):
-        p = q[s:s + 500]
-        k = np.argpartition(dist2(p, mid), 24, 1)[:, :24]
+    tree = cKDTree(mid)
+    for s in range(0, len(q), 5000):
+        p = q[s:s + 5000]
+        k = tree.query(p, 24)[1]
         P, A = p[:, None], a[k]
         # Nearest on the face if the point is over it, else on one of the edges.
         ap, u, w = P - A, ab[k], ac[k]
@@ -137,14 +139,14 @@ def facing(q, tri):
         side = dot(P - A, n[k])
         i = np.where(best <= best.min(1, keepdims=True) + 1e-4, np.abs(side), -1).argmax(1)
         j = np.arange(len(p))
-        out[s:s + 500] = best[j, i] * np.sign(side[j, i])
+        out[s:s + 5000] = best[j, i] * np.sign(side[j, i])
     return out
 
 
 def tuck(v, face, into, sinus):
     """The points of all the vessels of one side, moved in where they have to be."""
     out = v.copy()
-    let = np.concatenate([np.sqrt(dist2(v[s:s + 2000], sinus).min(1)) for s in range(0, len(v), 2000)])
+    let = cKDTree(sinus).query(v)[0]
     let = np.clip((let - 1) / SINUS, 0, 1)
     for _ in range(4):
         depth, way = under(out, face, into)

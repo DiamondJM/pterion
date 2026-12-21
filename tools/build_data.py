@@ -1554,7 +1554,7 @@ def write(parts, out):
         json.dump(dict(units='mm', groups=GROUP_ORDER, defaultOff=sorted(DEFAULT_OFF),
                        source='BodyParts3D 4.3, (c) The Database Center for Life Science, CC BY-SA 2.1 Japan; '
                               'inner ear: Wuerzburg inner ear CT dataset (doi:10.5281/zenodo.8277159) and OpenEar '
-                              '(doi:10.5281/zenodo.1473724), CC BY 4.0',
+                              '(doi:10.5281/zenodo.1473724), CC BY 4.0; brain fitted to MRI from OpenNeuro (ds000224, ds002872, ds004835, ds004894), CC0',
                        parts=meta), f, separators=(',', ':'))
 
     print('%d parts, %.1f MB' % (len(meta), len(blob) / 1e6))

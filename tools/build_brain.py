@@ -2,7 +2,7 @@
 """Fit the parts of the brain together, hollow out the ventricles, and clear the vessels that run
 through brain tissue.
 
-Usage:  python3 tools/build_brain.py source-meshes data      (after tools/build_data.py)
+Usage:  python3 tools/build_brain.py source-meshes data      (after tools/build_data.py and build_deep.py)
 
 Needs numpy, scipy and pyfqmr. Rewrites the brain and ventricle parts in data/atlas.bin and
 data/atlas.json in place and leaves every other part as it is. It always starts again from the
@@ -37,7 +37,13 @@ script puts every part in one labelled volume (0.5 mm voxels) and works on that:
     lateral ventricles meet through holes in the dataset's septum pellucidum, septum fills in.
     The space the choroid plexus and the vessels on the ventricle walls leave (VENTRICULAR) becomes
     ventricle, so each ventricle is one closed body that meets its walls.
-4.  Surfaces. The volume becomes one set of surfaces, each face lying between two labels, so
+4.  Scans. What ten T1-weighted MRI scans show and the dataset does not (`by_scans`; see tools/scan_fit.py).
+    The hippocampus takes its measured size, mostly from the temporal horn, which is a slit in life. The nucleus
+    accumbens joins caudate and putamen below. The gyri, which held their own white matter, keep a ribbon of
+    cortex as thick as was measured in each (THICK), along every face that looks on to a sulcus or another gyrus;
+    what lies deeper joins the white matter. The claustrum is a sheet between insula and putamen. The cerebellum
+    gets its white matter, which branches into the folia (the arbor vitae), from one of the scans.
+5.  Surfaces. The volume becomes one set of surfaces, each face lying between two labels, so
     neighbouring parts share their vertices exactly. The surfaces are smoothed, then thinned
     one shared patch at a time with the edges where three parts meet held still, so the parts
     still fit after thinning.
@@ -65,6 +71,7 @@ except ImportError:   # build_layers.py uses some of what is here, and needs onl
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import build_data as B  # noqa: E402
+import build_deep as D  # noqa: E402  where MRI of real people has the deep structures
 
 VOXEL = 0.5        # mm
 CARVE_MARGIN = 1   # voxels of clearance round a carved vessel
@@ -137,6 +144,22 @@ SURFACE_VEINS = re.compile(r'(medullary|pontine|pontomesencephalic|mesencephalic
 VENTRICULAR = re.compile(r'choroid plexus|choroid vein|choroidal artery|septum pellucidum|vein of .*caudate|'
                          r'thalamostriate', re.I)
 VENT_REACH = 4.0   # mm a ventricle reaches along such a vessel's channel
+# Mean thickness of the cortex of each gyrus (mm) in ten people, by FreeSurfer; and how much larger this brain is.
+THICK = [('superior frontal', 2.66), ('middle frontal', 2.38), ('inferior frontal', 2.54), ('precentral', 2.57),
+         ('orbital', 2.55), ('straight', 2.34), ('postcentral', 2.14), ('precuneus', 2.39), ('superior parietal', 2.21),
+         ('angular', 2.43), ('supramarginal', 2.53), ('superior temporal', 2.82), ('middle temporal', 2.72),
+         ('inferior temporal', 2.65), ('fusiform', 2.61), ('parahippocampal', 2.80), ('cuneus', 1.89), ('lingual', 1.95),
+         ('occipital', 2.11), ('cingulate', 2.35), ('insula', 2.83)]
+LARGER = 1.08
+CLAUSTRUM = 0.9       # mm thick
+SLIT = 1.2            # mm: how far the temporal horn stands off the hippocampus and the plexus in it
+HORN = (24.0, -16.0)  # it is what of the lateral ventricle lies below this height and in front of this
+CAPSULES = 6.5        # mm: it is looked for where insula and putamen are no further apart than this
+# Parts the dataset has not got: id, name, group, tissue, class
+ADDED = [('SCN-%s-%s' % (k, s[0]), n % s, g, t, c) for s in ('Left', 'Right') for k, n, g, t, c in (
+    ('ACC', '%s nucleus accumbens', 'Basal ganglia', 'nucleus', 'N'), ('CLA', '%s claustrum', 'Basal ganglia', 'nucleus', 'N'),
+    ('CWM', '%s cerebellar white matter', 'Cerebellum', 'white', 'Cb'))]
+
 PERFORATOR = re.compile(r'central branch|striate|thalamoperforat|thalamogeniculate|thalamotuberal|'
                         r'hypothalamic branch|mammillary artery|perforat', re.I)
 NOT_BRAIN = re.compile(r'meningeal|cavernous|clivus|tentorial|petrous|caroticotympanic|neck part|'
@@ -163,7 +186,7 @@ def atlas_mesh(m, buf, mirror=False):
 def to_viewer(verts):
     ox, oy, oz = B.ORIGIN
     v = np.asarray(verts, np.float64)
-    return np.stack([v[:, 0] - ox, v[:, 2] - oz, -(v[:, 1] - oy)], 1)
+    return D.moved(np.stack([v[:, 0] - ox, v[:, 2] - oz, -(v[:, 1] - oy)], 1))
 
 
 def write_atlas(data, meta, buf, replace):
@@ -432,6 +455,111 @@ def tidy(L, nlab, min_voxels=64):
     return L
 
 
+# ---------------------------------------------------------------- what the scans show
+
+def by_scans(L, names, cls, g, plexus):
+    """Step 4 of the docstring. Changes L; the parts in ADDED are the last of `names`."""
+    f = D.fit()
+    lab = {n.lower(): i + 1 for i, n in enumerate(names)}
+    of = lambda *cs: np.isin(L, [i + 1 for i, c in enumerate(cls) if c in cs])   # noqa: E731
+    size = lambda n: (L == lab[n]).sum() * g.h ** 3 / 1000                       # noqa: E731
+    shape = np.array(L.shape)
+
+    def nucleus(field, side, into, name):
+        """Where the average of the scans has a nucleus, it takes the voxels of the parts in `into`."""
+        lo, h = f['nuc_lo'], float(f['nuc_h'])
+        hi = lo + h * (np.array(f[field].shape) - 1)
+        if side == 'right':
+            lo, hi = np.array([-hi[0], lo[1], lo[2]]), np.array([-lo[0], hi[1], hi[2]])
+        a, b = np.maximum(((lo - g.lo) / g.h).astype(int), 0), np.minimum(((hi - g.lo) / g.h).astype(int), shape)
+        ijk = np.stack(np.meshgrid(*[np.arange(a[d], b[d]) for d in range(3)], indexing='ij'), -1).reshape(-1, 3)
+        p = g.lo + (ijk + 0.5) * g.h
+        if side == 'right':
+            p = p * [-1, 1, 1]
+        ijk = ijk[D.trilinear(f[field].astype(np.float32), f['nuc_lo'], float(f['nuc_h']), p, 127) < 0]
+        at = tuple(ijk.T)
+        old = L[at]
+        ok = np.isin(old, [lab[n] for n in into if n in lab])
+        L[tuple(c[ok] for c in at)] = lab[name]
+
+    def horn(s):
+        """The temporal horn: a slit over the hippocampus, but for the plexus in it. The rest closes."""
+        v = np.argwhere(L == lab[s + ' lateral ventricle'])
+        q = g.lo + (v + 0.5) * g.h
+        v = v[(q[:, 1] < HORN[0]) & (q[:, 2] > HORN[1])]
+        lo, hi = np.maximum(v.min(0) - 12, 0), v.max(0) + 13
+        box = tuple(slice(a, b) for a, b in zip(lo, hi))
+        sub = L[box]
+        near = ndi.distance_transform_edt((sub != lab[s + ' hippocampus proper']) & ~plexus[box], sampling=g.h)
+        at = tuple((v - lo).T)
+        shut = tuple(c[near[at] > SLIT] for c in at)
+        sub[shut] = lab[s + ' cerebral white matter']
+        print('  %s temporal horn: %.2f ml left, %.2f ml closed' % (s, (len(v) - len(shut[0])) * g.h ** 3 / 1000, len(shut[0]) * g.h ** 3 / 1000))
+
+    for s in ('left', 'right'):
+        ctx = [s + ' ' + n for n in ('parahippocampal gyrus', 'fusiform gyrus', 'lateral ventricle', 'cerebral white matter')]
+        nucleus('hippocampus', s, ctx, s + ' hippocampus proper')
+        nucleus('accumbens', s, [s + ' ' + n for n in ('caudate nucleus', 'putamen', 'cerebral white matter', 'internal capsule')]
+                + ['anterior commissure', 'corpus callosum'], s + ' nucleus accumbens')
+        # The amygdala is put where the scans have it: what of it lies elsewhere goes to what is there.
+        old = L == lab[s + ' amygdala']
+        L[old] = lab[s + ' cerebral white matter']
+        nucleus('amygdala', s, ctx, s + ' amygdala')
+        horn(s)
+        print('  %s hippocampus %.1f ml, accumbens %.2f ml' % (s, size(s + ' hippocampus proper'), size(s + ' nucleus accumbens')))
+
+    # The ribbon. A face of a gyrus is pial where open space or another gyrus lies against it.
+    C = of('C')
+    pial = np.zeros(L.shape, bool)
+    for ax in range(3):
+        for sh in (1, -1):
+            n = np.roll(L, sh, axis=ax)
+            pial |= C & ((n == 0) | ((n != L) & np.roll(C, sh, axis=ax)))
+    deep = ndi.distance_transform_edt(~pial, sampling=g.h) + g.h / 2
+    limit = np.zeros(len(names) + 1, np.float32)
+    white = np.zeros(len(names) + 1, np.int16)
+    for i, n in enumerate(names):
+        if cls[i] == 'C':
+            t = [t for k, t in THICK if k in n.lower() and not (k == 'cuneus' and 'precuneus' in n.lower())]
+            limit[i + 1] = LARGER * t[0]
+            white[i + 1] = lab[n.lower().split()[0] + ' cerebral white matter']
+    core = C & (deep > limit[L])
+    print('  cortex %.0f ml, of which %.0f ml is white matter' % (C.sum() * g.h ** 3 / 1000, core.sum() * g.h ** 3 / 1000))
+    L[core] = white[L[core]]
+
+    # The claustrum, half way between the insula's cortex and the putamen.
+    for s in ('left', 'right'):
+        ins, put = L == lab[s + ' insula'], L == lab[s + ' putamen']
+        box = tuple(slice(max(min(a.min(), b.min()) - 4, 0), max(a.max(), b.max()) + 5) for a, b in zip(np.nonzero(ins), np.nonzero(put)))
+        di, dp = (ndi.distance_transform_edt(~m[box], sampling=g.h) for m in (ins, put))
+        sub = L[box]
+        m = (sub == lab[s + ' cerebral white matter']) & (di + dp < CAPSULES) & (np.abs(di - dp) < CLAUSTRUM) & (di > 0.9) & (dp > 0.9)
+        m = ndi.binary_opening(m, iterations=1) | (m & (np.abs(di - dp) < 0.75 * CLAUSTRUM))
+        cc, n = ndi.label(m, structure=np.ones((3, 3, 3)))
+        if n:
+            sub[cc == np.bincount(cc.ravel())[1:].argmax() + 1] = lab[s + ' claustrum']
+        print('  %s claustrum %.2f ml' % (s, size(s + ' claustrum')))
+
+    # The white matter of the cerebellum, a millimetre short of its surface but for the peduncles.
+    arbor = np.unpackbits(f['arbor'])[:np.prod(f['arbor_shape'])].reshape(f['arbor_shape'])
+    cb = of('Cb')
+    ijk = np.argwhere(cb)
+    p = g.lo + (ijk + 0.5) * g.h
+    q = np.rint((p - f['arbor_lo']) / float(f['arbor_h'])).astype(int)
+    ok = np.all((q >= 0) & (q < arbor.shape), 1)
+    ijk, q = ijk[ok], q[ok]
+    ijk = ijk[arbor[tuple(q.T)] > 0]
+    skin = ndi.binary_dilation((L == 0) | of('V'), iterations=2)
+    ijk = ijk[~skin[tuple(ijk.T)]]
+    for s in ('left', 'right'):
+        m = np.zeros(L.shape, bool)
+        k = ijk[L[tuple(ijk.T)] == lab[s + ' cerebellar hemisphere']]
+        m[tuple(k.T)] = True
+        L[m] = lab[s + ' cerebellar white matter']
+        print('  %s cerebellar white matter %.1f ml' % (s, m.sum() * g.h ** 3 / 1000))
+    return L
+
+
 # ---------------------------------------------------------------- surfaces
 
 def smooth_labels(L, nlab, h, keep_open, sigma=SMOOTH_SIGMA, keep=SMOOTH_KEEP):
@@ -615,6 +743,10 @@ def main():
     raw, data = sys.argv[1], sys.argv[2]
     t0 = time.time()
     meta, buf = read_atlas(data)
+    if not meta.get('deep'):
+        sys.exit('Run tools/build_deep.py on this atlas first.')
+    ours = {a[0] for a in ADDED}
+    meta['parts'] = [m for m in meta['parts'] if m['id'] not in ours]
     entry = {m['id']: m for m in meta['parts']}
 
     # Brain and ventricles as build_data.py made them, before anything here touched them.
@@ -657,6 +789,7 @@ def main():
     carve = np.zeros(g.shape, bool)
     barrier = np.zeros(g.shape, bool)
     ventricular = np.zeros(g.shape, bool)
+    plexus = np.zeros(g.shape, bool)
     lo_w, hi_w = g.lo, g.lo + np.array(g.shape) * g.h
     ncarve = 0
     for m in meta['parts']:
@@ -688,6 +821,8 @@ def main():
             got = solid(v, f, g)
             if got:
                 paint(target, got[0], got[1], True)
+                if re.search('choroid plexus', nm, re.I):
+                    paint(plexus, got[0], got[1], True)
                 if VENTRICULAR.search(nm):
                     paint(ventricular, got[0], got[1], True)
                 ncarve += target is carve
@@ -762,6 +897,14 @@ def main():
     L[wall] = sep
     print('septum: %d voxels where the lateral ventricles met' % wall.sum())
 
+    for i, n, _, _, c in ADDED:
+        parts.append(dict(id=i, name=n, cls=c))
+        names.append(n)
+        cls.append(c)
+    L = by_scans(L, names, cls, g, plexus)
+    L = tidy(L, len(parts))
+    print('fitted to the scans (%.0fs)' % (time.time() - t0))
+
     L, changed, thin = smooth_labels(L, len(parts), g.h, carve | barrier)
     L = tidy(L, len(parts))
     print('smoothed: %d voxels changed; kept as they were: %s (%.0fs)'
@@ -770,7 +913,7 @@ def main():
     if os.environ.get('BRAIN_DEBUG'):
         np.savez_compressed(os.environ['BRAIN_DEBUG'], L=L, lo=g.lo, h=g.h, cls=np.array(cls), names=np.array(names))
 
-    # 4. Surfaces.
+    # 5. Surfaces.
     vents = {i + 1 for i, c in enumerate(cls) if c == 'V'}
     out = meshes(L, len(parts), g, open_between=vents, fine=vents)
     replace = {}
@@ -780,6 +923,9 @@ def main():
             print('  %s is empty after fitting; kept as it was' % p['name'])
             continue
         replace[p['id']] = (v, f)
+    for i, n, group, tissue, _ in ADDED:
+        if i in replace:
+            meta['parts'].append(dict(id=i, kind='brain', group=group, vOff=0, vCount=0, iOff=0, iCount=0, name=n, tissue=tissue))
     size = write_atlas(data, meta, buf, replace)
     print('%d parts rewritten, atlas %.1f MB (%.0fs)' % (len(replace), size / 1e6, time.time() - t0))
 

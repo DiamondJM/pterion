@@ -146,6 +146,19 @@ sides is lifted out, as loose bone is: cut round the anterior temporal lobe, for
 comes away. Two parts that only touch across a fissure do not hold one another (`apart` in
 `src/braingrid.js`): the hemispheres, the frontal and temporal lobes, and the cerebellum and brainstem
 against the lobes. Knife cuts and resected brain are undone, saved and put back with the bone.
+
+The pia is not a layer to show or pick, but the tools know where it is. The aspirator goes straight
+through it from the surface, but is stopped by it from within, on the side that looks at brain and
+shows red (`fromWithin`), so that a gyrus can be emptied and its pia left standing, with the vessels
+and the next gyrus behind it. Held on one spot of the red side for half a second (`PIA_MS` in
+`src/main.js`; a vessel takes a second, `LEAN_MS`), the tip goes through, making an opening of its
+own width. Where pia has been opened is kept in a fourth voxel volume, and is undone, saved and put
+back with the rest. The burr goes straight through it, and brain that comes away in a piece takes
+its pia with it. The hold applies whenever the brain is on display, but not against a gyrus that is
+hidden. It is never logged or charged for, and a Compete run leaves it out. Where the atlas divides
+two gyri that are really continuous, there is pia between them too, and it stops the aspirator there
+as well.
+
 The choroid plexus is not brain: it stays where it is when the brain round it is taken, and it stops
 the aspirator (`plexusUnder` in `src/main.js`).
 
@@ -260,7 +273,10 @@ The brain is listed by lobe (each gyrus is its own structure), then white matter
 commissures, basal ganglia, thalamus and hypothalamus, brainstem and cerebellum. On a cut each
 tissue has its own fill: white matter pale, cortex pink, deep nuclei and brainstem darker,
 CSF spaces blue, choroid plexus red, dura violet, nerves yellow. The small hypothalamic nuclei
-are off by default. Nerves and vessels are too thin for the black outline, so they are tinted
+are off by default. The pia is part of the cortex to look at: the brain's outer surface is drawn a
+little whiter where there is pia on it, and where the brain under whole pia has been taken that same
+surface stays (`injectResect` in `src/carve.js`). Its underside, seen from within, is pale red (`injectPia`).
+Pointing at either names the gyrus it is on. Nerves and vessels are too thin for the black outline, so they are tinted
 when selected but not outlined.
 
 With the section tool on, the scroll wheel moves the slice. Pinch or Ctrl + scroll still zooms.
@@ -350,27 +366,33 @@ in `src/config.js`, each browser keeps its own.
     tools/build_data.py  rebuilds the atlas in data/ from source-meshes/
     tools/facial.py, tools/labyrinth.py  the internal acoustic canal, CN VII and VIII, and the
                          inner ear (tools/labyrinth.obj), for build_data.py
+    tools/build_deep.py  moves the deep structures of the brain to where MRI has them
     tools/build_brain.py  refits the brain and ventricles in data/ so the parts meet
     tools/build_vessels.py  keeps the vessels on the brain's surface under the dura, and the dura's own on it
     tools/orbital_nerves.py  leads CN III, IV and VI through the superior orbital fissure, for build_layers.py
     tools/build_layers.py  brings the vessels out of the brain onto its surface, and raises the dura over the sinuses,
                          and covers the cavernous sinuses and Meckel's caves
+    tools/build_pia.py   lays the pia mater on the brain
+    tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
+                         build_deep.py and build_brain.py use
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
 
 Rebuild the data after changing grouping, names or which meshes are included.
-`build_brain.py` needs numpy, scipy and pyfqmr (`pip install numpy scipy pyfqmr`), takes a
-few minutes, and always starts again from the source meshes, so it can be run more than once:
+The tools need numpy, scipy and pyfqmr (`pip install numpy scipy pyfqmr`), and the whole build takes
+some minutes. Run it in this order:
 
     python3 tools/build_data.py source-meshes data
+    python3 tools/build_deep.py data
     python3 tools/build_brain.py source-meshes data
     python3 tools/build_vessels.py data
     python3 tools/build_orbits.py data
     python3 tools/build_compete.py
     python3 tools/build_layers.py data
+    python3 tools/build_pia.py data
 
-`build_layers.py` runs last and once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py` and `build_layers.py` run once only, on a freshly built atlas. The zones have to be worked out before
 it, because it presses grooves into the brain that the zone of the sphenoid ridge would follow.
 
 ## Publishing
@@ -396,6 +418,20 @@ nerve beside it.
 
 Things to know about the data:
 
+- The brain is checked against, and partly fitted to, ten T1-weighted MRI scans without contrast (MPRAGE, 0.6 to
+  0.8 mm) of healthy adults, from OpenNeuro (CC0; see `LICENSE.md`), with their FreeSurfer segmentations.
+  `python3 tools/scan_fit.py score data scans` downloads the scans and prints how each structure compares. In
+  the dataset the thalamus and the lateral ventricles lay about 7 mm too low, the caudate was 1.7 times too large,
+  the hippocampus half its size, and there was no nucleus accumbens, claustrum or cerebellar white matter.
+  `build_deep.py` moves the deep structures, with the vessels among them, by one smooth movement that is nil at the bone,
+  the dura but for the falx, the circle of Willis, the brainstem, the cerebellum and the brain's outer surface.
+  `build_brain.py` does the rest (`by_scans`): the size of the hippocampus and amygdala, the new nuclei, the temporal
+  horn as a slit, a ribbon of cortex as thick as measured in each gyrus (1.9 to 2.8 mm, times 1.08 for this large
+  head), and the arbor vitae, whose branches come from one of the scans.
+- Still off against the scans: the thalamus is about 4 mm low, the caudate and the third ventricle are large, the
+  white matter of the cerebellum sits about 5 mm low, the brainstem is large, the cerebellum about 30% under its volume
+  (it fills the fossa this skull has), the lingual gyri are small and the postcentral gyri large. The sulci are the
+  dataset's, and some of them are closed.
 - The dataset models most vessels on the right only. Left-sided vessels here are mirror images
   of the right, so normal left-right asymmetries (for example transverse sinus dominance) are absent.
 - It contains two overlapping generations of the cerebral arteries. `build_data.py` keeps one
@@ -404,7 +440,8 @@ Things to know about the data:
 - Brain, ventricles and nerves are modelled on both sides in the dataset and are not mirrored.
   The left half of the tentorium is a mirror of the right; the dataset has no left half.
 - The dura is three pieces: the lining of the cranial vault, the falx and the tentorium. The
-  dataset has no arachnoid or pia, and no skull-base dura. Nor is there any below the foramen
+  dataset has no arachnoid or pia, and no skull-base dura; `build_pia.py` works the pia out from the finished
+  brain, 0.3 mm thick so that it can be seen (in life it is well under 0.1 mm). There is still no arachnoid, and no dura below the foramen
   magnum, so the cord and medulla at C1 are bare to the tools.
 - In the dataset the brain's parts do not meet: on a cut there were gaps between cortex and
   white matter, between the white matter and the internal capsule, and between the capsule and
@@ -424,8 +461,8 @@ Things to know about the data:
   bumps and ragged edges but keeps shapes of a millimetre and more; vessel channels stay
   open, and a thin part that would lose much of itself (the aqueduct) is left as it was.
   Neighbouring parts then share one surface, so they meet exactly on a cut. The result was checked by eye
-  against the MNI ICBM152 2009c template, registered onto this head. The gyri still include
-  their own white matter, so on a cut the cortex is thicker than a real ribbon.
+  against the MNI ICBM152 2009c template, registered onto this head. The dataset's gyri include
+  their own white matter; what lies deeper than the cortical ribbon is given to the cerebral white matter.
 - The ventricles are drawn as see-through light blue casts of the fluid in them (`glass` in
   `TISSUE`, `src/main.js`). The choroid plexus shows inside them, and a cut through one has no
   fill: it opens into the ventricle, onto the caudate, thalamus, septum and fornix that wall it,

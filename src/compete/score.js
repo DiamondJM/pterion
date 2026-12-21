@@ -40,6 +40,8 @@
 //    closed; the vessels of the brain's surface are brought out onto it (tools/build_layers.py) (2026-12-20)
 //    Still under the same numbers, the burr cuts vessels through. What it is charged for is as before, and a
 //    recording says which were cut, so earlier runs play and score as they did (2026-12-21)
+//    Still the same numbers: the brain is fitted to MRI scans (tools/build_deep.py, build_brain.py). Its outside stays, so
+//    two zones of the pterional and orbitozygomatic each gain one cell, under 0.01 of a point (2026-12-21)
 export const RULES = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };

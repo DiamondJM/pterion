@@ -10,6 +10,7 @@ export const VOXEL = 0.8; // mm
 // A cell of bone that came away in a piece cut free, rather than drilled (255). It looks the same;
 // tools leave it as it is, and they never write it themselves.
 export const LIFTED = 254;
+const BARRED = 120; // see sphere
 
 export const carveUniforms = {
   uCarveTex: { value: null },
@@ -334,8 +335,12 @@ export class CarveVolume {
     this.bounds.expandByPoint(new THREE.Vector3(m.x + (b.x1 + 1) * VOXEL, m.y + (b.y1 + 1) * VOXEL, m.z + (b.z1 + 1) * VOXEL));
   }
 
-  /** Remove a ball of bone (the burr). Returns the changed index box, or null. */
-  sphere(renderer, c, r) {
+  /**
+   * Remove a ball of bone (the burr). Returns the changed index box, or null. `barred(x, y, z)`: whether something
+   * stands between the tool and that point. A cell there stays, but at just under half, so that what is taken
+   * reaches all the way to what bars it and no skin is left on it.
+   */
+  sphere(renderer, c, r, barred = null) {
     const pad = 2 * VOXEL;
     const b = this.indexBox(c.x - r - pad, c.y - r - pad, c.z - r - pad, c.x + r + pad, c.y + r + pad, c.z + r + pad);
     if (!b) return null;
@@ -348,7 +353,8 @@ export class CarveVolume {
         let i = b.x0 + y * this.nx + z * sl;
         for (let x = b.x0; x <= b.x1; x++, i++) {
           const dx = this.min.x + (x + 0.5) * VOXEL - c.x;
-          const v = 127.5 + (r - Math.sqrt(dx * dx + dy * dy + dz * dz)) * (127.5 / VOXEL);
+          let v = 127.5 + (r - Math.sqrt(dx * dx + dy * dy + dz * dz)) * (127.5 / VOXEL);
+          if (barred && v > BARRED && d[i] < v && barred(c.x + dx, c.y + dy, c.z + dz)) v = BARRED;
           if (v > d[i] && d[i] !== LIFTED) d[i] = v >= LIFTED ? 255 : v;
         }
       }
@@ -796,21 +802,64 @@ export const resectUniforms = {
   uResectOn: { value: 0 },
 };
 
-/** Make a built-in material drop fragments of brain that has been taken away. */
-export function injectResect(shader) {
-  Object.assign(shader.uniforms, resectUniforms);
+// The pia is not brain: it stays when the brain under it is taken, until it is opened itself. Where it has been
+// is a fourth volume. uPialWhole is 0 where there is no pia to speak of (a Compete run).
+export const pialUniforms = {
+  uPialTex: { value: null },
+  uPialMin: { value: new THREE.Vector3() },
+  uPialInv: { value: new THREE.Vector3(1, 1, 1) },
+  uPialOn: { value: 0 },
+};
+export const pialWhole = { value: 1 };
+
+const GONE_PARS = /* glsl */`
+varying vec3 vResectPos;
+uniform highp sampler3D uResectTex, uPialTex;
+uniform vec3 uResectMin, uResectInv, uPialMin, uPialInv;
+uniform float uResectOn, uPialOn, uPialWhole;
+bool takenAt(vec3 p) { return uResectOn > 0.5 && texture(uResectTex, (p - uResectMin) * uResectInv).r > 0.5; }
+bool piaAt(vec3 p) { return uPialWhole > 0.5 && !(uPialOn > 0.5 && texture(uPialTex, (p - uPialMin) * uPialInv).r > 0.5); }`;
+
+function injectGone(shader) {
+  Object.assign(shader.uniforms, resectUniforms, pialUniforms, { uPialWhole: pialWhole });
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vResectPos;')
     .replace('#include <project_vertex>', '#include <project_vertex>\nvResectPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${GONE_PARS}`);
+}
+
+/**
+ * Make a built-in material drop fragments of brain that has been taken away. The pia holds to the cortex, so from
+ * outside the two are one surface, a little whiter than what is under it (`pia`, from tools/build_pia.py: 1 where the
+ * pia looks out at open space, half in a fold between gyri, 0 or no such attribute where there is none). Where the
+ * brain has been taken from under pia that is whole, that surface stays.
+ */
+export function injectResect(shader) {
+  injectGone(shader);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float pia;\nvarying float vPia;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPia = pia;');
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>
-varying vec3 vResectPos;
-uniform highp sampler3D uResectTex;
-uniform vec3 uResectMin;
-uniform vec3 uResectInv;
-uniform float uResectOn;`)
+    .replace('#include <common>', '#include <common>\nvarying float vPia;')
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-if (uResectOn > 0.5 && texture(uResectTex, (vResectPos - uResectMin) * uResectInv).r > 0.5) discard;`);
+if (takenAt(vResectPos) && !(vPia > 0.75 && piaAt(vResectPos))) discard;`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.90, 0.87), 0.3 * smoothstep(0.1, 0.45, vPia));`);
+}
+
+/**
+ * The underside of the pia: the faces that look at brain (`inner`), drawn only where that brain has been taken and
+ * the pia has not been opened. Its other side is the surface of the cortex (injectResect).
+ */
+export function injectPia(shader) {
+  injectGone(shader);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float inner;\nvarying float vInner;\nvarying vec3 vPiaNormal;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInner = inner;\nvPiaNormal = normal;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vInner;\nvarying vec3 vPiaNormal;')
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (vInner < 0.5 || !piaAt(vResectPos) || !takenAt(vResectPos + normalize(vPiaNormal) * 0.6)) discard;`);
 }
 
 /**
@@ -904,7 +953,10 @@ export function brainWallMaterial(maskOn) {
         vec3 p = vWorld + dir * (0.5 * (lo + hi));
         vec2 behind = brainAt(p - dir * 0.4);
         if (behind.r < 0.4 || !kept(p)) discard;
-        vec4 c = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        // The grid is only so fine: at the brain's own surface the wall may come out just in front of it. Set back
+        // there, it leaves that surface (the pia, if it is whole) in view.
+        float skin = brainAt(p + dir * 0.8).r < 0.5 ? 0.5 : 0.0;
+        vec4 c = projectionMatrix * viewMatrix * vec4(p - dir * skin, 1.0);
         gl_FragDepth = 0.5 * c.z / c.w + 0.5;
         if (uMaskOn > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
         float e = uTexel;
