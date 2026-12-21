@@ -2,6 +2,7 @@
 //
 //   GET    /runs?surgery=pterional&player=both&rules=2   { runs: [...] }, best first, at most 100
 //   GET    /runs/<id>                                    { run, evidence }: one run with its recording
+//   GET    /users?username=…                             { user: { username, avatar, since }, runs }: public profile
 //   POST   /runs                                         one run, as src/compete/store.js sends it (requires auth)
 //
 // Accounts. Signing in is Clerk's (src/compete/account.js); the browser sends Clerk's session
@@ -41,7 +42,7 @@ const MAX_KEYS = 20;              // agent keys an account may hold at once
 
 // A run as the boards show it: under the account's present name and avatar when it has one.
 const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, COALESCE(u.username, r.username) AS username,
-  u.avatar, r.model, r.nickname, r.outcome, r.score, r.health, r.seconds`;
+  u.avatar, u.id IS NOT NULL AS profile, r.model, r.nickname, r.outcome, r.score, r.health, r.seconds`;
 const JOINED = 'runs r LEFT JOIN users u ON u.id = r.account';
 
 const reply = (value, status, headers) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -311,10 +312,24 @@ async function keys(request, env, url) {
   return { deleted: true };
 }
 
+async function userProfile(url, env) {
+  const name = line(url.searchParams.get('username') || '', 'username', 32);
+  const { results: found } = await env.DB.prepare(
+    'SELECT id, username, avatar, at FROM users WHERE handle = ?1',
+  ).bind(handle(name)).all();
+  if (!found.length) throw new Refusal('no such account', 404);
+  const u = found[0];
+  const { results: runs } = await env.DB.prepare(
+    `SELECT ${COLUMNS} FROM ${JOINED} WHERE r.account = ?1 AND r.hidden = 0 ORDER BY r.at DESC LIMIT 2000`,
+  ).bind(u.id).all();
+  return { user: { username: u.username, avatar: u.avatar || null, since: u.at }, runs };
+}
+
 // ---------------------------------------------------------------- the door
 
 const ROUTES = {
   '/runs': { GET: (rq, env, url) => list(url, env), POST: (rq, env) => add(rq, env) },
+  '/users': { GET: (rq, env, url) => userProfile(url, env) },
   '/me': { GET: me, PUT: me, DELETE: me },
   '/me/runs': { GET: mine },
   '/me/keys': { GET: keys, POST: keys, DELETE: keys },

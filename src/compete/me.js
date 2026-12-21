@@ -1,7 +1,7 @@
-// My Account (#compete/me): the signed-in person's runs, one operation at a time, theirs or
-// their agents': a few figures, the score over time with the best so far, the best runs and the
-// latest. Runs scored under earlier rules are listed among the latest but left out of the
-// figures, the chart and the best, as they are left off the leaderboards.
+// Profiles (#compete/u/<username>, and #compete/me for the signed-in account): runs one operation
+// at a time, human or agent: figures, score over time with best so far, top runs and recent runs.
+// Runs scored under earlier rules are listed among recent runs but left out of the figures, chart
+// and top runs, as they are left off the leaderboards.
 
 import * as account from './account.js';
 import { OPERATIONS, listed } from './score.js';
@@ -11,6 +11,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 let ctx = null;              // what compete.js lends: titles, askName, board, fate, agentName
 let op = OPERATIONS[0], whose = 'human';
 let runs = null, asked = 0;
+let viewing = null, own = true, profileUser = null;
 
 function el(tag, cls, ...kids) {
   const e = document.createElement(tag);
@@ -45,7 +46,15 @@ export function install(lent) {
   $('#me-who').addEventListener('click', (e) => { if (e.target.dataset.v) { whose = e.target.dataset.v; draw(); } });
   $('#me-rename').onclick = () => ctx.askName({ change: true });
   $('#me-manage').onclick = () => account.manage();
-  $('#me-avatar').onclick = () => account.manage();
+  $('#me-avatar').onclick = () => { if (own) account.manage(); };
+  $('#me-copy-link').onclick = async (e) => {
+    const u = activeUsername();
+    if (!u) return;
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(account.profileUrl(u)); b.textContent = 'Copied ✓'; } catch { b.textContent = 'Copy failed'; }
+    clearTimeout(b._t);
+    b._t = setTimeout(() => { b.textContent = 'Copy profile link'; }, 1800);
+  };
   $('#me-signout').onclick = async () => { await account.signOut(); location.hash = '#compete'; };
   $('#me-forget').onclick = forget;
   $('#me-key-new').onclick = newKey;
@@ -54,24 +63,87 @@ export function install(lent) {
     try { await navigator.clipboard.writeText($('#me-key').dataset.key || ''); b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy it'; }
     setTimeout(() => { b.textContent = 'Copy'; }, 1600);
   };
-  account.onChange((m) => { if (!$('#me-page').hidden && m.ready && m.signedIn) head(); });
+  account.onChange((m) => {
+    if ($('#me-page').hidden || !m.ready) return;
+    if (own && m.signedIn) {
+      if (m.username && viewing !== m.username) {
+        viewing = m.username;
+        canonicalHash(m.username);
+      }
+      head();
+    }
+  });
 }
 
-/** Open the page: who is signed in, then their runs. */
-export async function show() {
+const activeUsername = () => (own ? account.me.username : profileUser?.username) || null;
+function canonicalHash(username) {
+  if (!username) return;
+  const target = account.profileHash(username);
+  if (location.hash !== target) history.replaceState(null, '', location.search + target);
+}
+function setMode(isOwn) {
+  own = isOwn;
+  $('#me-page').classList.toggle('public-view', !isOwn);
+  $('#me-eyebrow').textContent = isOwn ? 'MY ACCOUNT' : 'SURGEON PROFILE';
+  const av = $('#me-avatar');
+  av.disabled = !isOwn;
+  av.title = isOwn ? 'Change profile picture' : '';
+  const whoBtns = $('#me-who').children;
+  if (whoBtns[0]) whoBtns[0].textContent = isOwn ? 'You' : 'Human';
+  if (whoBtns[1]) whoBtns[1].textContent = isOwn ? 'Your agents' : 'Agents';
+}
+
+/** Open a profile: `username` for #compete/u/<username>, or null for #compete/me. */
+export async function show(username = null, initialOp = null) {
   const mineNow = ++asked;
+  if (initialOp && OPERATIONS.includes(initialOp)) op = initialOp;
+  viewing = username || null;
   runs = null;
-  status('Loading your account.');
-  $('#me-name').textContent = 'My account';
+  profileUser = null;
+  const named = !!viewing;
+  setMode(!named);
+  status(named ? 'Loading profile.' : 'Loading your account.');
+  $('#me-name').textContent = viewing || 'My account';
   $('#me-about').textContent = '';
   $('#me-avatar').hidden = true;
-  $('#me-page').classList.add('signed-out');
+  $('#me-copy-link').hidden = true;
+  $('#me-page').classList.toggle('signed-out', !named);
   await account.ready;
   if (mineNow !== asked) return;
+
+  const isOwn = !named || (account.me.signedIn && !!account.me.username && account.sameHandle(viewing, account.me.username));
+  setMode(isOwn);
+
+  if (!isOwn) {
+    $('#me-page').classList.remove('signed-out');
+    let fetched;
+    try { fetched = await account.profile(viewing); } catch (err) {
+      if (mineNow !== asked) return;
+      const msg = err.status === 404 ? `No surgeon profile found for "${viewing}".` : `This profile could not be loaded (${err.message}).`;
+      status(msg, ['Back to leaderboard', () => { location.hash = '#compete'; }]);
+      return;
+    }
+    if (mineNow !== asked) return;
+    profileUser = fetched.user;
+    viewing = profileUser.username;
+    runs = fetched.runs;
+    canonicalHash(profileUser.username);
+    pickActiveTab();
+    head();
+    status('');
+    $('#me-page').classList.remove('empty');
+    draw();
+    return;
+  }
+
   $('#me-page').classList.toggle('signed-out', !account.me.signedIn);
   if (!account.accounts) return status('Accounts are not open on this copy of the site.');
   if (!account.me.signedIn) return status('Sign in to see your runs.', ['Sign in or create an account', () => account.signIn()]);
   if (account.me.error) return status(account.me.error);
+  if (account.me.username) {
+    viewing = account.me.username;
+    canonicalHash(account.me.username);
+  }
   head();
   keysShown();
   if (!account.me.username) return status('Choose a username first: your runs are kept under it.', ['Choose a username', () => ctx.askName()]);
@@ -80,12 +152,23 @@ export async function show() {
     return;
   }
   if (mineNow !== asked) return;
+  pickActiveTab();
   status('');
   $('#me-page').classList.remove('empty');
   draw();
 }
-// Sign in, out or rename while the page is up: start again.
-account.onChange((m) => { if (!$('#me-page').hidden && m.ready && (!!runs) !== (m.signedIn && !!m.username)) show(); });
+function pickActiveTab() {
+  if (!runs || !runs.length || runs.some((r) => r.surgery === op && r.player === whose)) return;
+  const sameOp = runs.find((r) => r.surgery === op);
+  const first = sameOp || runs[0];
+  if (first) { op = first.surgery; whose = first.player; }
+}
+// Sign in, out, or claim username while viewing your own profile (or someone you just signed in as): reload.
+account.onChange((m) => {
+  if ($('#me-page').hidden || !m.ready) return;
+  if (own && (!!runs) !== (m.signedIn && !!m.username)) show(viewing);
+  else if (!own && m.signedIn && m.username && viewing && account.sameHandle(viewing, m.username)) show(m.username);
+});
 
 function status(text, action) {
   const s = $('#me-status');
@@ -102,10 +185,21 @@ function status(text, action) {
 }
 
 function head() {
+  const av = $('#me-avatar'), copy = $('#me-copy-link');
+  if (!own) {
+    const u = profileUser;
+    if (!u) return;
+    av.hidden = false;
+    av.replaceChildren(account.avatarEl(u.username, u.avatar, 128, 'account-face me-avatar-face'));
+    copy.hidden = false;
+    $('#me-name').textContent = u.username;
+    $('#me-about').textContent = u.since ? `on the leaderboards since ${day(u.since)}` : '';
+    return;
+  }
   const m = account.me;
-  const av = $('#me-avatar');
   av.hidden = !m.signedIn;
   if (m.signedIn) av.replaceChildren(account.avatarEl(m.username || m.email, m.image, 128, 'account-face me-avatar-face'));
+  copy.hidden = !m.username;
   $('#me-name').textContent = m.username || 'No username yet';
   $('#me-about').textContent = [m.email, m.since && `on the leaderboards since ${day(m.since)}`].filter(Boolean).join(' · ');
   $('#me-rename').textContent = m.username ? 'Change username' : 'Choose a username';
@@ -134,7 +228,7 @@ function tiles(all, scored) {
   const tile = (label, value, sub) => el('div', 'me-tile', el('span', 'me-tile-label', label), el('b', '', value), el('span', 'me-tile-sub', sub || ''));
   const change = last.length && before.length ? mean(last) - mean(before) : null;
   $('#me-tiles').replaceChildren(
-    tile('Runs', String(scored.length), all.length > scored.length ? `and ${all.length - scored.length} under earlier rules` : whose === 'agent' ? 'by your agents' : 'handed in'),
+    tile('Runs', String(scored.length), all.length > scored.length ? `and ${all.length - scored.length} under earlier rules` : whose === 'agent' ? (own ? 'by your agents' : 'by their agents') : 'handed in'),
     tile('Best', best ? best.score.toFixed(1) : '–', best ? `${day(best.at)}, in ${clock(best.seconds)}` : 'no completed run yet'),
     tile(`Last ${last.length || 5}, on average`, last.length ? mean(last).toFixed(1) : '–',
       change === null ? (last.length ? 'too few runs to compare' : '') : `${change >= 0 ? '+' : '−'}${Math.abs(change).toFixed(1)} on the ${before.length} before`),

@@ -196,6 +196,8 @@ body:not(.watching) #player { display: none; }
 #board .who-avatar.agent-face svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #board .who-owner-face { width: 14px; height: 14px; font-size: 8px; vertical-align: -2px; }
 #board td.who strong { font-weight: 600; transition: color 0.12s; }
+#board .who-link { color: inherit; text-decoration: none; }
+#board .who-link:hover, #board .who-link:focus-visible { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 #board td.who small { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: 11.5px; line-height: 1.45; margin-top: 2px; }
 #board td.score { position: relative; font-size: 15px; line-height: 19.5px; font-weight: 600; }
 #board tr.over td { color: var(--muted); }
@@ -270,7 +272,7 @@ dialog.agent-dialog::backdrop, #verdict {
 
 /* ---------- Operating Theater: Docked Telemetry HUD, Replay Bar & Verdict ---------- */
 body.competing #section, body.competing #sidebar, body.competing #sidebar-backdrop,
-body.competing #sidebar-toggle, body.competing #sec-toggle, body.competing #topbar-compete,
+body.competing #sidebar-toggle, body.competing #sec-toggle,
 body.competing #update-note, body.competing #info-empty, body.competing #btn-isolate,
 body.competing #click-removes-wrap, body.competing #carve-reset, body.competing #log-toggle,
 body.competing #log-popover, body.competing #tool-advanced-row, body.competing #tool-help,
@@ -478,11 +480,12 @@ dialog.name-dialog { width: min(calc(100vw - 32px), 440px); }
   cursor: pointer; transition: border-color 0.14s, transform 0.14s;
 }
 .me-avatar[hidden] { display: none; }
-.me-avatar:hover, .me-avatar:focus-visible { border-color: var(--accent); transform: scale(1.03); }
+.me-avatar:hover:not(:disabled), .me-avatar:focus-visible:not(:disabled) { border-color: var(--accent); transform: scale(1.03); }
+.me-avatar:disabled { cursor: default; }
 .me-avatar-face { width: 54px; height: 54px; font-size: 22px; }
 .me-head h1 { display: flex; align-items: center; }
 .me-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.me-actions .btn { padding: 7px 12px; }
+.me-actions .btn { padding: 7px 12px; text-decoration: none; }
 .me-status:not([hidden]) { margin: 6px 0 0; font-size: 14px; color: var(--ink-secondary); }
 .me-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .me-bar #me-ops { flex: 1 1 520px; }
@@ -572,4 +575,7 @@ dialog.name-dialog { width: min(calc(100vw - 32px), 440px); }
 .me-danger { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
 .me-danger summary { cursor: pointer; color: var(--ink-secondary); }
 .me-danger p { color: var(--ink-secondary); line-height: 1.5; }
-#me-page.signed-out .me-actions { display: none; }
+#me-page.signed-out .me-own-only,
+#me-page.public-view .me-own-only,
+#me-page.public-view #me-agent,
+#me-page.public-view .me-danger { display: none; }
