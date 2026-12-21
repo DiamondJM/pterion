@@ -8,8 +8,8 @@
 // token as "Authorization: Bearer …" and it is checked here against Clerk's public keys. The
 // username belongs to this database, not to Clerk.
 //
-//   GET    /me                                           { username, keys, since }; username is null until chosen
-//   PUT    /me          { username }                     choose or change it
+//   GET    /me                                           { username, avatar, keys, since }; username is null until chosen
+//   PUT    /me          { username?, avatar? }           choose/change username and/or sync Clerk profile photo
 //   DELETE /me                                           forget the account; its runs stay under its last name
 //   GET    /me/runs                                      { runs }: every run of the account and its agents
 //   GET    /me/keys                                      { keys: [{ id, label, at, used }] }: the account's agent keys
@@ -39,9 +39,9 @@ const PER_HOUR = 30;              // runs from one address
 const MAX_BODY = 1_900_000;       // bytes; D1 takes at most 2 MB in a row
 const MAX_KEYS = 20;              // agent keys an account may hold at once
 
-// A run as the boards show it: under the account's present name when it has one.
-const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, COALESCE(u.username, r.username) AS username, r.model,
-  r.nickname, r.outcome, r.score, r.health, r.seconds`;
+// A run as the boards show it: under the account's present name and avatar when it has one.
+const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, COALESCE(u.username, r.username) AS username,
+  u.avatar, r.model, r.nickname, r.outcome, r.score, r.health, r.seconds`;
 const JOINED = 'runs r LEFT JOIN users u ON u.id = r.account';
 
 const reply = (value, status, headers) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -66,6 +66,16 @@ function one(v, what, of) {
 }
 /** What makes two usernames the same: case, width and accents of the same letter do not count. */
 const handle = (name) => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
+const AVATAR_HOSTS = new Set(['img.clerk.com', 'images.clerk.dev']);
+/** A Clerk-hosted profile image URL (without query params), or null to clear. */
+function avatarUrl(v) {
+  if (v === null || v === '') return null;
+  if (typeof v !== 'string' || v.length > 512) throw new Refusal('avatar must be a Clerk image URL');
+  let u;
+  try { u = new URL(v); } catch { throw new Refusal('avatar must be a valid URL'); }
+  if (u.protocol !== 'https:' || !AVATAR_HOSTS.has(u.hostname)) throw new Refusal('avatar must be hosted by Clerk');
+  return `${u.origin}${u.pathname}`;
+}
 
 async function json(request) {
   const body = await request.text();
@@ -130,7 +140,7 @@ async function caller(request, env) {
   if (!value) return null;
   if (kind === 'Bearer') {
     const id = await signedIn(value, env);
-    const { results } = await env.DB.prepare('SELECT id, username, at FROM users WHERE id = ?1').bind(id).all();
+    const { results } = await env.DB.prepare('SELECT id, username, avatar, at FROM users WHERE id = ?1').bind(id).all();
     return { id, user: results[0] || null };
   }
   if (kind === 'Agent') {
@@ -221,22 +231,40 @@ async function me(request, env) {
   const id = who.id, user = who.user;
   const count = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM agent_keys WHERE account = ?1').bind(id).all()).results[0].n;
   if (request.method === 'GET') {
-    return { status: 200, value: user ? { username: user.username, keys: await count(), since: user.at } : { username: null, keys: 0, since: null } };
+    return {
+      status: 200,
+      value: user
+        ? { username: user.username, avatar: user.avatar || null, keys: await count(), since: user.at }
+        : { username: null, avatar: null, keys: 0, since: null },
+    };
   }
   if (request.method === 'PUT') {
-    const name = line((await json(request)).username, 'username', 32);
+    const b = await json(request);
+    const hasName = 'username' in b && b.username !== undefined;
+    const hasAvatar = 'avatar' in b;
+    if (!hasName && !hasAvatar) throw new Refusal('username or avatar is needed');
+    const avatar = hasAvatar ? avatarUrl(b.avatar) : (user ? user.avatar || null : null);
+    if (!hasName) {
+      if (!user) throw new Refusal('choose a username for your account first', 409);
+      await env.DB.prepare('UPDATE users SET avatar = ?2 WHERE id = ?1').bind(id, avatar).run();
+      return { status: 200, value: { username: user.username, avatar, keys: await count(), since: user.at } };
+    }
+    const name = line(b.username, 'username', 32);
     if (name.length < 2) throw new Refusal('a username needs at least 2 characters');
     const other = await holder(name, env);
     if (other && other !== id) throw new Refusal(`${name} is taken by another account`, 409);
     // The runs take the new name too, so that they keep it if the account is deleted.
+    const since = user ? user.at : new Date().toISOString();
     if (user) {
       await env.DB.batch([
-        env.DB.prepare('UPDATE users SET username = ?2, handle = ?3 WHERE id = ?1').bind(id, name, handle(name)),
+        env.DB.prepare('UPDATE users SET username = ?2, handle = ?3, avatar = ?4 WHERE id = ?1').bind(id, name, handle(name), avatar),
         env.DB.prepare('UPDATE runs SET username = ?2 WHERE account = ?1').bind(id, name),
       ]);
+    } else {
+      await env.DB.prepare('INSERT INTO users (id, username, handle, avatar, at) VALUES (?1, ?2, ?3, ?4, ?5)')
+        .bind(id, name, handle(name), avatar, since).run();
     }
-    else await env.DB.prepare('INSERT INTO users (id, username, handle, at) VALUES (?1, ?2, ?3, ?4)').bind(id, name, handle(name), new Date().toISOString()).run();
-    return { status: 200, value: { username: name, keys: user ? await count() : 0, since: user ? user.at : new Date().toISOString() } };
+    return { status: 200, value: { username: name, avatar, keys: user ? await count() : 0, since } };
   }
   if (request.method === 'DELETE') {
     await env.DB.batch([

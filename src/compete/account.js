@@ -64,19 +64,79 @@ function go(to) {
   else if (url.hash !== location.hash) location.hash = url.hash;
 }
 
+const AVATAR_HOSTS = new Set(['img.clerk.com', 'images.clerk.dev']);
+/** Normalize a Clerk image URL to origin + pathname, or null if not hosted by Clerk. */
+export function normalizeAvatar(url) {
+  if (!url || typeof url !== 'string') return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && AVATAR_HOSTS.has(u.hostname) ? `${u.origin}${u.pathname}` : null;
+  } catch { return null; }
+}
+/** A sized avatar URL for Clerk's image CDN, or '' when invalid. */
+export function avatarSrc(url, size = 64) {
+  const base = normalizeAvatar(url);
+  return base ? `${base}?width=${size}&height=${size}&fit=crop` : '';
+}
+/** Circular avatar <img> with graceful fallback to an initial-letter badge. */
+export function avatarEl(name, url, size = 64, cls = 'account-face') {
+  const monogram = () => {
+    const s = document.createElement('span');
+    s.className = cls;
+    s.setAttribute('aria-hidden', 'true');
+    s.textContent = (name || '?').trim().charAt(0).toUpperCase() || '?';
+    return s;
+  };
+  const src = avatarSrc(url, size);
+  if (!src) return monogram();
+  const img = document.createElement('img');
+  img.className = cls;
+  img.src = src;
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  img.onerror = () => img.replaceWith(monogram());
+  return img;
+}
+
+const clerkAvatar = (u) => (u && u.hasImage ? normalizeAvatar(u.imageUrl) : null);
+let storedAvatar = undefined; // undefined until worker confirms avatar column support
+
 function details() {
   const u = clerk.user;
-  if (u) set({ email: (u.primaryEmailAddress && u.primaryEmailAddress.emailAddress) || '', image: u.hasImage ? u.imageUrl : '' });
+  if (!u) return;
+  const email = (u.primaryEmailAddress && u.primaryEmailAddress.emailAddress) || '';
+  const image = clerkAvatar(u) || '';
+  const changed = image !== me.image;
+  set({ email, image });
+  if (changed && me.username && storedAvatar !== undefined) syncAvatar(image || null);
+}
+
+async function syncAvatar(avatar) {
+  if (storedAvatar === undefined || avatar === storedAvatar || !me.username) return;
+  storedAvatar = avatar;
+  try {
+    const out = await call('/me', { method: 'PUT', body: { avatar } });
+    if ('avatar' in out) storedAvatar = out.avatar || null;
+  } catch (err) {
+    console.warn('Could not sync profile picture', err);
+  }
 }
 
 async function refresh() {
   const u = clerk.user;
+  storedAvatar = undefined;
   if (!u) return set({ ready: true, signedIn: false, id: null, username: null, email: '', image: '', keys: 0, since: null, error: '' });
   set({ ready: false, signedIn: true, id: u.id, username: null, error: '' }); // not ready until the service says who this is
   details();
   try {
-    const { username, keys, since } = await call('/me');
-    if (clerk.user && clerk.user.id === u.id) set({ ready: true, username, keys: keys || 0, since });
+    const out = await call('/me');
+    if (clerk.user && clerk.user.id === u.id) {
+      if ('avatar' in out) storedAvatar = out.avatar || null;
+      set({ ready: true, username: out.username, keys: out.keys || 0, since: out.since });
+      if (out.username && storedAvatar !== undefined) syncAvatar(clerkAvatar(u));
+    }
   } catch (err) {
     set({ ready: true, error: `Your account could not be reached (${err.message}).` });
   }
@@ -121,7 +181,9 @@ export async function manage() {
 
 /** Choose or change the username. Throws with the service's reason if it cannot be had. */
 export async function claim(username) {
-  const out = await call('/me', { method: 'PUT', body: { username } });
+  const avatar = clerk ? clerkAvatar(clerk.user) : null;
+  const out = await call('/me', { method: 'PUT', body: { username, avatar } });
+  if ('avatar' in out) storedAvatar = out.avatar || null;
   set({ username: out.username, keys: out.keys || 0, since: out.since });
   return out.username;
 }
