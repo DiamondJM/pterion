@@ -38,9 +38,11 @@ described further down. `#train` and `#compete` in the address go straight to ei
 | Look square-on at the cut | Face cut (F), or pick a View from side |
 | Lift out a bone flap | Craniotome (K): drag a loop on exposed bone |
 | Drill bone away | Burr (B): press and drag on bone; hold still to go deeper |
+| Open the dura | Dural knife (D): drag across exposed dura; a C-shaped or crossing cut reflects the flaps |
+| Take brain away slowly | Aspirator (U): press and drag on brain where the dura is open; Size sets the tip |
 | Make the craniotome cut lines, from burr holes and bone edges | Advanced craniotome, under the tool buttons (off by default) |
 | Undo a cut or a removal | Undo (Z) |
-| Put all cut bone back | Restore bone |
+| Put all cut bone, dura and brain back | Restore anatomy |
 | See what the tools touched | Tool log, under the tools; Save writes it to a file |
 | Point something out | Arrow (A), then drag from the tail to the tip; click an arrow, or press Delete for the last one, to delete it; Clear arrows deletes them all |
 
@@ -71,7 +73,7 @@ Ctrl + scroll still zooms, Shift + scroll still moves the slice). The craniotome
 off after each flap; the burr stays on until you press B or Esc. Cut bone is not carved out of the meshes: it is recorded
 in a 0.8 mm voxel volume that the bone shaders read (`src/carve.js`), so cuts are instant and can
 be undone. Cuts are saved in the browser and are still there after a reload or the next visit,
-until you press Restore bone or Restore all; the undo history, the view and which structures
+until you press Restore anatomy or Restore all; the undo history, the view and which structures
 are shown are not saved.
 
 The selected or hovered bone is drawn with a black outline, so its edges can be told apart from
@@ -108,6 +110,31 @@ a 6 mm burr, 3 mm for a 10 mm one), it opens the dura right through, as wide as 
 however long the burr is held over it. The holes are kept in a second voxel volume and are undone,
 saved and put back with the bone. In training, dura whose layer is off has been held back and is not
 opened; in a Compete run it is there whether it is displayed or not. The craniotome does not open dura.
+
+The dural knife opens dura the way it is opened in theatre. While you drag, a slit about 1 mm
+wide (`SLIT` in `src/main.js`) opens under the blade and shows the brain beneath it. When you let
+go, the cuts made so far are read together: the ends of a C or a U are joined by a straight line,
+and the flap inside it is reflected and hidden. A straight cut is only a slit. A second cut across
+it makes a cruciate opening: the four triangles between the limbs are reflected. A cut that closes
+on itself removes what it encloses. A flap has to stand at least 3 mm off the line joining its ends
+(`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit. The knife works on dura
+you can see, with no bone or brain in front of it. It cannot reach the brain or the cortical
+vessels under the dura; the tool log records only the sinuses and meningeal vessels it crosses.
+
+Once the dura is open, brain can be taken away. The aspirator melts it slowly, at about 0.3 mm a
+touch and no more than one touch every 70 ms (`CUSA_BITE` and `CUSA_EVERY`), with a tip of 1 to
+3 mm radius. The burr also drills brain where the dura is open, much faster: the ball sinks in by
+three quarters of its radius at a touch (`BRAIN_BURR_SINK`). Neither tool works through dura that
+is whole. Removed brain is kept in a third voxel volume (`src/braingrid.js` records which part of
+the brain each cell belongs to), so the walls of a cavity show grey and white matter and the
+ventricles where the cut has reached them. After every stroke, brain that has been cut free on all
+sides is lifted out, as loose bone is: cut round the anterior temporal lobe, for instance, and it
+comes away. Knife cuts and resected brain are undone, saved and put back with the bone.
+
+The dural knife and the aspirator are for training only, and are not offered in a Compete run.
+
+The tools are not used on a cross-section: turning it on goes back to Inspect, and the tool buttons
+are greyed out until it is off.
 
 If the files change while the page is open (after an update), a note at the bottom offers a
 reload.

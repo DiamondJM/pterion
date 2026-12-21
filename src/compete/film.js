@@ -208,7 +208,7 @@ export function read(evidence, carve) {
     const how = movement(s), t = Math.max(0, Number(s.t) || 0) * 1000;
     const from = Math.max(end, how ? s.from : t), to = Math.max(from, how ? s.to : t);
     end = to;
-    return { n: Number(s.n) || 0, from, to, cut: decode(String(s.cut || '')), dura: decode(String(s.dura || '')), how, tool: how && s.tool, r: how && s.r };
+    return { n: Number(s.n) || 0, from, to, cut: decode(String(s.cut || '')), dura: decode(String(s.dura || '')), brain: decode(String(s.brain || '')), how, tool: how && s.tool, r: how && s.r };
   });
   const live = f.live && typeof f.live === 'object' ? f.live : {};
   const track = (rows, ok) => (Array.isArray(rows) ? rows.filter((r) => Array.isArray(r) && Number.isFinite(r[0]) && ok(r[1])).sort((a, b) => a[0] - b[0]) : []);

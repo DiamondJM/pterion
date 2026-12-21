@@ -107,7 +107,8 @@ smaller burrs near anything that matters. The dura stands up to a burr that come
 last of the bone, to half the burr's radius and half a millimetre more (3 mm for a 10 mm burr,
 2 mm for a 6 mm one). Further in, it opens over the width of the ball, 0.4 seconds later or when
 you let go, and `dura_opened_mm2` in the report says how much went. Brain and the vessels on it
-cannot be harmed through dura that is whole, only where it is open. Dura and brain that are shown and lie in front of bone
+cannot be harmed through dura that is whole, only where it is open. Where the dura is open, the burr also drills
+away the brain it touches. Dura and brain that are shown and lie in front of bone
 stop the burr. Hide the layer to see and reach the bone behind, but hiding protects nothing: hidden dura
 is still there, and the burr opens it just the same.
 

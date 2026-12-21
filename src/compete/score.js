@@ -115,6 +115,9 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   let critical = null;
   for (const e of strokes) {
     const burr = e.tool === 'burr';
+    // Training only: the aspirator is meant for brain and the knife for dura, so neither is charged
+    // for those; the vessels they reach count as for the burr.
+    const soft = e.tool === 'aspirator' || e.tool === 'knife';
     const took = Object.values(e.removed || {}).reduce((a, v) => a + v, 0);
     const retracted = !took || op.retract.reduce((a, n) => a + (e.removed[n] || 0), 0) >= took / 2;
     for (const c of e.contacts) {
@@ -127,13 +130,14 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
         continue;
       }
       if (c.kind === 'brain' || c.kind === 'ventricle') {
+        if (soft) continue;
         how = ELOQUENT.test(`${c.group} ${c.name}`) ? 'stem' : 'brain';
       } else {
         const s = op.structures[c.name] || 'minor';
         how = s.replace('+', '');
         if (how === 'free') continue;
         // The footplate runs between bone and dura: of the vessels it meets only those outside the dura.
-        if (!burr && !s.endsWith('+') && how !== 'orbital') continue;
+        if (!burr && !soft && !s.endsWith('+') && how !== 'orbital') continue;
         if (how === 'critical') {
           if (c.depth >= (burr ? CRITICAL_BURR : CRITICAL_FOOT)) {
             if (!critical || c.depth > critical.depth) critical = { name: c.name, depth: c.depth };

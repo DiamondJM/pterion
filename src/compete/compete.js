@@ -832,7 +832,7 @@ export async function start({ surgery, player, username, model = null, dryRun = 
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
   atlas.hooks.tool = (tool, r, a, b, on) => { if (!run.moves.now) glance(true); run.moves.tool(ms(), tool, r, a, b, on); watch(); };
   atlas.hooks.dura = (from, to, r) => run.moves.dura(ms(), from, to, r);
-  atlas.hooks.stroke = (op_, holes) => { record(op_, holes); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
+  atlas.hooks.stroke = (op_, holes, brain) => { record(op_, holes, brain); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
   tick();
   note(dryRun ? 'Dry run — hand in any time to see your local score.' : `You can hand in once progress reaches ${HAND_IN}.`);
   clearInterval(run.timer);
@@ -849,10 +849,11 @@ function glance(sure) {
 }
 atlas.controls.addEventListener('change', () => glance()); // a page in the background has few timers, but this comes with every move
 
-/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, and how the tool moved. */
-function record(cut, holes) {
+/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, the brain it took, and how the tool moved. */
+function record(cut, holes, brain) {
   run.film.push({
     t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(atlas.carve, cut), ...(holes ? { dura: encode(atlas.torn, holes) } : {}),
+    ...(brain ? { brain: encode(atlas.resect, brain) } : {}),
     ...run.moves.end(ms()),
   });
 }

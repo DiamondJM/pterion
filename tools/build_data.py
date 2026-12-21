@@ -374,7 +374,7 @@ CNS_FLOOR_Z = 1380.0      # nothing is kept below this (the vagus runs on into t
 NECK_NERVES = {'CN IX Glossopharyngeal', 'CN X Vagus', 'CN XI Accessory', 'CN XII Hypoglossal'}
 
 # (pattern, kind, group, tissue), first match wins. Tissue picks the viewer's material and
-# cut colour: grey, white, nucleus, csf, plexus, dura, nerve.
+# cut colour: grey, white, nucleus, limbic, csf, plexus, dura, nerve.
 CNS_RULES = [(re.compile(p, re.I), k, g, t) for p, k, g, t in [
     (r'cervical nerve|thoracic nerve|phrenic|long thoracic|great auricular|lesser occipital|'
      r'transverse cervical|subclavian', None, None, None),
@@ -413,7 +413,7 @@ CNS_RULES = [(re.compile(p, re.I), k, g, t) for p, k, g, t in [
     (r'cerebell', 'brain', 'Cerebellum', 'grey'),
     (r'thalam|geniculate|habenula|pineal|hypothalamus|tuber cinereum|mammill|pituitary|subthalamic',
      'brain', 'Thalamus and hypothalamus', 'nucleus'),
-    (r'hippocampus|amygdala', 'brain', 'Limbic lobe and insula', 'nucleus'),
+    (r'hippocampus|amygdala', 'brain', 'Limbic lobe and insula', 'limbic'),
     (r'cingulate|parahippocampal|insula', 'brain', 'Limbic lobe and insula', 'grey'),
     (r'frontal gyrus|precentral|orbital gyrus|straight gyrus', 'brain', 'Frontal lobe', 'grey'),
     (r'postcentral|parietal lobule|supramarginal|angular gyrus|precuneus', 'brain', 'Parietal lobe', 'grey'),

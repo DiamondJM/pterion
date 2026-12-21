@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms } from './carve.js';
+import { VOXEL, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms } from './carve.js';
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
+import { BrainGrid } from './braingrid.js';
 import { log } from './log.js';
+import { flapRegions, rasterize } from './flaps.js';
 
 // Viewer space: X = patient left, Y = superior, Z = anterior. Units are millimetres.
 
@@ -104,8 +106,9 @@ const state = {
   layers: { bone: true, vessels: true, brain: true, ventricles: true, dura: true, nerves: true },
   boneOpacity: 1,
   clickRemoves: false,
-  tool: 'pointer', // 'pointer' | 'craniotome' | 'burr'
+  tool: 'pointer', // 'pointer' | 'craniotome' | 'burr' | 'knife' | 'aspirator'
   burrRadius: 3,
+  cusaRadius: 1.5, // the aspirator's tip, mm
   compete: false,  // a scored run is on: no undo of bone, no cross-section, every bone on show, cuts not saved
   locked: false,   // the bone tools are switched off (a run has ended)
   advanced: false, // craniotome starts at a hole, a cut or a bone edge and cuts a line; the flap lifts out once cut free
@@ -120,7 +123,9 @@ let groups = [];
 let defaultOff = new Set();
 const modelBox = new THREE.Box3();
 let carve = null; // bone removed by the craniotome and burr (see carve.js)
-let torn = null;  // dura opened by the burr, on the same grid
+let torn = null;  // dura opened by the burr or the dural knife, on the same grid
+let resect = null; // brain taken with the aspirator or the burr, on the same grid
+let brainGrid = null; // where the brain is, cell by cell (see braingrid.js)
 let grid = null;  // where the bone is, cell by cell (see bonegrid.js)
 let boneKey = ''; // the bones the grid was last built for
 let loaded = false;
@@ -179,8 +184,10 @@ const mats = {
 // ventricles are light blue casts of fluid, and a cut through one opens into it, onto the brain
 // that walls it (tools/build_brain.py makes those walls meet the ventricle).
 const TISSUE = {
-  white: { color: 0xefe5d4, rough: 0.55, cut: 0xe2d8c6, order: -7 },
-  grey: { color: 0xd9a99a, rough: 0.5, cut: 0xa9786e, order: -6 },
+  white: { color: 0xefe5d4, rough: 0.55, cut: 0xe2d8c6, order: -8 },
+  grey: { color: 0xd9a99a, rough: 0.5, cut: 0xa9786e, order: -7 },
+  // The hippocampus and amygdala: pale in the fresh brain, a shade lighter than the cortex.
+  limbic: { color: 0xe6c0b3, rough: 0.5, cut: 0xc69c90, order: -6 },
   nucleus: { color: 0xb5857f, rough: 0.55, cut: 0x7d5556, order: -5 },
   csf: { color: 0x4aa8dc, rough: 0.25, cut: 0x1c5670, order: -4, hollow: true, glass: 0.45 },
   plexus: { color: 0xcf5f6a, rough: 0.5, cut: 0xc9505c, order: -3 },
@@ -273,6 +280,9 @@ function boneShader(shader) {
 function carveShader(shader) { injectCarve(shader); }
 function duraShader(shader) { injectTorn(shader); injectMask(shader, this.userData.maskId || 0); }
 function litShader(shader) { injectCarve(shader); injectMask(shader, this.userData.maskId || 0); }
+function resectShader(shader) { injectResect(shader); injectMask(shader, this.userData.maskId || 0); }
+// Brain and ventricles: what the aspirator or the burr has taken is not drawn.
+const RESECTABLE = new Set(['white', 'grey', 'limbic', 'nucleus', 'csf', 'plexus']);
 for (const key of Object.keys(mats)) {
   if (THREADLIKE.has(key)) continue;
   mats[key].hover.userData.maskId = MASK.hover;
@@ -282,11 +292,14 @@ for (const key of ['bone', 'tooth']) {
   for (const m of Object.values(mats[key])) m.onBeforeCompile = key === 'bone' ? boneShader : litShader;
 }
 for (const m of Object.values(mats.dura)) m.onBeforeCompile = duraShader;
+for (const key of RESECTABLE) for (const m of Object.values(mats[key])) m.onBeforeCompile = resectShader;
 // Shadows have to respect removed bone too, or a craniotomy would let no light in. The same for dura.
 const duraDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 duraDepthMat.onBeforeCompile = (shader) => injectTorn(shader);
 const boneDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 boneDepthMat.onBeforeCompile = carveShader;
+const brainDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+brainDepthMat.onBeforeCompile = (shader) => injectResect(shader);
 
 /**
  * Per-vertex concavity in 0..1 (0.5 = flat, higher = hollow): how far a vertex sits below
@@ -401,13 +414,13 @@ for (const [key, order, color] of [
       stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
     }),
   );
-  cap.material.onBeforeCompile = key === 'bone' ? litShader : key === 'dura' ? duraShader : plainShader;
+  cap.material.onBeforeCompile = key === 'bone' ? litShader : key === 'dura' ? duraShader : RESECTABLE.has(key) ? resectShader : plainShader;
   if (THREADLIKE.has(key)) cap.layers.set(VESSEL_LAYER);
   cap.renderOrder = order + 0.5;
   planeObj.add(cap);
   // Bone and dura caps can discard pixels inside carved/torn openings, leaving stencil non-zero
   // there; a zero-cost reset quad clears those pixels in-pass when carve or torn is active.
-  const reset = (key === 'bone' || key === 'dura') ? makeCapReset(order + 0.55) : null;
+  const reset = (key === 'bone' || key === 'dura' || RESECTABLE.has(key)) ? makeCapReset(order + 0.55) : null;
   caps[key] = {
     order, cap, reset,
     back: stencilMaterial(THREE.BackSide, THREE.IncrementWrapStencilOp),
@@ -449,6 +462,14 @@ carveClear.renderOrder = carvePass.order + 0.9;
 carveClear.visible = false;
 carveClear.raycast = () => {};
 scene.add(carveClear);
+
+// Walls of a cavity in the brain (see brainWallMaterial): one box laid over everything taken.
+const brainWall = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), brainWallMaterial(maskUniforms.uMaskOn));
+brainWall.renderOrder = 11;
+brainWall.frustumCulled = false;
+brainWall.visible = false;
+brainWall.raycast = () => {};
+scene.add(brainWall);
 
 // The highlighted (selected or hovered) bone gets its own cut colour and a black outline on
 // the cut, so its edges can be told apart from the neighbouring bones in cross-section.
@@ -679,6 +700,7 @@ function addPart(meta, id, name, positions, indices) {
     return s;
   });
   if (capKey === 'dura') mesh.customDepthMaterial = duraDepthMat;
+  if (RESECTABLE.has(capKey)) mesh.customDepthMaterial = brainDepthMat;
   let carveMeshes = [];
   if (capKey === 'bone') {
     mesh.customDepthMaterial = boneDepthMat;
@@ -744,7 +766,10 @@ async function load() {
   for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
   carve = new CarveVolume(skull);
   torn = new CarveVolume(skull, { uniforms: Object.values(tornUniforms), solid: false });
+  resect = new CarveVolume(skull, { uniforms: Object.values(resectUniforms), solid: false });
   grid = new BoneGrid(carve);
+  brainGrid = new BrainGrid(resect, parts.filter((p) => p.kind === 'brain'));
+  brainWallUniforms.uBrainTex.value = brainGrid.texture;
   await loadOrbits();
   await loadCuts();
   buildTree();
@@ -808,7 +833,7 @@ function syncClipCulling() {
   for (const [key, entry] of Object.entries(caps)) {
     const show = on && !!capActive[key];
     entry.cap.visible = show;
-    if (entry.reset) entry.reset.visible = show && (key === 'dura' ? !!torn?.active : !!carve?.active);
+    if (entry.reset) entry.reset.visible = show && (key === 'dura' ? !!torn?.active : key === 'bone' ? !!carve?.active : !!resect?.active);
   }
 }
 
@@ -823,6 +848,7 @@ function refreshVisibility() {
   barriers = parts.filter((p) => p.shown && p.solid && p.capKey !== 'bone');
   barrierShown = barriers.some((p) => p.kind === 'dura' || p.kind === 'brain');
   syncGrid();
+  syncResect();
   logVisibility();
   if (state.hovered && !state.hovered.shown) setHovered(null);
   hlDirty = true;
@@ -949,7 +975,7 @@ function removeParts(list) {
 // Bone cuts are kept in the browser (IndexedDB) so they are still there after a reload. Only
 // the cuts are kept: not the undo history, the view, or which structures are shown.
 // (the database keeps the app's first name, so cuts saved before the rename are still found)
-const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts', TORN_KEY = 'dura';
+const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts', TORN_KEY = 'dura', RESECT_KEY = 'brain', KNIFE_KEY = 'knife';
 function cutsStore(mode) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(CUTS_DB, 1);
@@ -970,7 +996,8 @@ function saveCuts() {
   cutsTimer = setTimeout(async () => {
     if (state.compete) return; // a run began in the meantime and cleared them
     try {
-      const snaps = [[CUTS_KEY, carve.snapshot()], [TORN_KEY, torn.snapshot()]];
+      const snaps = [[CUTS_KEY, carve.snapshot()], [TORN_KEY, torn.snapshot()], [RESECT_KEY, resect.snapshot()],
+        [KNIFE_KEY, knifeLines.length ? knifeLines.map(({ pts, n }) => ({ pts, n })) : null]];
       const store = await cutsStore('readwrite');
       for (const [key, snap] of snaps) if (snap) store.put(snap, key); else store.delete(key);
     } catch (err) { console.warn('Cuts could not be saved', err); }
@@ -984,9 +1011,14 @@ async function loadCuts() {
       get.onsuccess = () => resolve(get.result);
       get.onerror = () => reject(get.error);
     });
-    const [cuts, holes] = await Promise.all([read(CUTS_KEY), read(TORN_KEY)]);
+    const [cuts, holes, taken, knife] = await Promise.all([read(CUTS_KEY), read(TORN_KEY), read(RESECT_KEY), read(KNIFE_KEY)]);
     if (cuts) carve.restore(renderer, cuts);
     if (holes) torn.restore(renderer, holes);
+    if (taken) resect.restore(renderer, taken);
+    if (Array.isArray(knife)) knifeLines = knife.filter((l) => Array.isArray(l.pts) && Array.isArray(l.n));
+    // Open the flaps again from the saved cuts: it only ever adds to the holes, and it fills in
+    // anything a flap saved by an earlier version of knifeReflect left behind.
+    if (knifeLines.length) knifeReflect();
   } catch (err) { console.warn('Saved cuts could not be read', err); }
 }
 
@@ -1000,6 +1032,8 @@ function undoRemove() {
   } else {
     if (last.carve) carve.undo(renderer, last.carve);
     if (last.torn) torn.undo(renderer, last.torn);
+    if (last.resect) resect.undo(renderer, last.resect);
+    if (last.knife) knifeLines = knifeLines.filter((l) => !last.knife.includes(l));
     if (last.event) last.event.undone = true;
     log.add('undo', { what: 'bone' });
     syncCarve();
@@ -1015,7 +1049,7 @@ function restoreAll() {
   for (const p of parts) p.on = startsOn(p);
   state.undo.length = 0;
   $('#btn-undo').disabled = true;
-  if (carve) { carve.clear(renderer); torn.clear(renderer); syncCarve(); saveCuts(); bonePutBack('all'); }
+  if (carve) { carve.clear(renderer); torn.clear(renderer); resect.clear(renderer); knifeLines = []; syncCarve(); saveCuts(); bonePutBack('all'); }
   refreshVisibility();
   syncIsolateUI();
 }
@@ -1025,6 +1059,8 @@ function restoreBone() {
   if (state.compete) return;
   carve.clear(renderer);
   torn.clear(renderer);
+  resect.clear(renderer);
+  knifeLines = [];
   state.undo = state.undo.filter(Array.isArray);
   $('#btn-undo').disabled = !state.undo.length;
   syncCarve();
@@ -1036,6 +1072,26 @@ function restoreBone() {
 function bonePutBack(what) {
   for (const e of log.events) if (e.type === 'stroke') e.undone = true;
   log.add('restore', { what });
+}
+
+/** Show or hide the walls of brain taken away, and keep their box current. */
+function syncResect() {
+  if (!resect) return;
+  const show = resect.active && state.layers.brain && parts.some((p) => p.kind === 'brain' && p.shown);
+  if (show) {
+    const b = resect.boundsBox();
+    if (b) brainGrid.showSolid(renderer, b);
+    const lo = resect.bounds.min, hi = resect.bounds.max;
+    brainWallUniforms.uRBoxMin.value.copy(lo).addScalar(-1.5);
+    brainWallUniforms.uRBoxMax.value.copy(hi).addScalar(1.5);
+    brainWall.position.copy(lo).add(hi).multiplyScalar(0.5);
+    brainWall.scale.copy(hi).sub(lo).addScalar(3);
+  }
+  brainWall.visible = show;
+  if (state.section.on) syncClipCulling();
+  hlDirty = true;
+  invalidateShadows();
+  requestRender();
 }
 
 const carveBoxPad = new THREE.Box3();
@@ -1058,7 +1114,8 @@ function syncCarve() {
   }
   carveClear.visible = show;
   if (state.section.on) syncClipCulling();
-  $('#carve-reset').disabled = !carve.active;
+  $('#carve-reset').disabled = !carve.active && !torn.active && !resect.active;
+  syncResect();
   hlDirty = true;
   invalidateShadows();
   requestRender();
@@ -1117,20 +1174,34 @@ function pickAt(clientX, clientY, hit) {
     const clipped = isClipped(part);
     const checkCarve = part.capKey === 'bone' && carve && carve.active;
     const checkTorn = part.kind === 'dura' && torn && torn.active;
+    const checkResect = RESECTABLE.has(part.matKey) && resect && resect.active;
     let limit = isGhostBone ? bestBoneDist : bestDist;
     bvhOf(part).anyHit(o.x, o.y, o.z, d.x, d.y, d.z, limit, (t) => {
       if (t >= limit) return false;
-      if (clipped || checkCarve || checkTorn) {
+      if (clipped || checkCarve || checkTorn || checkResect) {
         vPick.set(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t);
         if (clipped && clipPlane.distanceToPoint(vPick) < 0) return false;
         if (checkCarve && carve.removedAt(vPick)) return false;
         if (checkTorn && torn.removedAt(vPick)) return false;
+        if (checkResect && resect.removedAt(vPick)) return false;
       }
       limit = t;
       if (isGhostBone) { bestBoneDist = t; bestBone = part; }
       else { bestDist = t; bestPart = part; }
       return false;
     });
+  }
+  // The walls of a cavity in the brain are drawn from the resection volume, not from a mesh: the
+  // brain the ray first meets there belongs to whichever part owns that cell.
+  if (resect && resect.active && state.layers.brain) {
+    const wall = brainRun();
+    if (wall && wall.t < bestDist - 0.05) {
+      const v = resect, q = vPick.copy(d).multiplyScalar(wall.t + 0.3).add(o);
+      const x = Math.floor((q.x - v.min.x) / VOXEL), y = Math.floor((q.y - v.min.y) / VOXEL), z = Math.floor((q.z - v.min.z) / VOXEL);
+      const owner = x > 0 && y > 0 && z > 0 && x < v.nx - 1 && y < v.ny - 1 && z < v.nz - 1
+        ? brainGrid.partAt(x + y * v.nx + z * v.nx * v.ny) : null;
+      if (owner && owner.mesh.visible) { bestPart = owner; bestDist = wall.t; }
+    }
   }
   if (hit) hit.t = bestPart ? bestDist : bestBone ? bestBoneDist : Infinity;
   return bestPart || bestBone;
@@ -1520,6 +1591,8 @@ function setSection(on) {
   state.section.on = on;
   syncSectionUI();
   applySectionMode();
+  if (on && state.tool !== 'pointer') setTool('pointer'); // the tools are not used on a cross-section
+  else syncToolUI();
 }
 
 function moveSlice(mm) {
@@ -2049,8 +2122,11 @@ function crosses(list, tMax) {
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
   const there = (t) => !state.section.on || clipPlane.distanceToPoint(vBar.copy(d).multiplyScalar(t).add(o)) >= 0; // not on the cut-away side
   const closed = (t) => !torn.removedAt(vBar.copy(d).multiplyScalar(t).add(o)) && there(t); // nor where the dura has been opened
+  const kept = (t) => !resect.removedAt(vBar.copy(d).multiplyScalar(t).add(o)) && there(t); // nor where the brain has been taken
   for (const p of list) {
-    const accept = p.kind === 'dura' && torn.active ? closed : state.section.on ? there : null;
+    const accept = p.kind === 'dura' && torn.active ? closed
+      : (p.kind === 'brain' || p.kind === 'ventricle') && resect.active ? kept
+        : state.section.on ? there : null;
     const g = p.mesh.geometry, sph = g.boundingSphere;
     const along = vBar.copy(sph.center).sub(o).dot(d);
     if (along - sph.radius > tMax || along + sph.radius < 0) continue;
@@ -2080,7 +2156,7 @@ function toolRunAt(clientX, clientY) {
 }
 
 function setTool(tool) {
-  if (state.locked) tool = 'pointer';
+  if (state.locked || state.section.on || (state.compete && (tool === 'knife' || tool === 'aspirator'))) tool = 'pointer';
   if (tool !== 'pointer' && arrowMode) setArrowMode(false); // a bone tool and the arrow pen take the same drag
   state.tool = tool;
   setHovered(null);
@@ -2090,13 +2166,21 @@ function setTool(tool) {
 }
 
 function syncToolUI() {
-  for (const b of $('#tool').children) b.classList.toggle('on', b.dataset.v === state.tool);
+  for (const b of $('#tool').children) {
+    b.classList.toggle('on', b.dataset.v === state.tool);
+    if (b.dataset.v === 'pointer') continue;
+    b.dataset.title ??= b.title;
+    b.disabled = state.section.on;
+    b.title = state.section.on ? 'Turn the cross-section off to use the tools' : b.dataset.title;
+  }
   $('#burr-size-row').hidden = state.tool !== 'burr';
   $('#burr-size-out').textContent = `${(state.burrRadius * 2).toFixed(0)} mm`;
+  $('#cusa-size-row').hidden = state.tool !== 'aspirator';
+  $('#cusa-size-out').textContent = `${(state.cusaRadius * 2).toFixed(0)} mm`;
   const advRow = $('#tool-advanced-row');
   if (advRow) advRow.hidden = state.tool !== 'craniotome';
   const opts = $('#tool-options');
-  if (opts) opts.hidden = !(state.tool === 'burr' || (state.tool === 'craniotome' && !state.compete));
+  if (opts) opts.hidden = !(state.tool === 'burr' || state.tool === 'aspirator' || (state.tool === 'craniotome' && !state.compete));
   $('#tool-advanced').checked = state.advanced;
   const hint = $('#tool-hint'), help = $('#tool-help');
   if (help) {
@@ -2106,10 +2190,22 @@ function syncToolUI() {
   const guide = state.tool === 'burr'
     ? {
       title: 'Burr',
-      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura and brain in front of bone stop it; a stroke may start on them and cuts once it reaches bone.',
+      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A stroke may start on dura or brain and cuts once it reaches what it can cut.',
       controls: ['Drag on bone to drill', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
     }
-    : state.advanced
+    : state.tool === 'knife'
+      ? {
+        title: 'Dural knife',
+        text: 'Drag across exposed dura to cut it; the cut is a slit about a millimetre wide. When you let go, a curved cut is joined end to end by a straight hinge and the flap between folds back. A straight cut stays a slit. Cuts that cross open a flap between each pair of neighbouring limbs: a second limb across a straight cut makes a cruciate opening.',
+        controls: ['Drag on dura to cut', 'Curve it for a flap', 'Cross cuts for a cruciate', 'Esc to inspect'],
+      }
+      : state.tool === 'aspirator'
+        ? {
+          title: 'Ultrasonic aspirator',
+          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. Brain cut free all round comes away by itself.',
+          controls: ['Drag on brain to aspirate', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
+        }
+        : state.advanced
       ? {
         title: 'Advanced craniotome',
         text: 'Start at a burr hole at least 6 by 8 mm, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round.',
@@ -2146,7 +2242,7 @@ function toolHover() {
   setHovered(null);
   if (performance.now() >= tipHold) tooltip.hidden = true;
   const burr = state.tool === 'burr';
-  if (!burr && state.advanced) {
+  if (state.tool === 'craniotome' && state.advanced) {
     // The craniotome can only go in where the bone has an edge: a hole, a cut, or its own. A
     // stroke may also start on dura or brain and be dragged to such an edge.
     const entry = entryNear(pointer.x, pointer.y);
@@ -2157,18 +2253,29 @@ function toolHover() {
     showBurrRing(null);
     return;
   }
+  if (state.tool === 'knife') {
+    canvas.style.cursor = duraAt(pointer.x, pointer.y) ? 'crosshair' : overTissue(pointer.x, pointer.y) ? 'not-allowed' : '';
+    showBurrRing(null);
+    return;
+  }
+  if (state.tool === 'aspirator') {
+    const at = cusaTarget(pointer.x, pointer.y, null);
+    canvas.style.cursor = at ? 'crosshair' : overTissue(pointer.x, pointer.y) || toolRunAt(pointer.x, pointer.y) ? 'not-allowed' : '';
+    showBurrRing(at ? { tIn: at.t } : null, state.cusaRadius);
+    return;
+  }
   const hit = burr ? burrTarget(pointer.x, pointer.y, null) : toolRunAt(pointer.x, pointer.y);
   canvas.style.cursor = hit || overTissue(pointer.x, pointer.y) ? 'crosshair' : '';
   showBurrRing(burr && hit ? { tIn: hit.t } : null);
 }
 
-function showBurrRing(run) {
+function showBurrRing(run, radius = state.burrRadius) {
   if (!run) { burrRing.setAttribute('visibility', 'hidden'); return; }
   const r = stage.getBoundingClientRect();
   const mmPerPx = 2 * run.tIn * Math.tan(rad(camera.fov) / 2) / r.height;
   burrRing.setAttribute('cx', pointer.x - r.left);
   burrRing.setAttribute('cy', pointer.y - r.top);
-  burrRing.setAttribute('r', Math.max(2, state.burrRadius / mmPerPx));
+  burrRing.setAttribute('r', Math.max(2, radius / mmPerPx));
   burrRing.setAttribute('visibility', 'visible');
 }
 
@@ -2176,7 +2283,35 @@ stage.addEventListener('pointerdown', (e) => {
   if (state.tool === 'pointer' || state.locked || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey || spaceDown || toolDrag || pinchDrag || touchHold) return;
   if (state.section.on && e.altKey) return;          // Alt-drag still turns the cut plane
   if (gizmo.enabled && gizmo.axis !== null) return;  // on a ring
-  if (!state.layers.bone) return;
+  const soft = state.tool === 'knife' || state.tool === 'aspirator';
+  if (!state.layers.bone && !soft) return;
+  if (soft) {
+    // The knife on dura, the aspirator on brain; started over other tissue they idle until they reach it.
+    const hit = state.tool === 'knife' ? duraAt(e.clientX, e.clientY) : cusaTarget(e.clientX, e.clientY, null);
+    if (!hit && !overTissue(e.clientX, e.clientY) && !toolRunAt(e.clientX, e.clientY)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    controls.enabled = false;
+    toolDrag = {
+      id: e.pointerId, tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
+      began: performance.now(), contacts: new Map(), giving: [], torn: 0, lines: [], off: 0, bit: 0, cutting: true,
+    };
+    pointer.x = e.clientX; pointer.y = e.clientY;
+    if (state.tool === 'knife') {
+      torn.begin();
+      knifeTo(e.clientX, e.clientY);
+    } else {
+      resect.begin();
+      cusaAt(e.clientX, e.clientY);
+      toolDrag.timer = setInterval(() => {
+        if (performance.now() - toolDrag.moved > 70) cusaAt(pointer.x, pointer.y);
+      }, CUSA_EVERY + 5);
+    }
+    window.addEventListener('pointermove', onToolMove);
+    window.addEventListener('pointerup', onToolEnd);
+    window.addEventListener('pointercancel', onToolEnd);
+    return;
+  }
   // A stroke may begin on bone, or on dura or brain: there the tool is on but idle, and starts
   // cutting when it is dragged onto bone. That is how leftover bits of bone are painted away
   // from inside an opening, and how a craniotomy is extended with a half-moon that starts and
@@ -2196,6 +2331,7 @@ stage.addEventListener('pointerdown', (e) => {
   if (state.tool === 'burr') {
     carve.begin();
     torn.begin();
+    resect.begin();
     toolDrag.cutting = true;
     burrAt(e.clientX, e.clientY);
     // Holding still keeps grinding: each tick takes the newly exposed surface down further.
@@ -2242,6 +2378,11 @@ function onToolMove(e) {
   if (toolDrag.tool === 'burr') {
     toolDrag.moved = performance.now();
     burrAt(e.clientX, e.clientY);
+  } else if (toolDrag.tool === 'aspirator') {
+    toolDrag.moved = performance.now();
+    cusaAt(e.clientX, e.clientY);
+  } else if (toolDrag.tool === 'knife') {
+    knifeTo(e.clientX, e.clientY);
   } else if (toolDrag.kerf) {
     if (toolDrag.cutting) kerfTo(e.clientX, e.clientY);
     else if (!toolDrag.lifted) kerfSeek(e.clientX, e.clientY);
@@ -2265,8 +2406,11 @@ function onToolEnd(e) {
     // The craniotome stays on from cut to cut, and switches off once a flap has come away.
     dropTip();
     if (drag.cutting && finishStroke(drag) >= FLAP_MIN) setTool('pointer');
-  } else if (drag.tool === 'burr') {
+  } else if (drag.tool === 'burr' || drag.tool === 'aspirator') {
+    burrRing.setAttribute('visibility', 'hidden');
     finishStroke(drag);
+  } else if (drag.tool === 'knife') {
+    finishKnife(drag);
   } else if (e.type !== 'pointercancel') {
     // One flap per use: the tool switches itself off once a cut has been made, so the next
     // drag turns the head. A loop that cut nothing leaves it on for another try.
@@ -2297,10 +2441,12 @@ function liftLoose() {
 function finishStroke(drag) {
   duraGives(drag, true);
   const freed = liftLoose();
-  const op = carve.end(), holes = torn.end();
-  pushCarveUndo(op, logStroke(drag, op, freed), holes);
+  drag.brainFreed = drag.tookBrain ? liftLooseBrain() : 0;
+  const op = carve.end(), holes = torn.end(), taken = resect.end();
+  drag.brainOp = taken;
+  pushCarveUndo(op, logStroke(drag, op, freed), holes, taken);
   syncCarve();
-  if (hooks.stroke) hooks.stroke(op, holes);
+  if (hooks.stroke) hooks.stroke(op, holes, taken);
   return freed;
 }
 
@@ -2334,9 +2480,12 @@ function beginCompete(show = []) {
   $('#btn-undo').disabled = true;
   carve.clear(renderer);
   torn.clear(renderer);
+  resect.clear(renderer);
+  knifeLines = [];
   syncCarve();
   refreshVisibility();
   log.clear();
+  syncToolUI();
 }
 
 /**
@@ -2430,9 +2579,9 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
   };
 }
 
-function pushCarveUndo(op, event = null, holes = null) {
-  if ((!op && !holes) || state.compete) return; // bone taken in a run stays taken
-  state.undo.push({ carve: op, torn: holes, event });
+function pushCarveUndo(op, event = null, holes = null, taken = null, knife = null) {
+  if ((!op && !holes && !taken && !knife) || state.compete) return; // bone taken in a run stays taken
+  state.undo.push({ carve: op, torn: holes, resect: taken, knife, event });
   $('#btn-undo').disabled = false;
   saveCuts();
 }
@@ -2555,7 +2704,7 @@ function touch(drag, c, r, dir, footplate = false) {
   const whole = (x, y, z) => !(torn.active && torn.sample(x, y, z) > 0.5) && !giving(drag, x, y, z);
   for (const p of softParts) {
     const isDura = p.kind === 'dura';
-    if (isDura && (footplate || !dura.includes(p))) continue;
+    if (isDura && (footplate || drag.tool === 'aspirator' || !dura.includes(p))) continue; // the aspirator does not open dura
     const shielded = !isDura && !unshielded(p), reached = inside(p) ? bare : inView;
     if (shielded && under) continue;
     const g = p.mesh.geometry, s = g.boundingSphere, reach = s.radius + r;
@@ -2578,14 +2727,18 @@ function touch(drag, c, r, dir, footplate = false) {
 
 function logStroke(drag, op, freed = 0) {
   const removed = op ? grid.removed(op) : {};
-  // A stroke that took no bone and touched nothing is not worth a line.
-  if (!freed && !drag.blocked && !drag.contacts.size && !Object.keys(removed).length) return null;
+  const brain = drag.brainOp ? brainGrid.removed(drag.brainOp) : {};
+  // A stroke that took nothing and touched nothing is not worth a line.
+  if (!freed && !drag.blocked && !drag.contacts.size && !Object.keys(removed).length && !Object.keys(brain).length) return null;
   const contacts = [...drag.contacts]
     .map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: Math.round(h.depth * 10) / 10, samples: h.samples, shown: h.shown }))
     .sort((a, b) => b.depth - a.depth);
   const e = { tool: drag.tool, advanced: state.advanced, ms: Math.round(performance.now() - drag.began) };
   if (drag.tool === 'burr') e.size = state.burrRadius * 2;
+  if (drag.tool === 'aspirator') e.size = state.cusaRadius * 2;
   e.removed = removed;
+  if (Object.keys(brain).length) e.brain = brain; // mm3 of brain taken, by part
+  if (drag.brainFreed) e.brainFreed = drag.brainFreed;
   e.contacts = contacts;
   if (drag.torn) e.torn = Math.round(drag.torn * 10) / 10; // mm2 of dura opened
   if (freed) e.freed = freed;
@@ -2653,10 +2806,14 @@ function burrTarget(clientX, clientY, drag) {
     }
     if (tRim < (t < 0 ? Infinity : run.tIn - r)) { t = tRim; sink = -0.2 * r; }
   }
+  // Brain in view where the dura is open, nearer than any bone found: the burr goes into it.
+  let brain = false;
+  const bt = resect ? brainTarget(clientX, clientY) : null;
+  if (bt && bt.t <= limit && (t < 0 || bt.t < t - 0.1)) { t = bt.t; sink = BRAIN_BURR_SINK * r; brain = true; }
   if (t < 0) return null;
   // Held still on a spot that did not get deeper last time: lean in a little more each tick.
-  const push = started && drag.push ? drag.push : 0;
-  return { t, c: new THREE.Vector3().copy(d).multiplyScalar(t - sink + push).add(o) };
+  const push = started && drag.push && !brain ? drag.push : 0;
+  return { t, brain, c: new THREE.Vector3().copy(d).multiplyScalar(t - sink + push).add(o) };
 }
 
 /** Grind at the cursor. */
@@ -2682,11 +2839,13 @@ function burrAt(clientX, clientY) {
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
         carve.sphere(renderer, vRun.lerpVectors(last, c, k / n), r);
         touch(drag, vRun, r, vRayD);
+        takeBrain(drag, vRun, r, vRayD);
       }
     }
   }
   carve.sphere(renderer, c, r);
   touch(drag, c, r, vRayD);
+  if (takeBrain(drag, c, r, vRayD) || drag.tookBrain) syncResect();
   drag.last = c;
   if (!carveClear.visible) syncCarve();
   else invalidateShadows();
@@ -2978,6 +3137,417 @@ function kerfAt(clientX, clientY) {
   else invalidateShadows();
   requestRender();
   return true;
+}
+
+// ---------------------------------------------------------------- brain: what the burr and aspirator reach
+//
+// Brain can be taken once the dura over it is open: the burr takes it fast, as it takes whatever
+// it is put into, and the ultrasonic aspirator takes it a little at a time. What has been taken is
+// kept in `resect`, a third volume on the same grid. A piece of brain cut free all round comes
+// away, as a loose piece of bone does (BrainGrid.freePieces).
+
+const BRAIN_BURR_SINK = 0.25; // of the radius: how far in front of the brain's surface the burr's centre rides (so it sinks in by 0.75 r a touch)
+const CUSA_BITE = 0.3;        // mm of brain the aspirator takes at a touch
+const CUSA_EVERY = 70;        // ms: the least time between two touches, so it goes no faster than CUSA_BITE / CUSA_EVERY
+const CUSA_SIZES = [1, 1.5, 2, 3]; // mm: the tip's radius
+
+const presentBrain = (p) => notClipped(p) && !(resect.active && resect.sample(p.x, p.y, p.z) > 0.5);
+
+/** Crossings of the raycaster's ray with displayed brain, sorted. */
+function brainRayHits() {
+  const o = raycaster.ray.origin, d = raycaster.ray.direction, hits = [];
+  for (const p of parts) {
+    if (p.kind !== 'brain' || !p.shown) continue;
+    const sph = p.mesh.geometry.boundingSphere;
+    const along = vBar.copy(sph.center).sub(o).dot(d);
+    if (along + sph.radius < 0 || vBar.lengthSq() - along * along > sph.radius * sph.radius) continue;
+    bvhOf(p).anyHit(o.x, o.y, o.z, d.x, d.y, d.z, Infinity, (t) => { hits.push({ t, part: p }); return false; });
+  }
+  return hits.sort((a, b) => a.t - b.t);
+}
+
+/** The first brain still there along the raycaster's ray: { t, point }, or null. */
+function brainRun() {
+  const hits = brainRayHits(), o = raycaster.ray.origin, d = raycaster.ray.direction;
+  const at = (t) => vRun.copy(d).multiplyScalar(t).add(o);
+  const inside = new Set();
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i], entering = !inside.has(h.part);
+    if (entering) inside.add(h.part); else inside.delete(h.part);
+    if (entering && presentBrain(at(h.t + 0.05))) return { t: h.t, point: at(h.t).clone() };
+    if (inside.size && i + 1 < hits.length) {
+      for (let t = h.t + 0.2; t < hits[i + 1].t; t += 0.4) if (presentBrain(at(t))) return { t, point: at(t).clone() };
+    }
+  }
+  return null;
+}
+
+/**
+ * Brain the burr or aspirator may work on under a point of the screen: in view, with no bone left
+ * in front of it and no dura that is still whole. { t, run } or null; `run` is the bone the same ray
+ * meets, if any.
+ */
+function brainTarget(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  if (!state.layers.brain) return null;
+  const hit = brainRun();
+  if (!hit) return null;
+  const bone = state.layers.bone ? boneRun() : null;
+  if (bone && bone.tIn < hit.t - 0.3) return null;           // bone in front
+  if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  if (crosses(duraHere(), hit.t - 0.2)) return null;          // dura that has not been opened
+  return { t: hit.t, point: hit.point };
+}
+
+/**
+ * Whether a ball at c reaches brain through dura that is open: from its near side to its centre
+ * nothing whole is in the way, and either the centre is in the brain's own space or the way from it
+ * to the brain nearest by is open too.
+ */
+function brainOpenTo(c, r, dir) {
+  if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  const dura = duraHere();
+  if (covered(dura, vPole.copy(dir).multiplyScalar(-r).add(c), c.x, c.y, c.z)) return false;
+  const v = resect, x = Math.floor((c.x - v.min.x) / VOXEL), y = Math.floor((c.y - v.min.y) / VOXEL), z = Math.floor((c.z - v.min.z) / VOXEL);
+  if (x > 0 && y > 0 && z > 0 && x < v.nx - 1 && y < v.ny - 1 && z < v.nz - 1 && brainGrid.partAt(x + y * v.nx + z * v.nx * v.ny)) return true;
+  for (const p of brainGrid.parts) {
+    const s = p.mesh.geometry.boundingSphere, reach = s.radius + r;
+    if (s.center.distanceToSquared(c) > reach * reach) continue;
+    if (bvhOf(p).nearest(c.x, c.y, c.z, r) < r && !covered(dura, c, ...p.bvh.at)) return true;
+  }
+  return false;
+}
+
+/**
+ * Take the brain within r of c, if the dura lets the tool at it. The burr is charged for it by the
+ * depth it went in (a cap of the ball holding that much brain); the aspirator is not.
+ */
+function takeBrain(drag, c, r, dir) {
+  if (!brainOpenTo(c, r, dir)) return false;
+  // Cut whatever the ball is in, even a bite thinner than a cell: the volume ramps across its cells.
+  const counts = brainGrid.inBall(c, r);
+  resect.sphere(renderer, c, r);
+  drag.tookBrain = true;
+  if (drag.tool === 'burr') {
+    for (const [p, n] of counts) {
+      const depth = capHeight(n * VOXEL ** 3, r);
+      let hit = drag.contacts.get(p);
+      if (!hit) drag.contacts.set(p, hit = { depth: 0, samples: 0, shown: false });
+      hit.depth = Math.max(hit.depth, depth);
+      hit.samples++;
+      hit.shown = hit.shown || p.shown;
+    }
+    if (hooks.contact) hooks.contact(drag);
+  }
+  return true;
+}
+
+/** How deep a ball of radius r has to sink into a flat surface to hold this volume (a spherical cap), mm. */
+function capHeight(vol, r) {
+  if (vol >= 4 / 3 * Math.PI * r ** 3) return 2 * r;
+  let lo = 0, hi = 2 * r;
+  for (let k = 0; k < 24; k++) {
+    const h = (lo + hi) / 2;
+    if (Math.PI * h * h * (3 * r - h) / 3 < vol) lo = h; else hi = h;
+  }
+  return (lo + hi) / 2;
+}
+
+/** Take away brain the stroke in progress has cut loose from the rest. Returns its volume, mm3. */
+function liftLooseBrain() {
+  if (!resect.op || !resect.op.box) return 0;
+  let freed = 0;
+  for (const piece of brainGrid.freePieces(resect.op)) {
+    resect.removeCells(renderer, piece.cells, piece.box);
+    freed += piece.volume;
+  }
+  return freed;
+}
+
+const vCusa = new THREE.Vector3();
+/** Where the aspirator would work with the cursor here: { t, c } or null. */
+function cusaTarget(clientX, clientY, drag) {
+  const r = state.cusaRadius;
+  const hit = brainTarget(clientX, clientY);
+  if (!hit) return null;
+  if (drag && drag.depth !== null) {
+    // Like the burr it stays at the depth it is working at, and does not drop through into a hole.
+    const slid = Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) * mmPerPixel(drag.depth);
+    if (hit.t > drag.depth + Math.max(r, 2) + 2.5 * slid) return null;
+  }
+  return { t: hit.t, c: new THREE.Vector3().copy(raycaster.ray.direction).multiplyScalar(hit.t + CUSA_BITE - r).add(raycaster.ray.origin) };
+}
+
+/** Work the aspirator at the cursor. */
+function cusaAt(clientX, clientY) {
+  const drag = toolDrag, r = state.cusaRadius, now = performance.now();
+  const hit = cusaTarget(clientX, clientY, drag);
+  showBurrRing(hit && { tIn: hit.t }, r);
+  if (!hit) { drag.last = null; return; }
+  if (now - drag.bit < CUSA_EVERY) return;
+  drag.bit = now;
+  drag.depth = hit.t;
+  drag.at = [clientX, clientY];
+  const c = hit.c, dir = raycaster.ray.direction.clone(), last = drag.last;
+  if (last) {
+    const gap = last.distanceTo(c);
+    if (gap < 4 * r) {
+      for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
+        vCusa.lerpVectors(last, c, k / n);
+        takeBrain(drag, vCusa, r, dir);
+        touch(drag, vCusa, r, dir);
+      }
+    }
+  }
+  takeBrain(drag, c, r, dir);
+  touch(drag, c, r, dir);
+  drag.last = c;
+  syncResect();
+}
+
+// ---------------------------------------------------------------- dural knife
+//
+// The knife cuts the dura where it is drawn, through its thickness, leaving a slit about a
+// millimetre wide. When it is lifted, the cuts are read for flaps (see flaps.js): a cut that bulges
+// is joined end to end by its hinge and what lies between falls back, and cuts that cross make a
+// flap between each pair of neighbouring limbs, as in a cruciate opening. All the cuts made so far
+// are read together, so the second limb of a cruciate opens the four flaps the first could not.
+
+const SLIT = 0.5;      // mm: half the width of the knife's cut
+const KNIFE_STEP = 0.5; // mm between the points of a stroke where the dura is found
+const KNIFE_GAP = 3;   // mm: points further apart than this are two cuts, not one
+const KNIFE_MEET = 3;  // mm: cuts this near one another are read together
+// mm: how far past each face of the dura a reflected flap is opened. The dura's shader blends the
+// hole volume between cells 0.8 mm apart, up to 1.4 mm away along a slanting normal: less than
+// that, and specks of the flap's outer face stay drawn.
+const FLAP_MARGIN = 1.6;
+const FLAP_SPREAD = 1;   // columns of 1 mm each way whose band a column also takes
+let knifeLines = [];   // every cut so far: { pts: [[x, y, z], ...], n: [x, y, z] (the dura's outward normal) }
+
+/**
+ * The dura under a point of the screen that the knife can cut: the first that is still whole, on
+ * show and not behind bone. { a, b, mid, n }: where the ray enters and leaves it, a little beyond
+ * each, its middle, and its outward normal; or null.
+ */
+function duraAt(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  if (!state.layers.dura) return null;
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  let best = null;
+  for (const p of parts) {
+    if (p.kind !== 'dura' || !p.shown) continue;
+    const bvh = bvhOf(p), ts = [];
+    bvh.anyHit(o.x, o.y, o.z, d.x, d.y, d.z, Infinity, (t, k) => { ts.push([t, k]); return false; });
+    ts.sort((a, b) => a[0] - b[0]);
+    for (let k = 0; k + 1 < ts.length; k += 2) {
+      const t0 = ts[k][0], t1 = Math.min(ts[k + 1][0], t0 + DURA_THICK);
+      if (best && t0 >= best.t0) break;
+      const mid = vRun.copy(d).multiplyScalar((t0 + t1) / 2).add(o);
+      if (!notClipped(mid) || (torn.active && torn.sample(mid.x, mid.y, mid.z) > 0.5)) continue;
+      best = { t0, t1, part: p, triIndex: ts[k][1] };
+      break;
+    }
+  }
+  if (!best) return null;
+  if (state.layers.bone) {
+    const bone = boneRun();
+    if (bone && bone.tIn < best.t0 - 0.2) return null; // bone in front
+  }
+  if (state.layers.brain) {
+    const brain = brainRun();
+    if (brain && brain.t < best.t0 - 0.2) return null; // brain in front: the falx or tentorium seen through an opening
+  }
+  const n = triNormalOf(best.part.mesh, best.triIndex);
+  if (n.dot(d) > 0) n.negate();
+  return {
+    a: new THREE.Vector3().copy(d).multiplyScalar(best.t0 - 0.4).add(o),
+    b: new THREE.Vector3().copy(d).multiplyScalar(best.t1 + 0.4).add(o),
+    mid: new THREE.Vector3().copy(d).multiplyScalar((best.t0 + best.t1) / 2).add(o),
+    n, t: best.t0,
+  };
+}
+
+/** Carry a knife stroke on to this point of the screen, cutting the dura along the way. */
+function knifeTo(clientX, clientY) {
+  const drag = toolDrag;
+  const [lx, ly] = drag.pts[drag.pts.length - 1];
+  const px = Math.hypot(clientX - lx, clientY - ly);
+  if (px < 1 && drag.pts.length > 1) return;
+  const depth = drag.depth || camera.position.distanceTo(controls.target);
+  const n = Math.max(1, Math.ceil(px / clamp(KNIFE_STEP / mmPerPixel(depth), 1, 12)));
+  for (let k = 1; k <= n; k++) knifeAt(lx + (clientX - lx) * k / n, ly + (clientY - ly) * k / n);
+  drag.pts.push([clientX, clientY]);
+  if (drag.cut) { hlDirty = true; invalidateShadows(); requestRender(); }
+}
+
+function knifeAt(clientX, clientY) {
+  const drag = toolDrag, hit = duraAt(clientX, clientY);
+  if (!hit) {
+    // Off the dura (over bone, or across a cut already made): one cut runs on over a short gap.
+    if (drag.last && ++drag.off * KNIFE_STEP > KNIFE_GAP) drag.last = null;
+    return;
+  }
+  drag.off = 0;
+  drag.depth = hit.t;
+  const last = drag.last, joined = !!last && last.mid.distanceTo(hit.mid) < KNIFE_GAP;
+  if (!joined) drag.lines.push({ pts: [], n: [0, 0, 0] });
+  const cur = drag.lines[drag.lines.length - 1];
+  if (joined) {
+    const steps = Math.max(1, Math.ceil(Math.max(last.a.distanceTo(hit.a), last.b.distanceTo(hit.b)) / (0.8 * SLIT)));
+    for (let k = 1; k <= steps; k++) torn.capsule(renderer, vKerfA.lerpVectors(last.a, hit.a, k / steps), vKerfB.lerpVectors(last.b, hit.b, k / steps), SLIT);
+  } else {
+    torn.capsule(renderer, hit.a, hit.b, SLIT);
+  }
+  if (!cur.pts.length || vRun.fromArray(cur.pts[cur.pts.length - 1]).distanceTo(hit.mid) >= 0.4) {
+    cur.pts.push(hit.mid.toArray().map((v) => Math.round(v * 100) / 100));
+    cur.n[0] += hit.n.x; cur.n[1] += hit.n.y; cur.n[2] += hit.n.z;
+  }
+  drag.cut = true;
+  // What lies in the dura where the blade goes through: a venous sinus, a meningeal vessel. The
+  // cortical vessels under it are often in contact with it in this data, and a dural opening is
+  // made lifting the dura off them, so they do not count.
+  const probe = { contacts: new Map(), giving: [], torn: 0 }, told = hooks.contact;
+  hooks.contact = null;
+  touch(probe, hit.mid, 0.8, raycaster.ray.direction, true);
+  hooks.contact = told;
+  for (const [p, h] of probe.contacts) {
+    if (!unshielded(p)) continue;
+    const was = drag.contacts.get(p);
+    if (!was) drag.contacts.set(p, h);
+    else { was.depth = Math.max(was.depth, h.depth); was.samples += h.samples; was.shown = was.shown || h.shown; }
+  }
+  if (hooks.contact && drag.contacts.size) hooks.contact(drag);
+  drag.last = hit;
+}
+
+/** Join cuts that meet into figures, each to be read on its own plane. */
+function knifeFigures(lines) {
+  const near = (A, B) => A.pts.some((p) => B.pts.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < KNIFE_MEET));
+  const id = lines.map((_, k) => k);
+  const find = (k) => (id[k] === k ? k : (id[k] = find(id[k])));
+  for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) if (find(i) !== find(j) && near(lines[i], lines[j])) id[find(i)] = find(j);
+  const groups = new Map();
+  lines.forEach((l, k) => { const g = find(k); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(l); });
+  return [...groups.values()];
+}
+
+/**
+ * Open the dura that the cuts let fall back. Each figure is drawn flat on a plane across the dura's
+ * normal there; its flaps are filled on that plane, and the dura opened wherever the vault's sheet
+ * lies under them, through its thickness. Returns the area opened, mm2 (roughly).
+ */
+function knifeReflect() {
+  let opened = 0;
+  for (const fig of knifeFigures(knifeLines)) {
+    const N = new THREE.Vector3();
+    for (const l of fig) N.add(vRun.fromArray(l.n));
+    if (N.lengthSq() < 1e-9) continue;
+    N.normalize();
+    const U = new THREE.Vector3().crossVectors(Math.abs(N.y) < 0.9 ? Y : X, N).normalize(), V = new THREE.Vector3().crossVectors(N, U);
+    const O = new THREE.Vector3();
+    let count = 0, hMax = -Infinity, hMin = Infinity;
+    for (const l of fig) for (const p of l.pts) { O.add(vRun.fromArray(p)); count++; }
+    O.multiplyScalar(1 / count);
+    const flat = fig.map((l) => l.pts.map((p) => {
+      vRun.fromArray(p).sub(O);
+      const h = vRun.dot(N);
+      hMax = Math.max(hMax, h); hMin = Math.min(hMin, h);
+      return [vRun.dot(U), vRun.dot(V)];
+    }));
+    const regions = flapRegions(flat);
+    if (!regions.length) continue;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const poly of regions) for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const RES = 0.4, cols = Math.ceil((x1 - x0) / RES) + 1, rows = Math.ceil((y1 - y0) / RES) + 1;
+    if (cols * rows > 4e6) continue; // larger than the head: something has gone wrong
+    const mask = rasterize(regions, x0, y0, RES, cols, rows);
+    // The vault's dura under the figure, looked for straight down the normal from above it.
+    const BAND = 1, bc = Math.ceil((x1 - x0) / BAND) + 1, br = Math.ceil((y1 - y0) / BAND) + 1;
+    const top = new Float32Array(bc * br).fill(NaN), bottom = new Float32Array(bc * br).fill(NaN);
+    const lift = hMax + 15, down = N.clone().negate();
+    const dura = parts.filter((p) => p.kind === 'dura');
+    let lo = Infinity, hi = -Infinity;
+    for (let j = 0; j < br; j++) {
+      for (let i = 0; i < bc; i++) {
+        const u = x0 + i * BAND, v = y0 + j * BAND;
+        const from = vRun.copy(O).addScaledVector(U, u).addScaledVector(V, v).addScaledVector(N, lift);
+        let first = null;
+        for (const p of dura) {
+          const ts = bvhOf(p).crossings(from.x, from.y, from.z, down.x, down.y, down.z, lift - hMin + 25);
+          if (ts.length >= 2 && (!first || ts[0] < first[0])) first = ts;
+        }
+        if (!first) continue;
+        const outer = lift - first[0], inner = lift - Math.min(first[1], first[0] + DURA_THICK);
+        top[i + j * bc] = outer + FLAP_MARGIN; bottom[i + j * bc] = inner - FLAP_MARGIN;
+      }
+    }
+    // Each column takes the band of its neighbours too: where the dura slopes steeply across the
+    // normal, or a ray found no dura, a column of its own would leave specks of the flap behind.
+    const topD = new Float32Array(bc * br).fill(NaN), bottomD = new Float32Array(bc * br).fill(NaN);
+    for (let j = 0; j < br; j++) {
+      for (let i = 0; i < bc; i++) {
+        let t = -Infinity, b = Infinity;
+        for (let dj = -FLAP_SPREAD; dj <= FLAP_SPREAD; dj++) for (let di = -FLAP_SPREAD; di <= FLAP_SPREAD; di++) {
+          const ii = i + di, jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= bc || jj >= br) continue;
+          const k = ii + jj * bc;
+          if (top[k] === top[k]) { t = Math.max(t, top[k]); b = Math.min(b, bottom[k]); }
+        }
+        if (t < b) continue;
+        topD[i + j * bc] = t; bottomD[i + j * bc] = b;
+        lo = Math.min(lo, b); hi = Math.max(hi, t);
+      }
+    }
+    if (!(hi > lo)) continue;
+    const band = (u, v) => {
+      const i = clamp(Math.round((u - x0) / BAND), 0, bc - 1), j = clamp(Math.round((v - y0) / BAND), 0, br - 1);
+      return i + j * bc;
+    };
+    const wb = new THREE.Box3();
+    for (const u of [x0, x1]) for (const v of [y0, y1]) for (const h of [lo, hi]) {
+      wb.expandByPoint(vRun.copy(O).addScaledVector(U, u).addScaledVector(V, v).addScaledVector(N, h));
+    }
+    const box = torn.indexBox(wb.min.x, wb.min.y, wb.min.z, wb.max.x, wb.max.y, wb.max.z);
+    if (!box) continue;
+    torn.paint(renderer, box, (x, y, z) => {
+      const px = x - O.x, py = y - O.y, pz = z - O.z;
+      const u = px * U.x + py * U.y + pz * U.z, v = px * V.x + py * V.y + pz * V.z;
+      const c = Math.floor((u - x0) / RES), rr = Math.floor((v - y0) / RES);
+      if (c < 0 || rr < 0 || c >= cols || rr >= rows || !mask[c + rr * cols]) return 0;
+      const k = band(u, v), h = px * N.x + py * N.y + pz * N.z;
+      return h <= topD[k] && h >= bottomD[k] ? 255 : 0;
+    });
+    let inside = 0;
+    for (let k = 0; k < mask.length; k++) inside += mask[k];
+    opened += inside * RES * RES;
+  }
+  return opened;
+}
+
+/** End a knife stroke: open what the cuts now let fall back, and record the stroke. */
+function finishKnife(drag) {
+  const mine = drag.lines.filter((l) => l.pts.length >= 2);
+  knifeLines.push(...mine);
+  const opened = mine.length ? knifeReflect() : 0;
+  const holes = torn.end();
+  let length = 0;
+  for (const l of mine) for (let k = 1; k < l.pts.length; k++) length += Math.hypot(...l.pts[k].map((v, i) => v - l.pts[k - 1][i]));
+  let event = null;
+  if (holes || drag.contacts.size) {
+    const contacts = [...drag.contacts]
+      .map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: Math.round(h.depth * 10) / 10, samples: h.samples, shown: h.shown }))
+      .sort((a, b) => b.depth - a.depth);
+    event = log.add('stroke', { tool: 'knife', ms: Math.round(performance.now() - drag.began), removed: {}, contacts, length: Math.round(length), reflected: Math.round(opened) });
+  }
+  if (holes || mine.length) pushCarveUndo(null, event, holes, null, mine.length ? mine : null);
+  hlDirty = true;
+  if (state.section.on) syncClipCulling();
+  invalidateShadows();
+  requestRender();
 }
 
 // ---------------------------------------------------------------- camera moves
@@ -3275,6 +3845,7 @@ $('#btn-undo').addEventListener('click', undoRemove);
 $('#carve-reset').addEventListener('click', restoreBone);
 $('#tool').addEventListener('click', (e) => { if (e.target.dataset.v) setTool(e.target.dataset.v); });
 $('#burr-size').addEventListener('input', (e) => { state.burrRadius = Number(e.target.value) / 2; syncToolUI(); });
+$('#cusa-size').addEventListener('input', (e) => { state.cusaRadius = CUSA_SIZES[Number(e.target.value)] || 1.5; syncToolUI(); });
 $('#tool-advanced').addEventListener('change', (e) => setAdvanced(e.target.checked));
 
 // The tool log's two lines under the bone tools: the last stroke, and the visit so far.
@@ -3389,6 +3960,8 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'k': case 'K': setTool(state.tool === 'craniotome' ? 'pointer' : 'craniotome'); break;
     case 'b': case 'B': setTool(state.tool === 'burr' ? 'pointer' : 'burr'); break;
+    case 'd': case 'D': setTool(state.tool === 'knife' ? 'pointer' : 'knife'); break;
+    case 'u': case 'U': setTool(state.tool === 'aspirator' ? 'pointer' : 'aspirator'); break;
     case 'v': case 'V': setLayers({ vessels: !state.layers.vessels }); break;
     case 'm': case 'M': toggleMajorOnly(); break;
     case 'r': case 'R': if (s.on) setDragMode(s.drag === 'plane' ? 'view' : 'plane'); break;
@@ -3470,6 +4043,25 @@ window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
   ready, hooks, openPreview, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
   get torn() { return torn; },
+  get resect() { return resect; }, get brainGrid() { return brainGrid; }, get knifeLines() { return knifeLines; }, duraAt, brainTarget,
+  /** Whether dura still drawn lies in front of the brain under a point of the screen (bone ignored). */
+  duraLeftAt(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const brain = brainRun(), o = raycaster.ray.origin, d = raycaster.ray.direction, limit = brain ? brain.t : Infinity;
+    for (const p of parts) {
+      if (p.kind !== 'dura' || !p.mesh.visible) continue;
+      let left = false;
+      bvhOf(p).anyHit(o.x, o.y, o.z, d.x, d.y, d.z, limit, (t) => {
+        const q = vPick.copy(d).multiplyScalar(t).add(o);
+        if (notClipped(q) && !torn.removedAt(q)) left = true;
+        return false;
+      });
+      if (left) return true;
+    }
+    return false;
+  },
   log, get grid() { return grid; }, throughAt, entryNear,
   /** What a burr of radius r at `at`, pointing along `dir`, would touch as things stand. */
   touching(at, r, dir) { const d = { contacts: new Map(), giving: [], torn: 0 }; touch(d, at, r, dir); return d.contacts; },

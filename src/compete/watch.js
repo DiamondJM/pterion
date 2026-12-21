@@ -36,6 +36,7 @@ export function open({ run, evidence, op, show, layers }) {
   atlas.state.locked = true;
   atlas.carve.clear(atlas.renderer);
   atlas.torn.clear(atlas.renderer);
+  atlas.resect.clear(atlas.renderer);
   atlas.syncCarve();
   const bar = $('#player-at');
   bar.max = w.end;
@@ -137,13 +138,13 @@ function draw(now) {
 
 /** Bring bone and dura to time t. Says whether a stroke was begun or ended, or only went on. */
 function bone(t) {
-  const { carve, torn, renderer } = atlas, { steps } = w;
+  const { carve, torn, resect, renderer } = atlas, { steps } = w;
   let k = 0;
   while (k < steps.length && steps[k].to <= t) k++;
   let changed = '';
   if (k !== w.k || (w.wear && t < steps[k].from)) {
     if (k < w.k) {
-      carve.clear(renderer); torn.clear(renderer);
+      carve.clear(renderer); torn.clear(renderer); resect.clear(renderer);
       w.k = 0;
     } else if (w.wear && k === w.k) {
       w.wear.to(-1, renderer); // back to before the stroke
@@ -152,6 +153,7 @@ function bone(t) {
     const now = steps.slice(w.k, k);
     apply(carve, renderer, now.map((s) => s.cut));
     apply(torn, renderer, now.map((s) => s.dura));
+    apply(resect, renderer, now.map((s) => s.brain)); // brain the burr took: whole at the stroke's end, not as it went
     w.k = k;
     weigh();
     changed = 'stroke';

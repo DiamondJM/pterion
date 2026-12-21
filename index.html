@@ -344,6 +344,8 @@
         <button type="button" data-v="pointer" class="on" title="Inspect mode: click selects, drag turns the head (Esc)">Inspect</button>
         <button type="button" data-v="craniotome" title="Craniotome: drag on exposed bone to cut a flap (K)">Craniotome</button>
         <button type="button" data-v="burr" title="Burr: press and drag on bone to drill it away (B)">Burr</button>
+        <button type="button" data-v="knife" data-train-only title="Dural knife: drag on exposed dura to cut it; a curved cut folds back as a flap (D)">Dural knife</button>
+        <button type="button" data-v="aspirator" data-train-only title="Ultrasonic aspirator: press and drag on brain where the dura is open to take it away (U)">Aspirator</button>
       </div>
       <div class="topbar-tool-mod" id="tool-options" hidden>
         <label class="topbar-mod-check" id="tool-advanced-row" hidden title="The craniotome starts at a burr hole, an earlier cut or a natural bone edge and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
@@ -354,6 +356,11 @@
           <span class="topbar-mod-label"><span class="mod-label-full">Burr </span><span class="mod-size-word">size</span></span>
           <input type="range" id="burr-size" min="2" max="16" step="1" value="6" aria-label="Burr size">
           <output id="burr-size-out">6 mm</output>
+        </div>
+        <div class="topbar-mod-slider" id="cusa-size-row" hidden>
+          <span class="topbar-mod-label"><span class="mod-label-full">Tip </span><span class="mod-size-word">size</span></span>
+          <input type="range" id="cusa-size" min="0" max="3" step="1" value="1" aria-label="Aspirator tip size">
+          <output id="cusa-size-out">3 mm</output>
         </div>
       </div>
     </div>
@@ -691,7 +698,7 @@
           <label class="stage-btn bar-check" id="click-removes-wrap" title="Clicking a structure immediately hides it">
             <input type="checkbox" id="click-removes"><span>Click removes</span>
           </label>
-          <button id="carve-reset" class="stage-btn accent-btn" type="button" disabled title="Put back all bone removed with the craniotome and burr">Restore bone</button>
+          <button id="carve-reset" class="stage-btn accent-btn" type="button" disabled title="Put back all bone, dura and brain taken with the tools">Restore anatomy</button>
           <button id="log-toggle" class="stage-btn" type="button" aria-expanded="false" aria-controls="log-popover" title="Show surgical tool log">
             <span>Log</span><span id="log-badge" class="badge" hidden>0</span>
           </button>

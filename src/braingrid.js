@@ -1,0 +1,295 @@
+import * as THREE from 'three';
+import { VOXEL } from './carve.js';
+import { MeshBVH } from './bvh.js';
+
+// Which cells of the grid are brain, and which part of it, for the aspirator and the burr.
+//
+// The brain's parts meet one another (tools/build_brain.py), so together they are one solid. A
+// cell is brain if its centre is inside one of them, worked out a column at a time as in
+// BoneGrid. Three things use it: the walls of a cavity are drawn from it (the texture below), the
+// log and the harm done say how much of which part a stroke took, and a piece of brain that has
+// been cut free of the rest comes away, as loose bone does.
+
+/** A cell counts as taken from this value up, as in BoneGrid. */
+const CUT = 64;
+/** A piece this many cells or more (about 360 cm3) is the brain, not a piece cut out of it. */
+const LIMIT = 700000;
+const SEED = 255, HALO = 254, MAX_PIECES = 200;
+const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
+/** How pale each tissue's cut face is (see brainWallUniforms in carve.js). */
+const TONE = { nucleus: 0, grey: 0.4, limbic: 0.55, white: 1 };
+const TILE = 8;
+
+export class BrainGrid {
+  /** @param vol the volume brain taken away is kept in; @param parts every brain part, displayed or not */
+  constructor(vol, parts) {
+    this.vol = vol;
+    const { nx, ny, nz } = vol, n = nx * ny * nz;
+    this.parts = parts.slice(0, 250);
+    this.tone = this.parts.map((p) => Math.round(255 * (TONE[p.matKey] ?? 0.4)));
+    this.owner = new Uint8Array(n);                // 0 = not brain, else index into parts + 1
+    this.filled = new Uint8Array(ny * nz);         // columns worked out so far
+    this.mark = new Uint8Array(n);
+    this.queue = new Int32Array(LIMIT + 8);
+    this.texture = new THREE.Data3DTexture(new Uint8Array(2 * n), nx, ny, nz);
+    this.texture.format = THREE.RGFormat;
+    this.texture.type = THREE.UnsignedByteType;
+    this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
+    this.texture.unpackAlignment = 1;
+    this.texture.needsUpdate = true;
+    this.txN = Math.ceil(nx / TILE); this.tyN = Math.ceil(ny / TILE);
+    this.tileDone = new Uint8Array(this.txN * this.tyN * Math.ceil(nz / TILE));
+  }
+
+  /** Where a line along x enters and leaves a part, in pairs; empty if that cannot be told. */
+  inside(p, ox, y, z) {
+    for (const [jy, jz] of NUDGE) {
+      const raw = p.bvh.crossings(ox, y + jy, z + jz, 1, 0, 0);
+      const ts = raw.filter((t, k) => k === 0 || t - raw[k - 1] > 1e-4);
+      if (ts.length % 2 === 0) return ts;
+    }
+    return [];
+  }
+
+  /** Work out one column of cells (its number is y + z * ny), if it has not been done. */
+  column(key) {
+    if (this.filled[key]) return;
+    this.filled[key] = 1;
+    const v = this.vol, y = key % v.ny, z = (key / v.ny) | 0;
+    if (y < 1 || z < 1 || y > v.ny - 2 || z > v.nz - 2) return; // the outer layer stays empty
+    const row = y * v.nx + z * v.nx * v.ny, ox = v.min.x - 1;
+    const cy = v.min.y + (y + 0.5) * VOXEL, cz = v.min.z + (z + 0.5) * VOXEL;
+    for (let b = 0; b < this.parts.length; b++) {
+      const p = this.parts[b], g = p.mesh.geometry, bb = g.boundingBox;
+      if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
+      if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+      const ts = this.inside(p, ox, cy, cz);
+      for (let k = 0; k < ts.length; k += 2) {
+        const f0 = (ox + ts[k] - v.min.x) / VOXEL - 0.5, f1 = (ox + ts[k + 1] - v.min.x) / VOXEL - 0.5;
+        const i0 = Math.max(1, Math.ceil(f0)), i1 = Math.min(v.nx - 2, Math.floor(f1));
+        for (let i = i0; i <= i1; i++) if (!this.owner[row + i]) this.owner[row + i] = b + 1;
+      }
+    }
+  }
+
+  /** The part a cell is in, or null. */
+  partAt(i) {
+    this.column((i / this.vol.nx) | 0);
+    const o = this.owner[i];
+    return o ? this.parts[o - 1] : null;
+  }
+
+  /** Whether a point is in brain that is still there. */
+  brainAt(p) {
+    const v = this.vol;
+    const x = Math.floor((p.x - v.min.x) / VOXEL), y = Math.floor((p.y - v.min.y) / VOXEL), z = Math.floor((p.z - v.min.z) / VOXEL);
+    if (x < 1 || y < 1 || z < 1 || x > v.nx - 2 || y > v.ny - 2 || z > v.nz - 2) return false;
+    const i = x + y * v.nx + z * v.nx * v.ny;
+    return !!this.partAt(i) && v.data[i] <= 127;
+  }
+
+  /**
+   * Fill the texture the walls are drawn from over a box of cells (and a margin), as far as it has
+   * not been filled, and send what changed to the GPU.
+   */
+  showSolid(renderer, box) {
+    const v = this.vol, { nx, ny, nz } = v, sl = nx * ny, to = this.texture.image.data;
+    const pad = 3;
+    const x0 = Math.max(1, box.x0 - pad), y0 = Math.max(1, box.y0 - pad), z0 = Math.max(1, box.z0 - pad);
+    const x1 = Math.min(nx - 2, box.x1 + pad), y1 = Math.min(ny - 2, box.y1 + pad), z1 = Math.min(nz - 2, box.z1 + pad);
+    if (x0 > x1 || y0 > y1 || z0 > z1) return;
+    let dx0 = nx, dy0 = ny, dz0 = nz, dx1 = -1, dy1 = -1, dz1 = -1;
+    const tsl = this.txN * this.tyN;
+    for (let tz = (z0 / TILE) | 0; tz <= ((z1 / TILE) | 0); tz++) {
+      for (let ty = (y0 / TILE) | 0; ty <= ((y1 / TILE) | 0); ty++) {
+        for (let tx = (x0 / TILE) | 0; tx <= ((x1 / TILE) | 0); tx++) {
+          const t = tx + ty * this.txN + tz * tsl;
+          if (this.tileDone[t]) continue;
+          this.tileDone[t] = 1;
+          const ax = Math.max(1, tx * TILE), bx = Math.min(nx - 2, tx * TILE + TILE - 1);
+          const ay = Math.max(1, ty * TILE), by = Math.min(ny - 2, ty * TILE + TILE - 1);
+          const az = Math.max(1, tz * TILE), bz = Math.min(nz - 2, tz * TILE + TILE - 1);
+          if (ax > bx || ay > by || az > bz) continue;
+          for (let z = az; z <= bz; z++) {
+            for (let y = ay; y <= by; y++) {
+              this.column(y + z * ny);
+              for (let x = ax, i = ax + y * nx + z * sl; x <= bx; x++, i++) {
+                const o = this.owner[i];
+                to[2 * i] = o ? 255 : 0;
+                to[2 * i + 1] = o ? this.tone[o - 1] : 0;
+              }
+            }
+          }
+          if (ax < dx0) dx0 = ax; if (bx > dx1) dx1 = bx;
+          if (ay < dy0) dy0 = ay; if (by > dy1) dy1 = by;
+          if (az < dz0) dz0 = az; if (bz > dz1) dz1 = bz;
+        }
+      }
+    }
+    if (dx1 < 0) return;
+    const tex = this.texture, props = renderer.properties.get(tex);
+    if (!props.__webglTexture || tex.version !== props.__version) { renderer.initTexture(tex); return; }
+    const gl = renderer.getContext(), w = dx1 - dx0 + 1, h = dy1 - dy0 + 1, d = dz1 - dz0 + 1;
+    const sub = new Uint8Array(2 * w * h * d);
+    let o = 0;
+    for (let z = dz0; z <= dz1; z++) {
+      for (let y = dy0; y <= dy1; y++, o += 2 * w) {
+        const i = dx0 + y * nx + z * sl;
+        sub.set(to.subarray(2 * i, 2 * (i + w)), o);
+      }
+    }
+    renderer.state.bindTexture(gl.TEXTURE_3D, props.__webglTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texSubImage3D(gl.TEXTURE_3D, 0, dx0, dy0, dz0, w, h, d, gl.RG, gl.UNSIGNED_BYTE, sub);
+    renderer.state.unbindTexture();
+  }
+
+  /**
+   * The cells of brain still there within r of c, counted by part: what a ball there would take.
+   * Returns a Map of part -> cells.
+   */
+  inBall(c, r) {
+    const v = this.vol, { nx, ny, nz } = v, sl = nx * ny, d = v.data, out = new Map();
+    const lo = (q, m) => Math.max(1, Math.floor((q - r - m) / VOXEL));
+    const x0 = lo(c.x, v.min.x), y0 = lo(c.y, v.min.y), z0 = lo(c.z, v.min.z);
+    const x1 = Math.min(nx - 2, Math.ceil((c.x + r - v.min.x) / VOXEL)), y1 = Math.min(ny - 2, Math.ceil((c.y + r - v.min.y) / VOXEL));
+    const z1 = Math.min(nz - 2, Math.ceil((c.z + r - v.min.z) / VOXEL));
+    for (let z = z0; z <= z1; z++) {
+      const dz = v.min.z + (z + 0.5) * VOXEL - c.z;
+      for (let y = y0; y <= y1; y++) {
+        const dy = v.min.y + (y + 0.5) * VOXEL - c.y;
+        this.column(y + z * ny);
+        for (let x = x0, i = x0 + y * nx + z * sl; x <= x1; x++, i++) {
+          const o = this.owner[i];
+          if (!o || d[i] > 127) continue;
+          const dx = v.min.x + (x + 0.5) * VOXEL - c.x;
+          if (dx * dx + dy * dy + dz * dz >= r * r) continue;
+          const p = this.parts[o - 1];
+          out.set(p, (out.get(p) || 0) + 1);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Brain an operation has taken away so far, in cubic millimetres per part. */
+  removed(op) {
+    const out = {};
+    if (!op || !op.box) return out;
+    const v = this.vol, b = op.box, nx = v.nx, sl = nx * v.ny;
+    const counts = new Uint32Array(this.parts.length + 1);
+    let k = 0;
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        this.column(y + z * v.ny);
+        for (let x = b.x0, i = b.x0 + y * nx + z * sl; x <= b.x1; x++, i++, k++) {
+          if (op.data[k] <= 127 && v.data[i] > 127) counts[this.owner[i]]++;
+        }
+      }
+    }
+    for (let j = 1; j < counts.length; j++) if (counts[j]) out[this.parts[j - 1].name] = Math.round(counts[j] * VOXEL ** 3);
+    return out;
+  }
+
+  /**
+   * Pieces of brain the operation in progress has cut loose from the rest, as in BoneGrid: each is
+   * { cells, box, volume }. Nothing bridges a gap here: brain is joined to brain only where it touches.
+   */
+  freePieces(op) {
+    if (!op || !op.box) return [];
+    const v = this.vol, d = v.data, own = this.owner, mark = this.mark, queue = this.queue, filled = this.filled;
+    const nx = v.nx, sl = nx * v.ny;
+    const STEP = [1, -1, nx, -nx, sl, -sl];
+    const isBrain = (j) => { const key = (j / nx) | 0; if (!filled[key]) this.column(key); return own[j] !== 0; };
+
+    const seeds = [];
+    const b = op.box;
+    let k = 0;
+    for (let z = b.z0; z <= b.z1; z++) {
+      for (let y = b.y0; y <= b.y1; y++) {
+        let i = b.x0 + y * nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++, k++) {
+          if (op.data[k] > CUT || d[i] <= CUT) continue; // not taken by this operation
+          for (let s = 0; s < 6; s++) {
+            const j = i + STEP[s];
+            if (mark[j] === 0 && d[j] <= CUT && isBrain(j)) { mark[j] = SEED; seeds.push(j); }
+          }
+        }
+      }
+    }
+
+    const pieces = [];
+    let left = seeds.length, single = false;
+    for (let si = 0; si < seeds.length && pieces.length < MAX_PIECES && !single; si++) {
+      if (mark[seeds[si]] !== SEED) continue;
+      const id = pieces.length + 1;
+      let head = 0, tail = 0, anchored = false;
+      mark[seeds[si]] = id; queue[tail++] = seeds[si]; left--;
+      walk: while (head < tail) {
+        if (id === 1 && left === 0) { single = true; break; }
+        const i = queue[head++];
+        for (let s = 0; s < 6; s++) {
+          const j = i + STEP[s];
+          if (d[j] > CUT || !isBrain(j)) continue;
+          const m = mark[j];
+          if (m === id) continue;
+          if (m === SEED) left--;
+          else if (m !== 0) { anchored = true; break walk; }
+          mark[j] = id; queue[tail++] = j;
+          if (tail >= LIMIT) { anchored = true; break walk; }
+        }
+      }
+      pieces.push({ id, cells: queue.slice(0, tail), anchored });
+    }
+
+    let free = [];
+    if (!single) {
+      free = pieces.filter((p) => !p.anchored);
+      if (free.length && free.length === pieces.length) {
+        const biggest = free.reduce((a, p) => (p.cells.length > a.cells.length ? p : a));
+        free = free.filter((p) => p !== biggest);
+      }
+    }
+    const out = free.map((p) => this.withMargin(p));
+    for (const p of pieces) for (let q = 0; q < p.cells.length; q++) mark[p.cells[q]] = 0;
+    for (const s of seeds) mark[s] = 0;
+    for (const p of out) for (let q = 0; q < p.cells.length; q++) mark[p.cells[q]] = 0;
+    return out;
+  }
+
+  /** A loose piece's cells plus the cells within two of them that are not brain staying behind. */
+  withMargin(piece) {
+    const v = this.vol, d = v.data, own = this.owner, mark = this.mark;
+    const { nx, ny, nz } = v, sl = nx * ny;
+    const cells = Array.from(piece.cells);
+    let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
+    for (let q = 0, count = piece.cells.length; q < count; q++) {
+      const i = piece.cells[q];
+      const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / sl) | 0;
+      for (let dz = -2; dz <= 2; dz++) {
+        const zz = z + dz;
+        if (zz < 1 || zz > nz - 2) continue;
+        for (let dy = -2; dy <= 2; dy++) {
+          const yy = y + dy;
+          if (yy < 1 || yy > ny - 2) continue;
+          this.column(yy + zz * ny);
+          for (let dx = -2; dx <= 2; dx++) {
+            const xx = x + dx;
+            if (xx < 1 || xx > nx - 2 || dx * dx + dy * dy + dz * dz > 6) continue;
+            if (xx < x0) x0 = xx; if (xx > x1) x1 = xx;
+            if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
+            if (zz < z0) z0 = zz; if (zz > z1) z1 = zz;
+            const j = xx + yy * nx + zz * sl;
+            if (mark[j] !== 0) continue;
+            if (own[j] !== 0 && d[j] <= CUT) continue; // brain that stays
+            mark[j] = HALO;
+            cells.push(j);
+          }
+        }
+      }
+    }
+    return { cells, box: { x0, y0, z0, x1, y1, z1 }, volume: Math.round(piece.cells.length * VOXEL ** 3) };
+  }
+}

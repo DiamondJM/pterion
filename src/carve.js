@@ -440,6 +440,32 @@ export class CarveVolume {
   }
 
   /**
+   * Write a box of cells from a function of each cell's centre in viewer space, which gives the new
+   * value (0 to 255) or 0 to leave the cell as it is; a cell is only ever raised. Returns whether
+   * anything changed.
+   */
+  paint(renderer, b, value) {
+    this.remember(b);
+    const d = this.data, sl = this.nx * this.ny;
+    let wrote = false;
+    for (let z = b.z0; z <= b.z1; z++) {
+      const wz = this.min.z + (z + 0.5) * VOXEL;
+      for (let y = b.y0; y <= b.y1; y++) {
+        const wy = this.min.y + (y + 0.5) * VOXEL;
+        let i = b.x0 + y * this.nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++) {
+          const v = value(this.min.x + (x + 0.5) * VOXEL, wy, wz);
+          if (v > d[i] && d[i] !== LIFTED) { d[i] = Math.min(255, v); wrote = true; }
+        }
+      }
+    }
+    if (!wrote) return false;
+    this.markChanged(b);
+    this.upload(renderer, b);
+    return true;
+  }
+
+  /**
    * Remove the bone under a loop drawn on screen (the craniotome).
    * @param cam        camera the loop was drawn through
    * @param loop       loop corners as [tx, ty] = view-space x/depth, y/depth
@@ -752,6 +778,161 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         base = mix(base, uTint, uTintAmount);
         float light = 0.26 + 0.6 * max(dot(n, uKeyDir), 0.0) + 0.38 * max(dot(n, dir), 0.0);
         gl_FragColor = vec4(base * light, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// ---------------------------------------------------------------- brain taken away
+//
+// Brain taken with the aspirator or the burr is kept in a third volume on the same grid, and the
+// brain's own materials (and the ventricles') drop their fragments inside it, as bone and dura do.
+
+export const resectUniforms = {
+  uResectTex: { value: null },
+  uResectMin: { value: new THREE.Vector3() },
+  uResectInv: { value: new THREE.Vector3(1, 1, 1) },
+  uResectOn: { value: 0 },
+};
+
+/** Make a built-in material drop fragments of brain that has been taken away. */
+export function injectResect(shader) {
+  Object.assign(shader.uniforms, resectUniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vResectPos;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvResectPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>
+varying vec3 vResectPos;
+uniform highp sampler3D uResectTex;
+uniform vec3 uResectMin;
+uniform vec3 uResectInv;
+uniform float uResectOn;`)
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (uResectOn > 0.5 && texture(uResectTex, (vResectPos - uResectMin) * uResectInv).r > 0.5) discard;`);
+}
+
+/**
+ * Where the brain is, on the same grid (see BrainGrid): red is the share of the cell that is brain,
+ * green that share again weighted by how pale the tissue is (deep nuclei 0, cortex 0.4, hippocampus and amygdala 0.55, white matter 1).
+ * The box is the region the walls of what has been taken can be in.
+ */
+export const brainWallUniforms = {
+  uBrainTex: { value: null },
+  uRBoxMin: { value: new THREE.Vector3() },
+  uRBoxMax: { value: new THREE.Vector3() },
+};
+
+/**
+ * The walls of a cavity in the brain, drawn by one box over everything taken. From the box's far
+ * side each ray is walked toward the eye, and the cut surface nearest the eye that has brain
+ * behind it is shaded there, coloured by the tissue it is cut into. Unlike the walls in bone this
+ * needs no count of faces: the brain is one solid, recorded cell by cell.
+ */
+export function brainWallMaterial(maskOn) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      ...resectUniforms,
+      ...brainWallUniforms,
+      uClip: wallUniforms.uClip,
+      uClipOn: wallUniforms.uClipOn,
+      uKeyDir: wallUniforms.uKeyDir,
+      uTexel: wallUniforms.uTexel,
+      uDeep: { value: new THREE.Color(0x8c5f5d) },
+      uGrey: { value: new THREE.Color(0xc4948a) },
+      uWhite: { value: new THREE.Color(0xeee3d2) },
+      uMaskOn: maskOn,
+    },
+    vertexShader: /* glsl */`
+      varying vec3 vWorld;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vWorld = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform mat4 projectionMatrix;
+      uniform highp sampler3D uResectTex;
+      uniform highp sampler3D uBrainTex;
+      uniform vec3 uResectMin, uResectInv, uRBoxMin, uRBoxMax, uKeyDir, uDeep, uGrey, uWhite;
+      uniform vec4 uClip;
+      uniform float uClipOn, uTexel, uMaskOn;
+      varying vec3 vWorld;
+      float cutAt(vec3 p) { return texture(uResectTex, (p - uResectMin) * uResectInv).r; }
+      vec2 brainAt(vec3 p) { return texture(uBrainTex, (p - uResectMin) * uResectInv).rg; }
+      float rHash(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float rNoise(vec3 x) {
+        vec3 i = floor(x), f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(rHash(i), rHash(i + vec3(1, 0, 0)), f.x), mix(rHash(i + vec3(0, 1, 0)), rHash(i + vec3(1, 1, 0)), f.x), f.y),
+          mix(mix(rHash(i + vec3(0, 0, 1)), rHash(i + vec3(1, 0, 1)), f.x), mix(rHash(i + vec3(0, 1, 1)), rHash(i + vec3(1, 1, 1)), f.x), f.y),
+          f.z);
+      }
+      bool kept(vec3 q) { return uClipOn < 0.5 || dot(uClip.xyz, q) + uClip.w >= 0.0; }
+      void main() {
+        vec3 dir = normalize(cameraPosition - vWorld);
+        // From this point on the box's far side back toward the eye, as far as the box goes.
+        vec3 inv = 1.0 / (dir + vec3(1e-6));
+        vec3 ta = (uRBoxMin - vWorld) * inv, tb = (uRBoxMax - vWorld) * inv;
+        vec3 thi = max(ta, tb);
+        float t1 = min(min(thi.x, thi.y), thi.z);
+        if (t1 <= 0.0) discard;
+        float stepLen = max(0.4, t1 / 240.0);
+        float t = 0.0, wall = -1.0;
+        bool tissue = false;
+        for (int i = 0; i < 240; i++) {
+          t += stepLen;
+          if (t > t1) break;
+          vec3 q = vWorld + dir * t;
+          if (!kept(q)) { tissue = false; continue; }
+          bool cut = cutAt(q) > 0.5;
+          if (tissue && cut) wall = t;          // brain behind, taken in front: a wall facing the eye
+          tissue = !cut && brainAt(q).r > 0.5;
+        }
+        if (wall < 0.0) discard;
+        float lo = wall - stepLen, hi = wall;
+        for (int i = 0; i < 6; i++) {
+          float mid = 0.5 * (lo + hi);
+          if (cutAt(vWorld + dir * mid) > 0.5) hi = mid; else lo = mid;
+        }
+        vec3 p = vWorld + dir * (0.5 * (lo + hi));
+        vec2 behind = brainAt(p - dir * 0.4);
+        if (behind.r < 0.4 || !kept(p)) discard;
+        vec4 c = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        gl_FragDepth = 0.5 * c.z / c.w + 0.5;
+        if (uMaskOn > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+        float e = uTexel;
+        vec3 n = normalize(vec3(
+          cutAt(p + vec3(e, 0, 0)) - cutAt(p - vec3(e, 0, 0)),
+          cutAt(p + vec3(0, e, 0)) - cutAt(p - vec3(0, e, 0)),
+          cutAt(p + vec3(0, 0, e)) - cutAt(p - vec3(0, 0, e))) + 1e-5 * dir);
+        // Tissue a little behind the face, softened over a cell or so: the grid's steps do not show.
+        vec2 soft = behind;
+        for (int k = 0; k < 6; k++) {
+          vec3 o = vec3(k == 0 ? 0.7 : k == 1 ? -0.7 : 0.0, k == 2 ? 0.7 : k == 3 ? -0.7 : 0.0, k == 4 ? 0.7 : k == 5 ? -0.7 : 0.0);
+          soft += brainAt(p - dir * 0.6 + o);
+        }
+        float tone = clamp(soft.g / max(soft.r, 0.01), 0.0, 1.0);
+        vec3 base = tone < 0.4 ? mix(uDeep, uGrey, tone / 0.4) : mix(uGrey, uWhite, (tone - 0.4) / 0.6);
+        // Fresh brain: faintly mottled, with a sheen.
+        base *= 0.93 + 0.12 * rNoise(p * 0.9);
+        // Darker down in a hole: how much brain still stands around the space in front of the wall.
+        float occ = 0.0;
+        for (int k = 0; k < 6; k++) {
+          vec3 o = vec3(k == 0 ? 1.0 : k == 1 ? -1.0 : 0.0, k == 2 ? 1.0 : k == 3 ? -1.0 : 0.0, k == 4 ? 1.0 : k == 5 ? -1.0 : 0.0);
+          vec3 q = p + normalize(n + o) * 3.0;
+          occ += (brainAt(q).r > 0.5 && cutAt(q) < 0.5) ? 1.0 : 0.0;
+        }
+        float ao = 1.0 - 0.11 * occ;
+        float light = 0.3 + 0.55 * max(dot(n, uKeyDir), 0.0) + 0.3 * max(dot(n, dir), 0.0);
+        float sheen = 0.12 * pow(max(dot(n, normalize(uKeyDir + dir)), 0.0), 24.0);
+        gl_FragColor = vec4(base * light * ao + sheen * ao, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
