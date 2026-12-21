@@ -55,7 +55,38 @@ body:not(.watching) #player { display: none; }
 
 /* ---------- Compete Lobby ---------- */
 #lobby { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--ink); }
-.lobby-topbar { position: sticky; top: 0; }
+.lobby-topbar { position: sticky; top: 0; z-index: 45; }
+.lobby-backdrop { display: block; top: var(--topbar-h); z-index: 38; }
+#lobby-drawer {
+  position: fixed; top: var(--topbar-h); left: 0; bottom: 0; width: min(86vw, var(--sidebar-w)); z-index: 40;
+  display: flex; flex-direction: column; overflow-y: auto;
+  background: var(--surface); color: var(--ink); border-right: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow-drawer);
+  transform: translateX(-100%); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), opacity 0.16s ease, visibility 0s linear 0.2s;
+}
+#lobby-drawer.open {
+  transform: translateX(0); opacity: 1; visibility: visible; pointer-events: auto;
+  transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), opacity 0.16s ease, visibility 0s linear 0s;
+}
+@media (prefers-reduced-motion: reduce) { #lobby-drawer { transition: none; } }
+.lobby-drawer-body { display: flex; flex-direction: column; gap: 18px; padding: 14px; }
+.lobby-drawer-group { display: flex; flex-direction: column; gap: 4px; }
+.lobby-drawer-group[hidden] { display: none; }
+.lobby-drawer-group .eyebrow { margin: 0 0 4px 8px; }
+.lobby-drawer-user {
+  display: flex; align-items: center; gap: 9px; padding: 6px 8px 8px;
+  font-size: 13.5px; font-weight: 600; color: var(--ink);
+}
+.lobby-drawer-item {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: var(--radius); background: transparent;
+  color: var(--ink-secondary); font: 500 13px/1.3 var(--sans); text-align: left; text-decoration: none;
+  transition: background 0.12s, color 0.12s;
+}
+.lobby-drawer-item:hover:not(:disabled), .lobby-drawer-item:focus-visible { background: var(--surface-hover); color: var(--ink); }
+.lobby-drawer-item:disabled { opacity: 0.5; cursor: default; }
+.lobby-drawer-note { margin: 2px 8px 0; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 .lobby-main {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 18px clamp(16px, 4vw, 52px) 48px; font-size: 13.5px; scrollbar-color: var(--scrollbar) transparent;

@@ -85,16 +85,12 @@
         </span>
         <span class="topbar-wordmark">
           <span class="topbar-title">Pterion</span>
-          <span class="topbar-sub">COMPETE</span>
+          <span class="topbar-sub">CRANIAL ATLAS</span>
         </span>
       </a>
-    </div>
-
-    <div class="topbar-center">
-      <nav class="seg mode-switch" aria-label="Mode">
-        <a href="#train">Train</a>
-        <a href="#compete" class="on" aria-current="page">Compete</a>
-      </nav>
+      <button id="lobby-menu-toggle" class="icon-btn" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="lobby-drawer" title="Open menu">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+      </button>
     </div>
 
     <div class="topbar-right">
@@ -111,6 +107,19 @@
       </div>
     </div>
   </header>
+
+  <button id="lobby-backdrop" class="drawer-backdrop lobby-backdrop" type="button" aria-label="Close compete panel" hidden></button>
+  <aside id="lobby-drawer" aria-label="Compete panel" aria-hidden="true" inert>
+    <div class="section-head">
+      <span class="eyebrow">COMPETE</span>
+      <button id="lobby-drawer-close" class="icon-btn sm" type="button" aria-label="Close compete panel">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
+      </button>
+    </div>
+    <nav class="lobby-drawer-body">
+      <div class="lobby-drawer-group" id="lobby-menu-account"></div>
+    </nav>
+  </aside>
 
   <div class="lobby-main" id="lobby-home">
     <div class="lobby-head">

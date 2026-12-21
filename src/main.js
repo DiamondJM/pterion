@@ -2182,6 +2182,7 @@ function syncToolUI() {
   const opts = $('#tool-options');
   if (opts) opts.hidden = !(state.tool === 'burr' || state.tool === 'aspirator' || (state.tool === 'craniotome' && !state.compete));
   $('#tool-advanced').checked = state.advanced;
+  syncTopbarScroll();
   const hint = $('#tool-hint'), help = $('#tool-help');
   if (help) {
     help.hidden = state.tool === 'pointer';
@@ -3843,7 +3844,28 @@ $('#btn-isolate').addEventListener('click', () => toggleIsolate());
 $('#btn-deselect').addEventListener('click', () => setSelected(null));
 $('#btn-undo').addEventListener('click', undoRemove);
 $('#carve-reset').addEventListener('click', restoreBone);
-$('#tool').addEventListener('click', (e) => { if (e.target.dataset.v) setTool(e.target.dataset.v); });
+$('#tool').addEventListener('click', (e) => {
+  if (!e.target.dataset.v) return;
+  setTool(e.target.dataset.v);
+  e.target.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+});
+const topbarScroll = $('#topbar .topbar-center');
+function syncTopbarScroll() {
+  if (!topbarScroll) return;
+  const max = topbarScroll.scrollWidth - topbarScroll.clientWidth;
+  topbarScroll.classList.toggle('scroll-left', max > 2 && topbarScroll.scrollLeft > 2);
+  topbarScroll.classList.toggle('scroll-right', max > 2 && topbarScroll.scrollLeft < max - 2);
+}
+if (topbarScroll) {
+  topbarScroll.addEventListener('scroll', syncTopbarScroll, { passive: true });
+  topbarScroll.addEventListener('wheel', (e) => {
+    if (topbarScroll.scrollWidth <= topbarScroll.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    topbarScroll.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+  new ResizeObserver(syncTopbarScroll).observe(topbarScroll);
+  syncTopbarScroll();
+}
 $('#burr-size').addEventListener('input', (e) => { state.burrRadius = Number(e.target.value) / 2; syncToolUI(); });
 $('#cusa-size').addEventListener('input', (e) => { state.cusaRadius = CUSA_SIZES[Number(e.target.value)] || 1.5; syncToolUI(); });
 $('#tool-advanced').addEventListener('change', (e) => setAdvanced(e.target.checked));
