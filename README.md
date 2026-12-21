@@ -56,7 +56,8 @@ scroll wheel still zooms); Esc or A puts the pen away. Arrows are not saved.
 The atlas opens with every artery, vein and cranial nerve inside the skull showing, large and
 small, so that nothing there can be harmed that cannot be seen. Outside the skull, the orbit
 included, only the large ones show; the Extracranial pills bring in the rest. Restore all goes
-back to this starting set. Each small vessel and nerve has a `zone` in the atlas (`skull`, `orbit`
+back to this starting set. The branches of the oculomotor nerve to the eye muscles count as large, so that it reaches
+the orbit as the trochlear and abducens nerves do. Each small vessel and nerve has a `zone` in the atlas (`skull`, `orbit`
 or `outside`, from `zone` in `tools/build_data.py`). An operation in Compete starts from the same
 set and may add to it (`show` in `tools/build_compete.py`, by name, `group:` or `zone:`): the
 orbitozygomatic adds the small arteries, veins and nerves of the orbit.
@@ -123,7 +124,8 @@ and the flap inside it is reflected and hidden. A straight cut is only a slit. A
 it makes a cruciate opening: the four triangles between the limbs are reflected. A cut that closes
 on itself removes what it encloses. A flap has to stand at least 3 mm off the line joining its ends
 (`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit. The knife works on dura
-you can see, with no bone or brain in front of it. It cannot reach the brain or the cortical
+you can see, with no bone or brain in front of it. A stroke stays on the sheet it began on: it does not go through its own
+slit to dura behind, or off an edge to dura more than 10 mm further away (`KNIFE_DROP`). It cannot reach the brain or the cortical
 vessels under the dura; the tool log records only the sinuses and meningeal vessels it crosses.
 Crossing a great venous sinus with it is a critical event (see Compete), and a note says so.
 
@@ -146,8 +148,8 @@ comes away. Two parts that only touch across a fissure do not hold one another (
 against the lobes. Knife cuts and resected brain are undone, saved and put back with the bone.
 
 A vessel stops the aspirator: no brain is taken through it until it has been coagulated. The aspirator
-is gentle on it. Only held on one spot of a vessel does it tear it, after 1 second and half a second
-more for each mm of the vessel's width, 3 seconds at most (`leanOn` in `src/main.js`). The burr goes
+is gentle on it. Only held on one spot of a vessel does it tear it, after 1 second whatever its width
+(`leanOn` in `src/main.js`). The burr goes
 straight through any vessel it is 1 mm into; one lying on the dura gives way when the dura would, and a
 venous sinus is opened but not cut in two. Either way the vessel goes there with everything distal to
 it, as with the bipolar, and counts as harm. Vessels and nerves outside the skull, if they are
@@ -167,7 +169,8 @@ brain or whole dura.
 The great venous sinuses show through the outside of the dura as a faint blue band. Pointing at the
 band, or using the bipolar on it, is doing so to the sinus in it. With the dura hidden, or seen from
 inside it, they are drawn as any other vein. The cavernous sinuses lie on the inner side of the vault's
-dura and have a leaf of dura of their own over them, which shows the band toward the brain.
+dura and have a leaf of dura of their own over them, which shows the band toward the brain. It covers the
+nerves in their walls too, and goes on backward as Meckel's cave.
 
 The dural knife and the aspirator are for training only, and are not offered in a Compete run.
 
@@ -347,8 +350,9 @@ in `src/config.js`, each browser keeps its own.
                          inner ear (tools/labyrinth.obj), for build_data.py
     tools/build_brain.py  refits the brain and ventricles in data/ so the parts meet
     tools/build_vessels.py  keeps the vessels on the brain's surface under the dura, and the dura's own on it
+    tools/orbital_nerves.py  leads CN III, IV and VI through the superior orbital fissure, for build_layers.py
     tools/build_layers.py  brings the vessels out of the brain onto its surface, and raises the dura over the sinuses,
-                         and covers the cavernous sinuses
+                         and covers the cavernous sinuses and Meckel's caves
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
@@ -443,10 +447,18 @@ Things to know about the data:
 - The great venous sinuses came through the outside of the dura here and there. `build_layers.py` raises the
   dura's outer face over them and stores how far each point of it lies over a sinus (`tint`), which the viewer
   draws as the band. The sinuses themselves are unchanged.
-- The dataset has no dura over the cavernous sinuses, and nearly half of each lay inside the
-  parahippocampal and inferior temporal gyri, up to 5 mm deep. `build_layers.py` lays a leaf of dura 0.9 mm
-  thick over each (`Dural wall of … cavernous sinus`), let into the vault's dura, and presses the temporal
-  lobe back until it is clear of that.
+- In the dataset the oculomotor nerve went through the optic strut and came out beside the optic nerve, as if by the
+  optic canal; the trochlear nerve ran under and through the optic nerve; and the abducens nerve through the wall of
+  the carotid. `tools/orbital_nerves.py` leads them, and the nasociliary nerve, through the superior orbital fissure in the
+  order given by Lieber and Fernandez-Miranda (J Neurol Surg B 2020;81:319-332): the oculomotor nerve below the
+  anterior clinoid process and just lateral to the optic strut, where it divides, and the trochlear nerve above, crossing
+  over the optic nerve to the superior oblique. `build_layers.py` runs it.
+- The dataset has no dura over the cavernous sinuses, and nearly half of each lay inside the parahippocampal and
+  inferior temporal gyri. `build_layers.py` lays a leaf of dura 0.9 mm thick over each sinus together with the nerves
+  in its wall (CN III, IV, V1, V2 and VI; `HELD`), forward to the superior orbital fissure and the foramen rotundum.
+  Behind the sinus it goes on over the trigeminal root and V3 as Meckel's cave, which is open to the back on the ridge
+  of the petrous bone (`MOUTH`). It is let into the vault's dura (`Dural wall of … cavernous sinus and Meckel's cave`),
+  and the temporal lobe is pressed back until it is clear of it.
 - A few meshes are mislabelled in the dataset (for example a right glossopharyngeal nerve
   named "left"). `build_data.py` renames them (`CNS_RENAME_BY_ID`) and drops the older of any
   duplicated structure (`CNS_DROP`).

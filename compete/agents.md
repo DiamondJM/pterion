@@ -164,7 +164,8 @@ zero**, as for a critical event, and that goes on the leaderboard.
 
 Structures count whether you have their layer shown or hidden, dura included. The small vessels and
 nerves outside the skull are not displayed and do not count; those in the orbit are displayed, and count, only in
-the orbitozygomatic. The sphenoid ridge lies right
+the orbitozygomatic, but for the oculomotor nerve's branches to the eye muscles, which are displayed in every operation
+and still count only there. The sphenoid ridge lies right
 against the dura: drill it with a small burr and short presses. The far lateral has no dura
 over the vertebral artery outside the skull, or over the cord and medulla at C1: both are bare.
 The craniotome's footplate runs between bone and dura, so it harms neither the dura nor, where

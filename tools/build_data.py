@@ -386,12 +386,15 @@ CNS_SIDED = {
     'Pharyngeal nerve': '{S} pharyngeal nerve',
 }
 # The "large nerve" set: the twelve cranial nerve trunks (the olfactory and optic pathways for
-# I and II) and the three divisions of the trigeminal. Everything else is a branch.
+# I and II) and the three divisions of the trigeminal. Everything else is a branch, but for those of the
+# oculomotor nerve to the muscles: the trochlear and abducens nerves run to theirs in one mesh each.
 MAJOR_NERVE = re.compile(
     r'^(left|right) (olfactory tract|optic nerve|optic tract|half of optic chiasm|oculomotor nerve|'
     r'trochlear nerve|trigeminal nerve|ophthalmic nerve|maxillary nerve|mandibular nerve|abducens nerve|'
     r'facial nerve|vestibulocochlear nerve|glossopharyngeal nerve|vagus nerve|accessory nerve|'
-    r'hypoglossal nerve)$', re.I)
+    r'hypoglossal nerve)$|^(superior|inferior) branch of (left|right) oculomotor nerve$|'
+    r'^nerve to (left|right) (superior rectus|medial rectus|inferior rectus|inferior oblique|levator palpebrae superioris)$', re.I)
+OCULOMOTOR_BRANCH = re.compile(r'branch of (left|right) oculomotor nerve$|^nerve to (left|right) ', re.I)
 CNS_MIRROR = {'FJ7446'}   # right half of the tentorium
 CNS_FLOOR_Z = 1380.0      # nothing is kept below this (the vagus runs on into the chest)
 NECK_NERVES = {'CN IX Glossopharyngeal', 'CN X Vagus', 'CN XI Accessory', 'CN XII Hypoglossal'}
@@ -1533,8 +1536,8 @@ def write(parts, out):
                      vOff=voff, vCount=len(p['verts']), iOff=ioff, iCount=len(tri))
         if p['major']:
             entry['major'] = 1
-        elif p['kind'] in ('artery', 'vein', 'nerve'):
-            entry['zone'] = zone(name, p['group'])
+        if p['kind'] in ('artery', 'vein', 'nerve') and (not p['major'] or OCULOMOTOR_BRANCH.search(name)):
+            entry['zone'] = zone(name, p['group'])   # small ones, and the branches among the large
         if p.get('tissue'):
             entry['tissue'] = p['tissue']
         if p['mirror']:

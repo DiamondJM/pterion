@@ -754,7 +754,7 @@ const LARGE = SIZED_KINDS.map((k) => `${k}Large`), SMALL = SIZED_KINDS.map((k) =
 const SIZES = [...LARGE, ...SMALL, ...EXTRA], BRANCHES = [...SMALL, ...EXTRA];
 const isDefaultOn = (p) => !defaultOff.has(p.group);
 const startsOn = (p) => isDefaultOn(p) && !EXTRA.includes(p.size);
-/** An operation's own additions to what starts on: names, 'group:NAME', or 'zone:NAME' ('zone:orbit', the small vessels and nerves of the orbit). */
+/** An operation's own additions to what starts on: names, 'group:NAME', or 'zone:NAME' ('zone:orbit', the vessels and nerves of the orbit that do not start on). */
 const asked = (show, p) => show.includes(p.name) || show.includes(`group:${p.group}`) || (!!p.zone && show.includes(`zone:${p.zone}`));
 
 async function load() {
@@ -2306,7 +2306,7 @@ function syncToolUI() {
       : state.tool === 'aspirator'
         ? {
           title: 'Ultrasonic aspirator',
-          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second or more it tears it, which counts as harm. Brain cut free all round comes away by itself.',
+          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second it tears it, which counts as harm. Brain cut free all round comes away by itself.',
           controls: ['Drag on brain to aspirate', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
         }
         : state.tool === 'bipolar'
@@ -2900,7 +2900,7 @@ function touch(drag, c, r, dir, footplate = false) {
 const BURR_SEVERS = 1; // mm of the ball in a vessel that cut it through: a graze does not
 const SCALP = new Set(['External carotid artery', 'Neck arteries', 'Jugular and neck veins', 'Face, scalp and orbit veins']);
 /** Outside the skull: the vessels and nerves of the scalp, face and orbit. */
-const isOuter = (p) => (EXTRA.includes(p.size) || (LARGE.includes(p.size) && SCALP.has(p.group))) && !unshielded(p) && !isSinus(p) && !/(internal|common) carotid artery|vertebral artery/i.test(p.name);
+const isOuter = (p) => (EXTRA.includes(p.size) || p.zone === 'orbit' || (LARGE.includes(p.size) && SCALP.has(p.group))) && !unshielded(p) && !isSinus(p) && !/(internal|common) carotid artery|vertebral artery/i.test(p.name);
 const isSinus = (p) => (p.group === 'Dural venous sinuses' && !/sphenoparietal/i.test(p.name)) || /bulb of|jugular vein/i.test(p.name);
 /**
  * Whether a ball of radius r this deep in a vessel goes right through it. A great sinus is opened, not
@@ -3557,9 +3557,9 @@ function cusaTarget(clientX, clientY, drag) {
 }
 
 // A vessel stops the aspirator: nothing is taken through it until it has been coagulated. The aspirator is gentle
-// on it, too. Only held on one spot of it for a while does it tear it, and the wider the vessel the longer that
-// takes. Then the vessel goes from there on, as if the burr had been through it, and it counts as harm.
-const LEAN_MS = 1000, LEAN_PER_MM = 500, LEAN_MOST = 3000; // ms held on a vessel until it tears: at least, more per mm of its width, at most
+// on it, too. Only held on one spot of it for a second does it tear it, whatever its width. Then the vessel goes
+// from there on, as if the burr had been through it, and it counts as harm.
+const LEAN_MS = 1000;   // held on a vessel until it tears
 const LEAN_SPOT = 1.5;  // mm along it, or the tip's radius if that is more, that count as the same spot
 const LEAN_DEEP = 1;    // mm the tip is in it then, at most
 const LEAN_CORE = 0.35; // of the tip's radius: a vessel this near the middle of the tip is under it
@@ -3585,10 +3585,10 @@ function leanOn(drag, hit, r, now) {
   if (!was || was.part !== part || was.at.distanceTo(point) > Math.max(LEAN_SPOT, r)) {
     coag.ready();
     const vertex = coag.vertexAt(part, tri, point), width = vertex < 0 ? 1 : coag.widthAt(part, vertex);
-    drag.lean = { part, at: point, since: now, width, holds: Math.min(LEAN_MOST, LEAN_MS + LEAN_PER_MM * width) };
+    drag.lean = { part, at: point, since: now, width };
     return;
   }
-  if (now - was.since < was.holds) return;
+  if (now - was.since < LEAN_MS) return;
   drag.lean = null;
   const h = drag.contacts.get(part) || { depth: 0, samples: 0, shown: false };
   drag.contacts.set(part, { depth: Math.max(h.depth, Math.min(LEAN_DEEP, r, was.width)), samples: h.samples + 1, shown: true });
@@ -3711,20 +3711,23 @@ const SINUS_CUT = 1.5; // mm under the dura's outer face: a sinus that begins wi
 const SLIT = 0.5;      // mm: half the width of the knife's cut
 const KNIFE_STEP = 0.5; // mm between the points of a stroke where the dura is found
 const KNIFE_GAP = 3;   // mm: points further apart than this are two cuts, not one
+const KNIFE_DROP = 10; // mm: dura this much further off than what a stroke is cutting is out of its reach
 const KNIFE_MEET = 3;  // mm: cuts this near one another are read together
 // mm: how far past each face of the dura a reflected flap is opened. The dura's shader blends the
 // hole volume between cells 0.8 mm apart, up to 1.4 mm away along a slanting normal: less than
 // that, and specks of the flap's outer face stay drawn.
 const FLAP_MARGIN = 1.6;
+const SHEET_STEP = 6;    // mm: the most a sheet of dura rises or falls from one column to the next
 const FLAP_SPREAD = 1;   // columns of 1 mm each way whose band a column also takes
 let knifeLines = [];   // every cut so far: { pts: [[x, y, z], ...], n: [x, y, z] (the dura's outward normal) }
 
 /**
  * The dura under a point of the screen that the knife can cut: the first that is still whole, on
  * show and not behind bone. { a, b, mid, n }: where the ray enters and leaves it, a little beyond
- * each, its middle, and its outward normal; or null.
+ * each, its middle, and its outward normal; or null. `last` is the place a stroke has come from: it
+ * does not go through its own slit to what lies behind, or drop off an edge to dura far beyond.
  */
-function duraAt(clientX, clientY) {
+function duraAt(clientX, clientY, last = null) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
@@ -3740,12 +3743,14 @@ function duraAt(clientX, clientY) {
       const t0 = ts[k][0], t1 = Math.min(ts[k + 1][0], t0 + DURA_THICK);
       if (best && t0 >= best.t0) break;
       const mid = vRun.copy(d).multiplyScalar((t0 + t1) / 2).add(o);
-      if (!notClipped(mid) || (torn.active && torn.sample(mid.x, mid.y, mid.z) > 0.5)) continue;
-      best = { t0, t1, part: p, triIndex: ts[k][1] };
+      if (!notClipped(mid)) continue;
+      const cut = torn.active && torn.sample(mid.x, mid.y, mid.z) > 0.5;
+      if (cut && !(last && mid.distanceTo(last.mid) < KNIFE_GAP)) continue;
+      best = { t0, t1, part: p, triIndex: ts[k][1], cut };
       break;
     }
   }
-  if (!best) return null;
+  if (!best || best.cut || (last && best.t0 > last.t + KNIFE_DROP)) return null;
   if (state.layers.bone) {
     const bone = boneRun();
     if (bone && bone.tIn < best.t0 - 0.2) return null; // bone in front
@@ -3778,7 +3783,7 @@ function knifeTo(clientX, clientY) {
 }
 
 function knifeAt(clientX, clientY) {
-  const drag = toolDrag, hit = duraAt(clientX, clientY);
+  const drag = toolDrag, hit = duraAt(clientX, clientY, drag.last || drag.from);
   if (!hit) {
     // Off the dura (over bone, or across a cut already made): one cut runs on over a short gap.
     if (drag.last && ++drag.off * KNIFE_STEP > KNIFE_GAP) drag.last = null;
@@ -3823,7 +3828,7 @@ function knifeAt(clientX, clientY) {
     else { was.depth = Math.max(was.depth, h.depth); was.samples += h.samples; was.shown = was.shown || h.shown; }
   }
   if (hooks.contact && drag.contacts.size) hooks.contact(drag);
-  drag.last = hit;
+  drag.last = drag.from = hit;
 }
 
 /** Join cuts that meet into figures, each to be read on its own plane. */
@@ -3867,24 +3872,40 @@ function knifeReflect() {
     const RES = 0.4, cols = Math.ceil((x1 - x0) / RES) + 1, rows = Math.ceil((y1 - y0) / RES) + 1;
     if (cols * rows > 4e6) continue; // larger than the head: something has gone wrong
     const mask = rasterize(regions, x0, y0, RES, cols, rows);
-    // The vault's dura under the figure, looked for straight down the normal from above it.
+    // The dura under the figure. Along the cuts it is where the blade went; from there inward the same
+    // sheet is followed, column by column, so that another one above or below it is not taken for it.
     const BAND = 1, bc = Math.ceil((x1 - x0) / BAND) + 1, br = Math.ceil((y1 - y0) / BAND) + 1;
     const top = new Float32Array(bc * br).fill(NaN), bottom = new Float32Array(bc * br).fill(NaN);
     const lift = hMax + 15, down = N.clone().negate();
     const dura = parts.filter((p) => p.kind === 'dura');
     let lo = Infinity, hi = -Infinity;
-    for (let j = 0; j < br; j++) {
-      for (let i = 0; i < bc; i++) {
-        const u = x0 + i * BAND, v = y0 + j * BAND;
-        const from = vRun.copy(O).addScaledVector(U, u).addScaledVector(V, v).addScaledVector(N, lift);
-        let first = null;
-        for (const p of dura) {
-          const ts = bvhOf(p).crossings(from.x, from.y, from.z, down.x, down.y, down.z, lift - hMin + 25);
-          if (ts.length >= 2 && (!first || ts[0] < first[0])) first = ts;
+    const level = new Float32Array(bc * br).fill(NaN), queue = []; // the height it is looked for at
+    fig.forEach((l, a) => l.pts.forEach((p, c) => {
+      const [u, v] = flat[a][c], k = Math.round((u - x0) / BAND) + Math.round((v - y0) / BAND) * bc;
+      if (u < x0 || v < y0 || u > x1 || v > y1 || level[k] === level[k]) return;
+      level[k] = vRun.fromArray(p).sub(O).dot(N);
+      queue.push(k);
+    }));
+    for (let q = 0; q < queue.length; q++) {
+      const k = queue[q], i = k % bc, j = (k - i) / bc;
+      const from = vRun.copy(O).addScaledVector(U, x0 + i * BAND).addScaledVector(V, y0 + j * BAND).addScaledVector(N, lift);
+      let best = SHEET_STEP, outer = 0, inner = 0;
+      for (const p of dura) {
+        const ts = bvhOf(p).crossings(from.x, from.y, from.z, down.x, down.y, down.z, lift - hMin + 25);
+        for (let c = 0; c + 1 < ts.length; c += 2) {
+          const t = lift - ts[c], b = lift - Math.min(ts[c + 1], ts[c] + DURA_THICK), off = Math.abs((t + b) / 2 - level[k]);
+          if (off < best) { best = off; outer = t; inner = b; }
         }
-        if (!first) continue;
-        const outer = lift - first[0], inner = lift - Math.min(first[1], first[0] + DURA_THICK);
-        top[i + j * bc] = outer + FLAP_MARGIN; bottom[i + j * bc] = inner - FLAP_MARGIN;
+      }
+      if (best < SHEET_STEP) {
+        level[k] = (outer + inner) / 2;
+        top[k] = outer + FLAP_MARGIN; bottom[k] = inner - FLAP_MARGIN;
+      }
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ii = i + di, jj = j + dj, n = ii + jj * bc;
+        if (ii < 0 || jj < 0 || ii >= bc || jj >= br || level[n] === level[n]) continue;
+        level[n] = level[k];
+        queue.push(n);
       }
     }
     // Each column takes the band of its neighbours too: where the dura slopes steeply across the

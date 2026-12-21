@@ -19,9 +19,12 @@ it says so and stops, and to do it over the atlas is built from the start.
 3.  Sinuses. The great sinuses came through the outside of the dura here and there. The dura is raised over them,
     so that it covers them, and its points carry how far each lies over a sinus (`tint`, a byte a point), which
     the viewer shows as a band. The sinuses themselves stay as they are.
-4.  The cavernous sinuses. The dura of the data runs on the inner side of them only, and nearly half of their wall
-    lay in the temporal lobe. Each gets a leaf of dura of its own over it, let into the vault's, with `tint`
-    as above, and the brain is pressed back until it lies outside that leaf.
+4.  Nerves. Those of the eye muscles are led through the superior orbital fissure (tools/orbital_nerves.py).
+5.  The cavernous sinuses. The dura of the data runs on the inner side of them only, and nearly half of their wall
+    lay in the temporal lobe. Each gets a leaf of dura of its own, let into the vault's, with `tint` as above. It
+    covers the nerves in the wall of the sinus too, as far as the superior orbital fissure in front, and goes on
+    behind over the trigeminal root and its three divisions as Meckel's cave, open to the back. The brain is pressed
+    back until it lies outside that leaf.
 
 Run tools/build_compete.py before it: the zone of the sphenoid ridge is measured to the brain's surface, and
 the grooves would move it.
@@ -39,6 +42,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_brain as BB  # noqa: E402
 import build_vessels as BV  # noqa: E402
+import orbital_nerves  # noqa: E402
 
 H = 0.5               # mm: voxels
 FAR = 12.0            # mm: how far distances are worked out
@@ -72,6 +76,14 @@ CAVERNOUS = re.compile(r'^right cavernous sinus$', re.I)    # the left is its mi
 LEAF = 0.9            # mm: how thick the dura over the cavernous sinus is
 OFF = 0.2             # mm between it and the sinus
 SINKS = 0.6           # mm under the face of the vault's dura that it runs out
+# The nerves in its wall, each from the place (z, mm) where it goes into the dura. In front they go as far as the
+# vault's dura: the superior orbital fissure, and the foramina rotundum and ovale.
+HELD = [(r'^%s oculomotor nerve$', 23.5), (r'^%s trochlear nerve$', 19.0), (r'^%s abducens nerve$', 11.0),
+        (r'^%s (ophthalmic|maxillary|mandibular|nasociliary|frontal|lacrimal) nerve$', -9.0), (r'^%s trigeminal nerve$', -9.0)]
+TWIG = r'^%s middle meningeal nerve$'       # a branch of V2: only skimmed over, next to the others
+MOUTH = -4.0          # z, mm: Meckel's cave opens here, on the ridge of the petrous bone, for the trigeminal root
+ROOM = 0.7            # mm about the nerves
+SPAN = 4.0            # mm: the leaf bridges hollows between them narrower than a ball of this radius
 CLEAR = 0.25          # mm between it and the brain
 HEMISPHERE = {'Frontal lobe', 'Parietal lobe', 'Temporal lobe', 'Occipital lobe', 'Limbic lobe and insula', 'White matter and commissures', 'Basal ganglia'}
 BACK = 14.0           # mm behind a place where the brain is pressed in, over which the press fades out
@@ -581,43 +593,61 @@ def surface(phi, g):
     return v, np.concatenate(faces)
 
 
-def behind(phi, vault, g, reach=5.0):
-    """How much of the vault's dura lies between each place and the middle of the sinus, mm: what is on the other side
-    of it from the sinus has more than half its thickness in the way."""
-    way, solid = Field(phi, g), Field(vault.astype(float), g)
-    near = (phi > -0.5) & (phi < reach)
-    p = g.lo + (np.argwhere(near) + 0.5) * g.h
-    n, step = len(p), 0.25
-    met, on = np.zeros(n), np.ones(n, bool)
-    for _ in range(int((reach + 4) / step)):
-        met[on] += step * (solid.at(p[on]) > 0.5)
-        p[on] -= step * unit(way.slope(p[on], 0.4))
-        on[on] = way.at(p[on]) > -1.5
-        if not on.any():
-            break
-    out = np.zeros(g.shape)
-    out[near] = met
-    return blurred(out, 1.0)
+def cavity(vault, seed, h, gate=1.5):
+    """What of the space on the brain's side of the vault's dura is in reach from the brain. The dura has a few small
+    holes at the vessels: the way goes only where there is room for a ball of `gate` mm, and then up to the dura."""
+    free = signed(vault, h, 4.0) > gate
+    on = seed & free
+    while True:
+        new = on.copy()
+        for ax in range(3):
+            for way in (slice(1, None), slice(None, -1)):
+                to = [slice(None)] * 3
+                to[ax] = way
+                back = [slice(None)] * 3
+                back[ax] = slice(None, -1) if way.start else slice(1, None)
+                new[tuple(to)] |= on[tuple(back)]
+        new &= free
+        if new.sum() == on.sum():
+            return (signed(on, h, 4.0) < gate + h / 2) & ~vault
+        on = new
 
 
-def sleeve(sinus, sac, keep_off):
-    """The leaf of dura over a cavernous sinus: { mesh, tint } and `out`, how far a point is outside it, mm."""
+def sleeve(sinus, nerves, twig, sac, keep_off, brains):
+    """The leaf of dura over a cavernous sinus and the nerves in its wall, with Meckel's cave behind it:
+    (mesh, tint) and `out`, how far a point is outside it, mm. `nerves` are (mesh, z it starts from)."""
     h = 0.4
-    g = BB.Grid(sinus[0].min(0) - 9, sinus[0].max(0) + 9, h)
-    phi, vault = blurred(signed(filled([sinus], g), h, 8.0), 1.5), filled([sac], g)
-    # The sinus and what is about it, running smoothly on into the vault's dura: SINKS under its face, so that the
+    lo, hi = sinus[0].min(0) - 9, sinus[0].max(0) + 9
+    lo[2], hi[2] = MOUTH - 6, 42.0
+    g = BB.Grid(lo, hi, h)
+    z = g.lo[2] + (np.arange(g.shape[2]) + 0.5) * h
+    vault = filled([sac], g)
+    inner = cavity(vault, filled(brains, g), h)
+    within = signed(inner, h, 8.0)                   # < 0 on the brain's side of the dura
+    cords = np.zeros(g.shape, bool)
+    for m, start in nerves:
+        cords |= filled([m], g) & (z >= start)
+    cords &= within < 1.5                            # not what has gone out through the dura
+    vein = blurred(signed(filled([sinus], g), h, 8.0), 1.5)
+    near = signed(cords, h, 8.0)
+    near = np.minimum(near, signed(filled([twig], g) & (near < 5.0) & (within < 1.5), h, 8.0) + 1.3)
+    phi = np.minimum(vein, blurred(near, 0.8) - (ROOM - OFF))
+    # Drawn over the whole bundle as a sheet is, not into the gaps in it.
+    phi = np.minimum(phi, signed(phi < SPAN, h, 12.0) + SPAN)
+    phi = blurred(phi, 2.0)
+    # That and what is about it, running smoothly on into the vault's dura: SINKS under its face, so that the
     # leaf goes in cleanly at its edge and the two never lie in the same place.
     a, b = phi - OFF - LEAF, blurred(signed(vault, h, 8.0), 1.0) + SINKS
-    k = 1.5
+    k = 2.5
     t = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
     whole = b * (1 - t) + a * t - k * t * (1 - t)
-    leaf = np.maximum.reduce([whole, -(whole + LEAF), OFF - phi, a - 3.0, -(b + 0.6), behind(phi, vault, g) - 0.9])
+    leaf = np.maximum.reduce([whole, -(whole + LEAF), a - 3.0, -(b + 0.6), blurred(within, 1.0) - SINKS - 0.2, np.broadcast_to(MOUTH - z, g.shape)])
     if keep_off:
         leaf = np.maximum(leaf, 0.3 - blurred(signed(filled(keep_off, g), h, 4.0), 1.0))
     v, f = surface(leaf, g)
-    # Fading out where it comes down to the vault.
-    tone = np.clip((2.9 - Field(phi, g).at(v)) / 1.3, 0, 1) * np.clip((Field(b, g).at(v) - SINKS) / 1.2, 0, 1)
-    over = np.maximum(whole, a - 0.8)
+    # The band is over the sinus only, and fades out where the leaf comes down to the vault.
+    tone = np.clip((3.6 - Field(vein, g).at(v)) / 1.8, 0, 1) * np.clip((Field(b, g).at(v) - SINKS) / 1.2, 0, 1)
+    over = np.maximum.reduce([whole, a - 0.8, np.broadcast_to(MOUTH - z, g.shape)])
     return (v, f), np.round(255 * tone).astype(np.uint8), Field(over, g), g
 
 
@@ -688,21 +718,29 @@ def cavernous(parts, geo, sac):
     soft = [p for p in parts if (p['kind'] == 'brain' and p['group'] in HEMISPHERE) or p['kind'] == 'ventricle']
     for side in (1, -1):
         sv, sf = geo[sinus['id']]
-        (lv, lf), lt, out, g = sleeve((sv * (flip if side < 0 else 1), sf), geo[sac['id']], beside)
-        name = 'Dural wall of %s cavernous sinus' % ('right' if side > 0 else 'left')
+        def nerve(what):
+            return [geo[p['id']] for p in parts if p['kind'] == 'nerve' and re.search(what % ('right' if side > 0 else 'left'), p['name'], re.I)]
+        nerves = [(m, start) for what, start in HELD for m in nerve(what)]
+        assert len(nerves) == 10, len(nerves)
+        (lv, lf), lt, out, g = sleeve((sv * (flip if side < 0 else 1), sf), nerves, nerve(TWIG)[0], geo[sac['id']], beside,
+                                      [geo[p['id']] for p in parts if p['kind'] == 'brain' and p['group'] in HEMISPHERE])
+        name = "Dural wall of %s cavernous sinus and Meckel's cave" % ('right' if side > 0 else 'left')
         leaf = {**{k: sac[k] for k in ('kind', 'group', 'tissue')}, 'id': sinus['id'] + ('-W' if side > 0 else '-WL'), 'name': name}
         extra.append(leaf)
         geo[leaf['id']], tints[leaf['id']] = (lv, lf), lt
         print('  %s: %d points' % (name, len(lv)))
         assert len(lv) < 65536
-        give = set_back(np.concatenate([geo[p['id']][0] for p in soft]), out, g, [geo[p['id']] for p in soft if p['kind'] == 'brain'], side)
-        at = 0
-        for p in soft:
-            v, f = geo[p['id']]
-            u = give[at:at + len(v)]
-            at += len(v)
-            if np.abs(u).max() > 0.02:
-                geo[p['id']] = (v + u, f)
+        was = np.concatenate([geo[p['id']][0] for p in soft])
+        for _ in range(2):              # and once more, for what lies askew to the first way
+            give = set_back(np.concatenate([geo[p['id']][0] for p in soft]), out, g, [geo[p['id']] for p in soft if p['kind'] == 'brain'], side)
+            at = 0
+            for p in soft:
+                v, f = geo[p['id']]
+                u = give[at:at + len(v)]
+                at += len(v)
+                if np.abs(u).max() > 0.02:
+                    geo[p['id']] = (v + u, f)
+        give = np.concatenate([geo[p['id']][0] for p in soft]) - was
         rest = filled([geo[p['id']] for p in soft if p['kind'] == 'brain'], g) & (out.a < 0)
         print('    pressed back by up to %.1f mm; %.0f mm3 left in it' % (np.linalg.norm(give, axis=1).max(), rest.sum() * g.h ** 3))
     return extra, tints
@@ -831,7 +869,14 @@ def main(data):
                 here[side] = (was, new)
     print('dura: %d points (%.0fs)' % (len(v), time.time() - t0))
 
-    # 4. The cavernous sinuses.
+    # 4. The nerves of the eye muscles, and the cavernous sinuses they come through.
+    def solid(meshes):
+        lo = [-32, -24, 8] if side > 0 else [2, -24, 8]
+        k = BB.Grid(lo, np.add(lo, [30, 36, 46]), 0.3)
+        out = Field(signed(filled(meshes, k), 0.3, 6.0), k)
+        return lambda q: (out.at(q), unit(out.slope(q, 0.5)))
+    for side in (1, -1):
+        orbital_nerves.reroute(parts, geo, side, solid)
     extra, tints = cavernous(parts, geo, sac)
     tints[sac['id']] = tint
     print('cavernous sinuses (%.0fs)' % (time.time() - t0))

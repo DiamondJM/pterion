@@ -49,9 +49,10 @@ export class Coagulation {
       const g = p.mesh.geometry;
       return { position: g.attributes.position, normal: g.attributes.normal, index: g.index, bvh: null };
     });
+    // A large one with a zone is a branch all the same (the oculomotor nerve's, in the orbit).
     this.tree = new VesselTree(this.parts.map((p, k) => ({
-      kind: p.kind, group: p.group, system: INNER.test(p.group), rank: p.large ? 0 : FIRM.test(p.name) ? 1 : 2,
-      root: p.kind === 'nerve' ? p.large && BRAINSTEM : ROOT.test(p.name), firm: FIRM.test(p.name), circle: CIRCLE.test(p.name), either: EITHER.test(p.name), toSinus: TO_SINUS.test(p.name),
+      kind: p.kind, group: p.group, system: INNER.test(p.group), rank: p.large && !p.zone ? 0 : FIRM.test(p.name) ? 1 : 2,
+      root: p.kind === 'nerve' ? p.large && !p.zone && BRAINSTEM : ROOT.test(p.name), firm: FIRM.test(p.name), circle: CIRCLE.test(p.name), either: EITHER.test(p.name), toSinus: TO_SINUS.test(p.name),
       sinus: p.group === 'Dural venous sinuses', feeds: p.group === 'Cortical veins' || p.group === 'Deep cerebral veins',
       pos: this.whole[k].position.array, idx: this.whole[k].index.array, thick: (i) => this.thick(k, i),
     })));
