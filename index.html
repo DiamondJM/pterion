@@ -355,6 +355,7 @@
         <button type="button" data-v="burr" title="Burr: press and drag on bone to drill it away (B)">Burr</button>
         <button type="button" data-v="knife" data-train-only title="Dural knife: drag on exposed dura to cut it; a curved cut folds back as a flap (D)">Dural knife</button>
         <button type="button" data-v="aspirator" data-train-only title="Ultrasonic aspirator: press and drag on brain where the dura is open to take it away (U)">Aspirator</button>
+        <button type="button" data-v="bipolar" title="Bipolar: press on an artery or vein to coagulate it; everything distal to that point goes too (P)">Bipolar</button>
       </div>
       <div class="topbar-tool-mod" id="tool-options" hidden>
         <label class="topbar-mod-check" id="tool-advanced-row" hidden title="The craniotome starts at a burr hole, an earlier cut or a natural bone edge and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
@@ -515,7 +516,7 @@
               <div class="panel-head">
                 <h2>Layers</h2>
                 <div class="major-inline">
-                  <button id="major-only" class="pill-toggle on" type="button" title="Show only major arteries, veins and cranial nerve trunks (M)">Major only <kbd>M</kbd></button>
+                  <button id="major-only" class="pill-toggle" type="button" title="Show only major arteries, veins and cranial nerve trunks (M)">Major only <kbd>M</kbd></button>
                 </div>
               </div>
 
@@ -547,7 +548,8 @@
                 </label>
                 <div class="pills">
                   <button id="layer-nerveLarge" type="button" class="pill on" title="The twelve cranial nerve trunks, the optic chiasm and tracts, and the three divisions of the trigeminal">Large</button>
-                  <button id="layer-nerveSmall" type="button" class="pill" title="All other nerve branches and the olfactory filaments">Small</button>
+                  <button id="layer-nerveSmall" type="button" class="pill on" title="Small nerves inside the skull: the olfactory filaments and the middle meningeal nerve">Small</button>
+                  <button id="layer-nerveExtra" type="button" class="pill" title="Small branches outside the skull: orbit, face, nose, jaw and neck">Extracranial</button>
                 </div>
               </div>
               <label class="row switch-row">
@@ -558,14 +560,16 @@
                 <span class="swatch artery"></span><span class="grow">Arteries</span>
                 <div class="pills">
                   <button id="layer-arteryLarge" type="button" class="pill on" title="Carotid, vertebral and basilar trunks, circle of Willis, A1 and A2, M1 and M2, P1 and P2, PICA and AICA trunks">Large</button>
-                  <button id="layer-arterySmall" type="button" class="pill" title="All other arterial branches">Small</button>
+                  <button id="layer-arterySmall" type="button" class="pill on" title="All other arteries inside the skull">Small</button>
+                  <button id="layer-arteryExtra" type="button" class="pill" title="Small arteries outside the skull: orbit, face and scalp">Extracranial</button>
                 </div>
               </div>
               <div class="row sub">
                 <span class="swatch vein"></span><span class="grow">Veins</span>
                 <div class="pills">
                   <button id="layer-veinLarge" type="button" class="pill on" title="Main dural sinuses, internal jugular, Galen, internal cerebral and basal veins">Large</button>
-                  <button id="layer-veinSmall" type="button" class="pill" title="All other veins and minor sinuses">Small</button>
+                  <button id="layer-veinSmall" type="button" class="pill on" title="All other veins inside the skull: cortical veins, small deep veins and minor sinuses">Small</button>
+                  <button id="layer-veinExtra" type="button" class="pill" title="Small veins outside the skull: orbit, face and scalp">Extracranial</button>
                 </div>
               </div>
             </section>

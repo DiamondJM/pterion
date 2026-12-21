@@ -62,8 +62,10 @@ function brief(e) {
   out.bone_mm3 = e.removed;
   if (e.freed) out.came_free_mm3 = e.freed;
   if (e.torn) out.dura_opened_mm2 = e.torn;
+  if (e.divided) out.divided_with_dura = e.divided;
   if (e.blocked) out.stopped_by_thick_bone = true;
   out.touched = e.contacts.map((c) => ({ name: c.name, kind: c.kind, depth_mm: c.depth, displayed: c.shown }));
+  if (e.coagulated) out.coagulated = e.coagulated.map((c) => ({ name: c.name, kind: c.kind, width_mm: c.width, displayed: c.shown }));
   return out;
 }
 
@@ -146,7 +148,7 @@ async function hover(x, y, shot) {
   await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), sleep(400)]);
   const ring = $('#tool-overlay circle'), css = canvas.style.cursor;
   return report({
-    cursor: css === 'crosshair' ? 'the tool can work here' : css === 'not-allowed' ? 'the craniotome cannot start here' : 'plain',
+    cursor: css === 'crosshair' ? 'the tool can work here' : css === 'not-allowed' ? `the ${atlas.state.tool} cannot start here` : 'plain',
     burr_radius_px: ring.getAttribute('visibility') === 'hidden' ? undefined : Math.round(Number(ring.getAttribute('r')) / k * 10) / 10,
   });
 }
@@ -194,7 +196,7 @@ const HELP = `pterion: operate on the head. Points are pixels of the screenshot 
                                              also speed: px per second (140), button: 'right' (pan), shift: true (spin in plane)
   await pterion.hover(x, y, [w,h])           what the tool could do there, and the burr's radius in px
   await pterion.zoom(steps)                  a tenth per step; negative zooms out
-  await pterion.tool('burr')                 off, craniotome, burr
+  await pterion.tool('burr')                 off, craniotome, burr, bipolar
   await pterion.burrSize(6)                  2 to 16 mm
   await pterion.layer('dura', false)         ${LAYERS.join(' ')}
   await pterion.finish()                     hand in, from 25 progress; the score is safety + progress`;
@@ -226,7 +228,7 @@ export function install(api) {
     async state() { return report({ layers: { ...atlas.state.layers } }); },
     stroke, hover, zoom,
     view: (v) => press($(`#views button[data-view="${choose(v, VIEWS, 'view')}"]`), `view ${v}`),
-    tool: (v) => press($(`#tool button[data-v="${choose(v, ['off', 'craniotome', 'burr'], 'tool') === 'off' ? 'pointer' : v}"]`), `tool ${v}`),
+    tool: (v) => press($(`#tool button[data-v="${choose(v, ['off', 'craniotome', 'burr', 'bipolar'], 'tool') === 'off' ? 'pointer' : v}"]`), `tool ${v}`),
     async burrSize(mm) {
       guard();
       const box = $('#burr-size'), v = Math.round(Number(mm));

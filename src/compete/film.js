@@ -1,7 +1,8 @@
 // A run as it can be played back: for each stroke, the cells of the bone grid it changed, and
 // how the tool and the camera moved. It is bone, not pictures, so a run of a hundred strokes is
 // small, whoever watches can turn the head, and nothing can be shown that is not this head.
-// Dura that was opened is kept the same way.
+// Dura that was opened is kept the same way. Of a vessel that was coagulated only the place is kept:
+// what goes with it follows from that (src/bipolar.js).
 //
 // A stroke's cells are runs along x: the first cell's number (4 bytes, low first), how many
 // there are (1 byte), and their new values.
@@ -174,7 +175,7 @@ const point = (row, k) => [row[k] / MM, row[k + 1] / MM, row[k + 2] / MM];
 /** How a stroke was made, or null if the step does not say. */
 function movement(s) {
   const blade = s.tool === 'craniotome';
-  if (!(blade || s.tool === 'burr') || !(s.r > 0 && s.r <= 20) || !Number.isInteger(s.from) || !Number.isInteger(s.to) || s.to < s.from || s.from < 0) return null;
+  if (!(blade || s.tool === 'burr' || s.tool === 'bipolar') || !(s.r > 0 && s.r <= 20) || !Number.isInteger(s.from) || !Number.isInteger(s.to) || s.to < s.from || s.from < 0) return null;
   const path = unpack(s.path, blade ? BLADE : BURR), open = s.open ? unpack(s.open, HOLE) : [];
   if (!path || !path.length || !open) return null;
   return {
@@ -208,7 +209,7 @@ export function read(evidence, carve) {
     const how = movement(s), t = Math.max(0, Number(s.t) || 0) * 1000;
     const from = Math.max(end, how ? s.from : t), to = Math.max(from, how ? s.to : t);
     end = to;
-    return { n: Number(s.n) || 0, from, to, cut: decode(String(s.cut || '')), dura: decode(String(s.dura || '')), brain: decode(String(s.brain || '')), how, tool: how && s.tool, r: how && s.r };
+    return { n: Number(s.n) || 0, from, to, cut: decode(String(s.cut || '')), dura: decode(String(s.dura || '')), brain: decode(String(s.brain || '')), closed: Array.isArray(s.closed) ? s.closed : [], how, tool: how && s.tool, r: how && s.r };
   });
   const live = f.live && typeof f.live === 'object' ? f.live : {};
   const track = (rows, ok) => (Array.isArray(rows) ? rows.filter((r) => Array.isArray(r) && Number.isFinite(r[0]) && ok(r[1])).sort((a, b) => a[0] - b[0]) : []);

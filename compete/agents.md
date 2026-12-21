@@ -71,7 +71,7 @@ Every call is asynchronous and returns an object. If your tool returns text only
 | `pterion.stroke([[x,y],[x,y,ms],...], {shot:[w,h]})` | press at the first point, drag through the rest, let go at the last |
 | `pterion.hover(x, y, [w,h])` | whether the tool can work there, and the burr's radius in pixels |
 | `pterion.zoom(3)` | about a tenth closer per step, at the centre of the view; negative moves away |
-| `pterion.tool('burr')` | `off` `craniotome` `burr` |
+| `pterion.tool('burr')` | `off` `craniotome` `burr` `bipolar` |
 | `pterion.burrSize(6)` | 2 to 16, in mm |
 | `pterion.layer('dura', false)` | `dura` `brain` `ventricles` `nerves` `vessels`, shown or hidden |
 | `pterion.finish()` | hand in, from 25 progress; returns the score |
@@ -106,7 +106,8 @@ held still sinks until the middle of the ball is level with the inner surface of
 smaller burrs near anything that matters. The dura stands up to a burr that comes through the
 last of the bone, to half the burr's radius and half a millimetre more (3 mm for a 10 mm burr,
 2 mm for a 6 mm one). Further in, it opens over the width of the ball, 0.4 seconds later or when
-you let go, and `dura_opened_mm2` in the report says how much went. Brain and the vessels on it
+you let go, and `dura_opened_mm2` in the report says how much went. The meningeal vessels on the dura go
+with it there, along with what is distal to that, and are listed as `divided_with_dura`. Brain and the vessels on it
 cannot be harmed through dura that is whole, only where it is open. Where the dura is open, the burr also drills
 away the brain it touches. Dura and brain that are shown and lie in front of bone
 stop the burr. Hide the layer to see and reach the bone behind, but hiding protects nothing: hidden dura
@@ -122,7 +123,13 @@ is still there, and the burr opens it just the same.
 - A flap comes away by itself once it is cut free all the way round. If it does not, something
   still holds it: an uncut bridge, or thick bone that the blade could not pass. Look for it.
 
-Bone cannot be put back. There is no undo in a run.
+**Bipolar.** Press on an artery or vein to coagulate it, or drag across several. The vessel goes at
+that point, and so does everything distal to it. Where it cannot be told which way is distal, a short
+stretch goes on either side. It reaches a vessel you can see that has no bone, brain or whole
+dura in front of it, and it does nothing to anything else. `coagulated` in the report names each vessel
+and gives its width in mm where you closed it.
+
+Bone and vessels cannot be put back. There is no undo in a run.
 
 ## Scoring
 
@@ -139,7 +146,7 @@ does not count as a flap. In the pterional and the orbitozygomatic, most parts c
 that came away in a piece (see below).
 
 **Safety.** Harm and time take from it. **If it reaches 0 the run ends there, with a score of
-zero**, as for critical bleeding, and that goes on the leaderboard.
+zero**, as for a critical event, and that goes on the leaderboard.
 
 | Harm | Safety lost |
 | --- | --- |
@@ -147,18 +154,24 @@ zero**, as for critical bleeding, and that goes on the leaderboard.
 | Brain | 3 a millimetre and more for repeated contact; double for the brainstem and spinal cord; at most 30 |
 | Large vessels, dural sinuses, cranial nerves | 3 for touching one, and 4 a millimetre |
 | Small vessels | first millimetre free, then 1.5 a millimetre |
+| Vessels closed with the bipolar | by the width of the vessel at that point: 0.15 to 1.4 for a small one, 0.15 for the far end of a large one, up to 12 for a trunk or the Sylvian veins. A vein of Labbé counts as a trunk from 6 cm behind the temporal pole on, and as a small vessel nearer the pole. A vein of Trolard: 10 within 2 cm of the superior sagittal sinus, as a small vessel further out. The front third of the superior sagittal sinus: 8. The sphenoparietal sinus: 5 less than 45 mm from the midline, nothing further out. Nothing for the meningeal vessels or the inferior sagittal, occipital, marginal and petrosal sinuses |
 | Structures in the orbit | 1 for touching one, and 3 a millimetre; at most 20 |
 | Bone taken outside the field | the first 1.5 cm³ is free, then 2 a cm³; at most 20 |
 
-Structures count whether they are shown or hidden, dura included. The sphenoid ridge lies right
+Structures count whether you have their layer shown or hidden, dura included. The small vessels and
+nerves outside the skull are not displayed and do not count; those in the orbit are displayed, and count, only in
+the orbitozygomatic. The sphenoid ridge lies right
 against the dura: drill it with a small burr and short presses. The far lateral has no dura
 over the vertebral artery outside the skull, or over the cord and medulla at C1: both are bare.
 The craniotome's footplate runs between bone and dura, so it harms neither the dura nor, where
 the dura is whole, what is beneath it. It does harm a dural sinus or an artery outside the dura.
 
-**Critical bleeding.** Put the burr 1 mm into an internal carotid, a vertebral or the basilar
+**Critical events.** Put the burr 1 mm into an internal carotid, a vertebral or the basilar
 artery, or the footplate half a millimetre into one outside the dura, and the run ends there.
-The score is zero, and that is what goes on the leaderboard.
+Closing one of those arteries with the bipolar does the same, and so does closing the superior sagittal
+sinus behind its front third, the confluence, or a transverse, sigmoid or straight sinus. So does the
+burr in any of those sinuses, the whole of the superior sagittal included, once it is in by half its radius
+and 0.5 mm more (2 mm for a 6 mm burr, 3 mm for a 10 mm one), and at least 1.5 mm (1 mm for a 2 mm burr). The score is zero, and that is what goes on the leaderboard.
 
 **Time.** Every minute costs 5 safety, counted by the second from the moment the run starts, and
 your thinking between calls counts too. Ten minutes empty the bar by themselves, and end the run

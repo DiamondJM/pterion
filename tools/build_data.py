@@ -94,9 +94,32 @@ GROUP_ORDER = [
     'Dural venous sinuses', 'Deep cerebral veins', 'Jugular and neck veins',
     'Cortical veins', 'Face, scalp and orbit veins',
 ]
-DEFAULT_OFF = {'Cortical veins', 'Face, scalp and orbit veins', 'Cervical spine',
-               'Neck arteries', 'Jugular and neck veins',
+DEFAULT_OFF = {'Cervical spine', 'Neck arteries', 'Jugular and neck veins',
                'Hypothalamic nuclei', 'Spinal cord', 'Cranial nerves in the neck'}
+
+# Which side of the skull a small vessel or nerve is on. The viewer opens with the small ones inside the
+# skull showing and the rest not; an operation may ask for those in the orbit too (tools/build_compete.py).
+INSIDE_GROUPS = {'CN I Olfactory', 'Circle of Willis', 'Internal carotid artery', 'Anterior cerebral artery',
+                 'Middle cerebral artery', 'Posterior cerebral artery', 'Vertebrobasilar system',
+                 'Dural venous sinuses', 'Deep cerebral veins', 'Cortical veins'}
+ORBIT_GROUPS = {'CN III Oculomotor', 'CN V1 Ophthalmic division', 'Ophthalmic artery'}
+INSIDE_NAMES = re.compile(r'(trunk of|frontal branch of|parietal branch of) (left|right) middle meningeal artery|'
+                          r'posterior meningeal artery|superior tympanic artery|middle meningeal nerve', re.I)
+ORBIT_NAMES = re.compile(r'orbital branch of (left|right) (middle meningeal artery|maxillary nerve)|zygomatic nerve$|'
+                         r'central retinal vein|ophthalmic vein|lacrimal vein|nasofrontal vein', re.I)
+OUTSIDE_NAMES = re.compile(r'neck part|nasal (branch|nerve)', re.I)   # the ends of V1 in the nose
+
+
+def zone(name, group):
+    """'skull', 'orbit' or 'outside'."""
+    if OUTSIDE_NAMES.search(name):
+        return 'outside'
+    if group in INSIDE_GROUPS or INSIDE_NAMES.search(name):
+        return 'skull'
+    if group in ORBIT_GROUPS or ORBIT_NAMES.search(name):
+        return 'orbit'
+    return 'outside'
+
 
 
 # The "large vessel" set: the trunks that feed and form the circle of Willis, and the
@@ -294,9 +317,9 @@ def classify_vessel(name):
                  r'external carotid|maxillary|facial|lingual|alveolar|palatine|infra-orbital|sphenopalatine|'
                  r'buccal|masseteric|mental|mylohyoid|submental|sublingual|infrahyoid|angular artery|'
                  r'lateral nasal|labial|pterygoid|pterygomeningeal|posterior meningeal|tympanic|'
-                 r'stylomastoid|auricular|ascending pharyngeal|(?<!lateral )(?<!medial )occipital artery', n):
+                 r'stylomastoid|auricular|ascending pharyngeal|(?<!lateral )(?<!medial )(?<!parieto-)occipital artery', n):
         return 'artery', 'External carotid artery'
-    if re.search(r'lateral occipital|medial occipital|calcarine|splenial|thalamo|'
+    if re.search(r'lateral occipital|medial occipital|parieto-occipital|calcarine|splenial|thalamo|'
                  r'posterior medial choroidal|collicular|posterior cerebral artery|postcommunicating', n) \
             and 'precommunicating' not in n:
         return 'artery', 'Posterior cerebral artery'
@@ -1510,6 +1533,8 @@ def write(parts, out):
                      vOff=voff, vCount=len(p['verts']), iOff=ioff, iCount=len(tri))
         if p['major']:
             entry['major'] = 1
+        elif p['kind'] in ('artery', 'vein', 'nerve'):
+            entry['zone'] = zone(name, p['group'])
         if p.get('tissue'):
             entry['tissue'] = p['tissue']
         if p['mirror']:

@@ -26,8 +26,8 @@ described further down. `#train` and `#compete` in the address go straight to ei
 | Bring it back | Undo remove (Z), its checkbox in the list, or Restore all |
 | Vessels on or off | V, or the Vessels switch |
 | Dura, brain, ventricles, cranial nerves on or off | Their switches in Layers |
-| Large or small arteries, veins and nerves | The Large / Small pills in Layers |
-| Show or hide all small vessels and nerves at once | Major vessels and nerves only (M) |
+| Large, small or extracranial arteries, veins and nerves | The Large / Small / Extracranial pills in Layers |
+| Show the large vessels and nerves only, or the small ones inside the skull too | Major only (M) |
 | Spin the view in-plane (roll about the line of sight) | Shift + drag |
 | See vessels through bone | Skull opacity slider |
 | Cross-section on or off | C |
@@ -40,9 +40,10 @@ described further down. `#train` and `#compete` in the address go straight to ei
 | Drill bone away | Burr (B): press and drag on bone; hold still to go deeper |
 | Open the dura | Dural knife (D): drag across exposed dura; a C-shaped or crossing cut reflects the flaps |
 | Take brain away slowly | Aspirator (U): press and drag on brain where the dura is open; Size sets the tip |
+| Close a vessel | Bipolar (P): press on an artery or vein; what lies distal to that point goes with it |
 | Make the craniotome cut lines, from burr holes and bone edges | Advanced craniotome, under the tool buttons (off by default) |
 | Undo a cut or a removal | Undo (Z) |
-| Put all cut bone, dura and brain back | Restore anatomy |
+| Put all cut bone, dura, brain and vessels back | Restore anatomy |
 | See what the tools touched | Tool log, under the tools; Save writes it to a file |
 | Point something out | Arrow (A), then drag from the tail to the tip; click an arrow, or press Delete for the last one, to delete it; Clear arrows deletes them all |
 
@@ -52,9 +53,13 @@ arrow keeps pointing at the same structure while the head is turned or zoomed. W
 Arrow button is on, a drag draws rather than turning the head (right-drag still pans, and the
 scroll wheel still zooms); Esc or A puts the pen away. Arrows are not saved.
 
-The atlas opens with "Major vessels and nerves only" on: every small artery, vein and nerve
-branch is unticked in the Structures list. Press M, or use the Small pills, to bring them in;
-Restore all goes back to this starting set.
+The atlas opens with every artery, vein and cranial nerve inside the skull showing, large and
+small, so that nothing there can be harmed that cannot be seen. Outside the skull, the orbit
+included, only the large ones show; the Extracranial pills bring in the rest. Restore all goes
+back to this starting set. Each small vessel and nerve has a `zone` in the atlas (`skull`, `orbit`
+or `outside`, from `zone` in `tools/build_data.py`). An operation in Compete starts from the same
+set and may add to it (`show` in `tools/build_compete.py`, by name, `group:` or `zone:`): the
+orbitozygomatic adds the small arteries, veins and nerves of the orbit.
 
 Neck vessels are off by default: the common carotid, the external carotid trunk, the
 extracranial parts of the internal carotid and vertebral arteries, the jugular veins, and the
@@ -120,6 +125,13 @@ on itself removes what it encloses. A flap has to stand at least 3 mm off the li
 (`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit. The knife works on dura
 you can see, with no bone or brain in front of it. It cannot reach the brain or the cortical
 vessels under the dura; the tool log records only the sinuses and meningeal vessels it crosses.
+Crossing a great venous sinus with it is a critical event (see Compete), and a note says so.
+
+The meningeal vessels run on the outside of the dura and go with it. As soon as the dura under one is
+open, whether by the knife or the burr, the part that spans the opening goes, with everything distal to
+it as with the bipolar (`duraTakes`). The log lists them as `divided`; in a Compete run they cost
+nothing beyond the dura itself. The sphenoparietal sinus on the convexity goes in the same way, the
+other sinuses do not. Hiding the dura is not opening it, and leaves them where they are.
 
 Once the dura is open, brain can be taken away. The aspirator melts it slowly, at about 0.3 mm a
 touch and no more than one touch every 70 ms (`CUSA_BITE` and `CUSA_EVERY`), with a tip of 1 to
@@ -130,6 +142,20 @@ the brain each cell belongs to), so the walls of a cavity show grey and white ma
 ventricles where the cut has reached them. After every stroke, brain that has been cut free on all
 sides is lifted out, as loose bone is: cut round the anterior temporal lobe, for instance, and it
 comes away. Knife cuts and resected brain are undone, saved and put back with the bone.
+
+The bipolar closes arteries and veins. Press on one and it goes there, with everything distal to
+that point; a branch left with no other way to fill, or a vein with no other way to drain, goes too,
+while one with a second route (through the circle of Willis, or from the Sylvian veins to the vein of
+Labbé) stays. "Distal" is away from the heart for an artery and away from the sinus it drains to for
+a vein. The app works that out from the meshes when the tool is first picked (`src/vesseltree.js`): it
+joins the vessels end to end from the neck upward and measures the way along them. Where the way is
+not known, only about 4 mm either side goes. The same is so of the Sylvian veins, which drain either way: only
+the stretch that is pressed goes. The bipolar reaches what can be seen, not through bone,
+brain or whole dura.
+
+The great venous sinuses show through the outside of the dura as a faint blue band. Pointing at the
+band, or using the bipolar on it, is doing so to the sinus in it. With the dura hidden, or seen from
+inside it, they are drawn as any other vein.
 
 The dural knife and the aspirator are for training only, and are not offered in a Compete run.
 
@@ -211,7 +237,7 @@ orbit for one (its contents stop the tools but are not logged), leaves no mark b
 
 "Large" nerves are the twelve cranial nerve trunks (the olfactory tracts, and the optic nerves,
 chiasm and tracts, for I and II) and the three divisions of the trigeminal. Everything else,
-including the olfactory filaments, is "Small".
+including the olfactory filaments, is "Small", or "Extracranial" if it lies outside the skull.
 
 The brain is listed by lobe (each gyrus is its own structure), then white matter and
 commissures, basal ganglia, thalamus and hypothalamus, brainstem and cerebellum. On a cut each
@@ -242,14 +268,29 @@ lateral. Each has its own leaderboard, for humans, agents or both.
   leaderboard shows it, and "agent of" the account's username.
 - Two bars run during the operation, and the score is the two added up. Progress starts at 0 and
   reaches 50 with the bony work. Safety starts at 50; harm takes from it, and time drains it by 5 a
-  minute from the first second. If it reaches 0 the run ends with a score of zero, as for critical
-  bleeding (ten minutes do that by themselves).
+  minute from the first second. If it reaches 0 the run ends with a score of zero, as for a critical
+  event (ten minutes do that by themselves).
 - A run can be handed in once progress reaches 25, because safety alone would score 50 for an
   untouched head.
 - Drilling bone off the dura costs nothing. Opening the dura costs 2 points and 2 more for each
   square centimetre, at most 8, and only where it is open can what it covered be harmed.
-- A tool 1 mm into an internal carotid, a vertebral or the basilar artery ends the run with
-  "Critical bleeding encountered". The score is zero, and that goes on the leaderboard.
+- Closing a vessel with the bipolar is charged by how wide it is at that place (`closing` in
+  `src/compete/score.js`): next to nothing for the last branches, at most 1.4 for any small vessel, and up to
+  12 for a trunk or the Sylvian veins. A vein of Labbé counts as a trunk from 6 cm behind the temporal
+  pole on, and as a small vessel nearer the pole. A vein of Trolard costs 10 within 2 cm of the superior sagittal
+  sinus and counts as a small vessel further out. The front third of the superior sagittal sinus costs 8,
+  and the sphenoparietal sinus 5 near the midline. The meningeal vessels, the sphenoparietal
+  sinus on the convexity, and the inferior sagittal, occipital, marginal and petrosal sinuses cost nothing.
+- Small vessels and nerves that an operation does not display are not charged for.
+- A critical event ends the run. The score is zero, and that goes on the leaderboard. These are critical:
+  a tool 1 mm into an internal carotid, a vertebral or the basilar artery, or the bipolar on one; the
+  bipolar on the superior sagittal sinus behind its front third, or on the confluence or a transverse,
+  sigmoid or straight sinus; the burr deep in any of those sinuses, the front third too. Deep is where
+  the burr would go through dura: 2 mm for a 6 mm burr, 3 mm for a 10 mm one, 1.5 mm for one of 3 or 4 mm
+  (`sinusStands` in `src/compete/score.js`), since taking the last bone off a sinus already sinks the
+  ball a little way into it. Short of that, and for the craniotome, a sinus costs what any large vessel does. In training, which has no score, a note names it. There the dural
+  knife through any of those sinuses (the front third too) is critical as well, and so is the aspirator
+  in the brainstem or spinal cord.
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
   there is no cross-section. Cuts made in training are kept apart and are still there afterwards.
 
@@ -280,7 +321,8 @@ in `src/config.js`, each browser keeps its own.
 ## Layout
 
     index.html, src/     the viewer (three.js, no build step); src/carve.js holds the cuts,
-                         src/bonegrid.js works out which bone is cut free, src/log.js is the tool log
+                         src/bonegrid.js works out which bone is cut free, src/log.js is the tool log,
+                         src/bipolar.js and src/vesseltree.js close vessels
     src/compete/         the entry page's second half: lobby, run, scoring, replay, agent's interface
     src/config.js        the address of the score service
     compete/agents.md    the manual an agent is given
@@ -292,6 +334,8 @@ in `src/config.js`, each browser keeps its own.
     tools/facial.py, tools/labyrinth.py  the internal acoustic canal, CN VII and VIII, and the
                          inner ear (tools/labyrinth.obj), for build_data.py
     tools/build_brain.py  refits the brain and ventricles in data/ so the parts meet
+    tools/build_vessels.py  keeps the vessels on the brain's surface under the dura, and the dura's own on it
+    tools/build_layers.py  brings the vessels out of the brain onto its surface, and raises the dura over the sinuses
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
@@ -302,8 +346,13 @@ few minutes, and always starts again from the source meshes, so it can be run mo
 
     python3 tools/build_data.py source-meshes data
     python3 tools/build_brain.py source-meshes data
+    python3 tools/build_vessels.py data
     python3 tools/build_orbits.py data
     python3 tools/build_compete.py
+    python3 tools/build_layers.py data
+
+`build_layers.py` runs last and once only, on a freshly built atlas. The zones have to be worked out before
+it, because it presses grooves into the brain that the zone of the sphenoid ridge would follow.
 
 ## Publishing
 
@@ -366,6 +415,21 @@ Things to know about the data:
   no vessel is cut out of a ventricle. No surface is drawn where one ventricle meets another, so
   the lateral ventricles open into the third through the interventricular foramina, and the
   third into the aqueduct and the fourth.
+- The dataset's cortical arteries and veins come through its dura in many places, by up to a few
+  millimetres. `build_vessels.py` moves them in until they lie just under it. The dura differs between
+  the sides, so a vessel that has to move differently on the left is a part of its own there
+  rather than a mirror image. The meningeal arteries wandered in and out of the dura too. Each is laid
+  along its outer face, a cross-section at a time so that the tube stays round, and so is the
+  sphenoparietal sinus. The other sinuses stay in the dura. A vessel is moved once and marked
+  `fitted` in `atlas.json`, so the script can be run again.
+- The same vessels also ran through the gyri: more than half of each vein of Trolard lay inside the brain.
+  `build_layers.py` lifts what goes into the cortex and comes out again onto the surface, by at most 6 mm,
+  and where there is no room under the dura it presses a groove in the brain, at most 3 mm deep. Perforating
+  arteries, the vessels of the brainstem, arteries that go into the brain and end there, and stretches more than 4 mm
+  deep, which run down a sulcus that this brain model has closed, are left as they were.
+- The great venous sinuses came through the outside of the dura here and there. `build_layers.py` raises the
+  dura's outer face over them and stores how far each point of it lies over a sinus (`tint`), which the viewer
+  draws as the band. The sinuses themselves are unchanged.
 - A few meshes are mislabelled in the dataset (for example a right glossopharyngeal nerve
   named "left"). `build_data.py` renames them (`CNS_RENAME_BY_ID`) and drops the older of any
   duplicated structure (`CNS_DROP`).

@@ -57,7 +57,10 @@ import sys
 import time
 
 import numpy as np
-from scipy import ndimage as ndi
+try:
+    from scipy import ndimage as ndi
+except ImportError:   # build_layers.py uses some of what is here, and needs only numpy
+    ndi = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Work out what each operation in Compete asks for, as data/compete/<id>.json and <id>.bin.
 
-Usage:  python3 tools/build_compete.py          (after tools/build_data.py, if the atlas changes)
+Usage:  python3 tools/build_compete.py          (after tools/build_vessels.py, before tools/build_layers.py)
 
 The browser scores a run by looking at which cells of the bone grid are gone. This script says
 what each cell is worth. For every operation it labels the cells of the grid (0.8 mm, the same
@@ -200,7 +200,8 @@ def orbitozygomatic(H):
     allowed = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone', 'Right zygomatic bone')
     near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(medial | oz | keyhole | malar | arch, 8)
     return dict(title='Orbitozygomatic', side='right', flap=dict(points=0, full_cm3=6.0),
-                view=dict(az=58, el=10, target=[-30, 0, 35], dist=470), show=[],
+                view=dict(az=58, el=10, target=[-30, 0, 35], dist=470),
+                show=['zone:orbit'],   # the small vessels and nerves of the orbit, which start hidden
                 retract=['Sphenoid bone', 'Right zygomatic bone'], zones=zones, masks=masks, allowed=allowed & near & (x < -12), guards=[])
 
 
@@ -312,6 +313,10 @@ def structures(H, op):
                 if op == 'far-lateral' and ('marginal sinus' in low or 'occipital sinus' in low):
                     c = 'minor+'
                 # The small branches that cross the rim and the zygoma are divided with the osteotomy.
+                # Small vessels and nerves the operation does not display are not charged for (see `show`,
+                # and what the viewer opens with: `startsOn` in src/main.js).
+                if p.get('zone') == 'outside' or (p.get('zone') == 'orbit' and op != 'orbitozygomatic'):
+                    c = 'free'
                 if op == 'orbitozygomatic' and any(k in low for k in ('zygomatic', 'lacrimal', 'palpebral', 'infra-orbital', 'supra-orbital', 'supratrochlear')):
                     c = 'free'
             out[name] = c

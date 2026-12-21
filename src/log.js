@@ -7,7 +7,11 @@
 // Events, oldest first. `t` is seconds since the page loaded.
 //   stroke      tool, size (burr, mm), advanced, ms, removed { bone: mm3 }, contacts [...],
 //               freed (mm3 of bone that came loose, advanced mode), blocked (the advanced
-//               craniotome met bone too thick for it), torn (mm2 of dura opened), undone (set later by an undo)
+//               craniotome met bone too thick for it), torn (mm2 of dura opened), undone (set later by an undo),
+//               divided [names] (meningeal vessels that went with the dura where it was opened),
+//               coagulated [{ name, kind, group, at, width, along, shown, sinus }] (vessels the bipolar closed: where, how wide
+//               in mm, how far along the vessel, 0 to 1, and for a vein of Trolard how far
+//               from the superior sagittal sinus, mm)
 //   refused     tool, reason: a stroke the tool would not start
 //   undo        what: 'bone' or 'structures'
 //   restore     what: 'bone' or 'all'

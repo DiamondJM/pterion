@@ -4,7 +4,7 @@
 // turn the head themselves.
 
 import * as THREE from 'three';
-import { HEALTH, damage, strayBone, unharmed, healthAt, progressOf, evaluate, RULES } from './score.js';
+import { HEALTH, damage, strayBone, unharmed, healthAt, progressOf, evaluate, disaster, RULES } from './score.js';
 import { apply, read } from './film.js';
 import { Wear } from './wear.js';
 
@@ -37,6 +37,8 @@ export function open({ run, evidence, op, show, layers }) {
   atlas.carve.clear(atlas.renderer);
   atlas.torn.clear(atlas.renderer);
   atlas.resect.clear(atlas.renderer);
+  atlas.coag.clear();
+  atlas.refreshVisibility();
   atlas.syncCarve();
   const bar = $('#player-at');
   bar.max = w.end;
@@ -141,10 +143,11 @@ function bone(t) {
   const { carve, torn, resect, renderer } = atlas, { steps } = w;
   let k = 0;
   while (k < steps.length && steps[k].to <= t) k++;
-  let changed = '';
+  let changed = '', vessels = false;
   if (k !== w.k || (w.wear && t < steps[k].from)) {
     if (k < w.k) {
-      carve.clear(renderer); torn.clear(renderer); resect.clear(renderer);
+      carve.clear(renderer); torn.clear(renderer); resect.clear(renderer); atlas.coag.clear();
+      vessels = true;
       w.k = 0;
     } else if (w.wear && k === w.k) {
       w.wear.to(-1, renderer); // back to before the stroke
@@ -154,6 +157,9 @@ function bone(t) {
     apply(carve, renderer, now.map((s) => s.cut));
     apply(torn, renderer, now.map((s) => s.dura));
     apply(resect, renderer, now.map((s) => s.brain)); // brain the burr took: whole at the stroke's end, not as it went
+    for (const s of now) if (s.closed.length) { atlas.coag.apply(s.closed); vessels = true; }
+    if (now.some((s) => s.dura)) atlas.duraTakes(); // what ran on the dura went with it
+    if (vessels) atlas.refreshVisibility();
     w.k = k;
     weigh();
     changed = 'stroke';
@@ -177,7 +183,7 @@ function weigh() {
   w.verdict = '';
   if (k < steps.length) return;
   const r = evaluate(op, { carve: atlas.carve, grid: atlas.grid, strokes: w.strokes, seconds: run.seconds, outcome: run.outcome });
-  w.verdict = run.outcome === 'critical' ? (harm.critical ? `Critical bleeding: ${harm.critical.name}` : 'Safety ran out: score 0')
+  w.verdict = run.outcome === 'critical' ? (harm.critical ? disaster(harm.critical) : 'Safety ran out: score 0')
     : run.rules !== RULES[run.surgery] ? `Score ${run.score.toFixed(1)}, under earlier rules`
     : Math.abs(r.score - run.score) > ELSEWHERE ? `This recording works out to ${r.score.toFixed(1)}, not the ${run.score.toFixed(1)} handed in.`
       : `Score ${run.score.toFixed(1)}`;
@@ -197,7 +203,7 @@ function tell() {
     // During a stroke the harm is what was noted then; at the end of it stands what was worked out here.
     const h = upTo(w.bars, t, (r) => r[0]);
     if (h >= 0 && w.bars[h][0] >= s.from) left = Math.min(left, w.bars[h][1]);
-    said = s.tool === 'burr' ? `Burr, ${Math.round(s.r * 2)} mm` : 'Craniotome';
+    said = s.tool === 'burr' ? `Burr, ${Math.round(s.r * 2)} mm` : s.tool === 'bipolar' ? 'Bipolar' : 'Craniotome';
   } else if (t >= w.end) {
     said = w.verdict;
   } else if (w.playing && skipping) {

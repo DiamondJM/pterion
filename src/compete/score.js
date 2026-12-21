@@ -3,8 +3,8 @@
 // A run has two bars. Safety starts at 50; harm and time take from it. (The code, the recordings
 // and the database call it health.) Progress starts at 0 and goes to 50 as the operation is done.
 // The score is the two added up, at any moment: what the bars show when the run is handed in is
-// what it scores. Opening a great artery makes it zero, and so does letting health run out (outcome
-// 'critical' either way; `critical` names the artery when there is one).
+// what it scores. A critical event, such as opening a great artery, makes it zero, and so does letting
+// health run out (outcome 'critical' either way; `critical` names the structure when there is one).
 //
 // Nothing here touches the page. damage() needs only the tool log. progressOf() looks at which
 // cells of the bone grid are gone, against the zones tools/build_compete.py worked out. If any of
@@ -32,7 +32,13 @@
 //    bone. Only a run that drills into the petrous bone can tell the difference, so the runs before stay. Under
 //    the same numbers the brain's surfaces are smoothed (tools/build_brain.py), which gives back some of the
 //    sphenoid ridge zone that 8 added (about 1730 cells to 1665) (2026-12-20)
-export const RULES = { 'pterional': 9, 'orbitozygomatic': 9, 'far-lateral': 8 };
+// 10 (pterional, orbitozygomatic), 9 (far-lateral): the bipolar, charged by how wide the vessel is where it is
+//    closed. Small vessels and nerves that an operation does not display (outside the skull, and in the orbit but
+//    for the orbitozygomatic) are no longer charged for. The burr goes into brain through a hole of its own size.
+//    The runs before could only have scored less or the same for what they did, so they stay. Under the same
+//    numbers the great venous sinuses are critical to coagulate or to drill into, and the bridging veins go by where they are
+//    closed; the vessels of the brain's surface are brought out onto it (tools/build_layers.py) (2026-12-20)
+export const RULES = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };
 /** Whether a run is one its operation's board lists. */
@@ -52,7 +58,7 @@ const TIME_PER_MIN = 5;       // health, from the first second, until there is n
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
 const OPEN = 0.9;             // share of a line of sight's bone that has to be gone for it to count as open
 const LIFTED = 254;           // a cell of bone that came away in a piece (LIFTED in carve.js)
-const ELOQUENT = /medulla|pons|midbrain|brainstem|spinal cord/i;
+const ELOQUENT = /\bmedulla\b|\bpons\b|midbrain|brainstem|spinal cord/i;
 
 export async function loadOperation(id) {
   const [op, bin] = await Promise.all([
@@ -100,24 +106,87 @@ function linesOf(cells, d, nx, ny) {
 
 // ---------------------------------------------------------------- harm
 
+/** 0 up to a, 1 from b on, and evenly between. */
+const ramp = (v, a, b) => Math.max(0, Math.min(1, (v - a) / (b - a)));
+const TRIFLE = 0.15; // for closing any vessel at all: coagulating small ones is part of the work
+// The dural venous sinuses. The great ones may be neither cut nor closed, but for the front third of the
+// superior sagittal sinus; the lesser ones may be taken.
+const GREAT_SINUS = /superior sagittal sinus|sinus confluence|transverse sinus|sigmoid sinus|straight sinus/i;
+// mm of a burr of this radius in a great sinus that ends the run. The sinus lies right under the bone, and a ball
+// that has only taken the last of the bone off it is already up to half its radius in. So this is where the dura
+// would give (duraStands in main.js), and never past the middle of the ball, which is as deep as is measured.
+const sinusStands = (r) => Math.min(Math.max(1.5, 0.5 * r + 0.5), r);
+const SINUS_BURR = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9 }; // the rules since which it does
+const LESSER_SINUS = /inferior sagittal sinus|occipital sinus|marginal sinus|petrosal sinus/i;
+const FRONT_THIRD = 2 / 3;   // of the way along the superior sagittal sinus, from the confluence forward
+const SSS_FRONT = 8;         // for closing it there
+const SPHENOPARIETAL = { convexity: 45, closed: 5, cut: 8 }; // mm from the midline past which closing it is free; what it costs nearer, and cut
+const TROLARD = { near: 20, points: 10 };  // mm from the superior sagittal sinus within which closing the vein costs this
+const TEMPORAL_POLE = 42;    // z of the front of the temporal lobes, mm
+const LABBE_BACK = 60;       // mm behind the pole from which on the vein of Labbé is a major one
+const NERVE_TORN = 15;       // for the aspirator in one of the twelve cranial nerves
+const CRANIAL_NERVE = /^(left|right) (olfactory tract|half of optic chiasm|optic tract|(optic|oculomotor|trochlear|trigeminal|ophthalmic|maxillary|mandibular|abducens|facial|vestibulocochlear|glossopharyngeal|vagus|accessory|hypoglossal) nerve)/i;
+
+const small = (w) => TRIFLE + 1.25 * ramp(w, 1, 2.2); // less than tearing it costs, wherever it is closed
+const great = (w) => TRIFLE + 12 * ramp(w, 0.8, 2);
+
+/** Whether closing a vessel here is a critical event. `along` is how far along it, 0 to 1 from where it empties. */
+const critically = (grade, c) => grade.startsWith('critical')
+  || (GREAT_SINUS.test(c.name) && !(/superior sagittal/i.test(c.name) && c.along >= FRONT_THIRD));
+
+/**
+ * What closing a vessel with the bipolar costs. It goes by how wide the vessel is at that place, mm,
+ * so the last branches of a great vessel cost next to nothing and its trunk a great deal. A small
+ * vessel never costs much. `c` is as
+ * in the log: { name, at, width, along, sinus }, where `at` is [x to the patient's left, y up, z forward] in mm.
+ */
+export function closing(grade, c) {
+  const how = grade.replace('+', ''), w = c.width || 0;
+  if (critically(grade, c)) return 12;
+  if (/superior sagittal sinus/i.test(c.name)) return SSS_FRONT;
+  if (LESSER_SINUS.test(c.name)) return 0;
+  if (/sphenoparietal sinus/.test(c.name)) return Math.abs(c.at[0]) >= SPHENOPARIETAL.convexity ? 0 : SPHENOPARIETAL.closed;
+  if (/vein \(of Labbe\)/.test(c.name)) return TEMPORAL_POLE - c.at[2] < LABBE_BACK ? small(w) : great(w);
+  if (/vein \(of Trolard\)/.test(c.name)) return c.sinus <= TROLARD.near ? TROLARD.points : small(w);
+  // Nor is there any harm in closing the vessels of the dura: the meningeal ones, and the carotid's branches to the tentorium and clivus.
+  if (how === 'free' || /mening|tentorial|clivus branch/i.test(c.name)) return 0;
+  if (/superficial middle cerebral vein/.test(c.name)) return TRIFLE + 12 * ramp(w, 0.6, 1.6); // the Sylvian veins
+  return how === 'major' ? great(w) : small(w);
+}
+/** What to say of the critical event that ended a run: { name, how }. */
+export const disaster = (c) => `Critical event: ${c.name} ${c.how}`;
+
 /**
  * What the tools have harmed. `strokes` are the log's stroke events (and, while one is under
- * way, a stand-in for it): { tool, removed, torn, contacts: [{ name, kind, group, depth, shown }] }.
+ * way, a stand-in for it): { tool, removed, torn, contacts: [{ name, kind, group, depth, shown }], coagulated: [{ name, at, width }] }.
  * What lay under dura that was still whole is not among the contacts (see touch in main.js).
- * Returns { lost, items, critical }: points lost under each heading, what they were lost for
- * (worst first), and the great artery that was opened, if one was. Runs from before rule 3 are
+ * Returns { lost, items, critical, events }: points lost under each heading, what they were lost for
+ * (worst first), and the critical event, if there was one: { name, how, depth }; `events` has every one. Runs from before rule 3 are
  * charged for dura as they were then: by how deep the burr went. `caps` limits what each heading
  * can lose; training, which keeps no score, passes none.
  */
 export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   const dura = { deep: 0, sum: 0, strokes: 0 };
   const seen = new Map(); // structure -> how it was reached
-  let critical = null;
+  const closed = new Map(); // vessel -> what each closing of it costs
+  const cut = new Set(); // sphenoparietal sinuses the knife went through
+  const events = []; // critical events: one for each structure and stroke
+  const event = (e, name, how, depth = 0) => {
+    const was = events.find((v) => v.stroke === e && v.name === name);
+    if (!was) events.push({ stroke: e, name, how, depth }); else was.depth = Math.max(was.depth, depth);
+  };
   for (const e of strokes) {
+    for (const c of Array.isArray(e.coagulated) ? e.coagulated : []) {
+      const grade = op.structures[c.name] || 'minor';
+      if (critically(grade, c)) event(e, c.name, 'coagulated');
+      if (!closed.has(c.name)) closed.set(c.name, { heading: grade.startsWith('orbital') ? 'orbit' : 'vessels', each: [] });
+      closed.get(c.name).each.push(closing(grade, c));
+    }
     const burr = e.tool === 'burr';
     // Training only: the aspirator is meant for brain and the knife for dura, so neither is charged
     // for those; the vessels they reach count as for the burr.
-    const soft = e.tool === 'aspirator' || e.tool === 'knife';
+    const soft = e.tool === 'aspirator' || e.tool === 'knife', knife = e.tool === 'knife';
+    if (knife) for (const n of new Set([...(e.divided || []), ...e.contacts.map((c) => c.name)])) if (/sphenoparietal sinus/i.test(n)) cut.add(n);
     const took = Object.values(e.removed || {}).reduce((a, v) => a + v, 0);
     const retracted = !took || op.retract.reduce((a, n) => a + (e.removed[n] || 0), 0) >= took / 2;
     for (const c of e.contacts) {
@@ -130,23 +199,38 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
         continue;
       }
       if (c.kind === 'brain' || c.kind === 'ventricle') {
-        if (soft) continue;
+        if (soft) {
+          // Brain is what the aspirator is for, but not the brainstem.
+          if (e.tool === 'aspirator' && ELOQUENT.test(`${c.group} ${c.name}`)) event(e, c.name, 'aspirated');
+          continue;
+        }
         how = ELOQUENT.test(`${c.group} ${c.name}`) ? 'stem' : 'brain';
       } else {
         const s = op.structures[c.name] || 'minor';
         how = s.replace('+', '');
+        if (knife && GREAT_SINUS.test(c.name)) {
+          event(e, c.name, 'cut');
+          continue;
+        }
+        if (knife && LESSER_SINUS.test(c.name)) continue;
+        // To the tenth of a millimetre, as the log has it, so that a replay comes to the same.
+        if (burr && GREAT_SINUS.test(c.name) && rules >= (SINUS_BURR[op.id] || 0) && Math.round(c.depth * 10) / 10 >= sinusStands((e.size || 6) / 2)) {
+          event(e, c.name, 'opened', c.depth);
+        }
+        if (e.tool === 'aspirator' && c.kind === 'nerve' && CRANIAL_NERVE.test(c.name)) how = 'nerve';
         if (how === 'free') continue;
         // The footplate runs between bone and dura: of the vessels it meets only those outside the dura.
         if (!burr && !soft && !s.endsWith('+') && how !== 'orbital') continue;
         if (how === 'critical') {
           if (c.depth >= (burr ? CRITICAL_BURR : CRITICAL_FOOT)) {
-            if (!critical || c.depth > critical.depth) critical = { name: c.name, depth: c.depth };
+            event(e, c.name, 'opened', c.depth);
           }
           how = 'major';
         }
       }
       const key = `${burr}|${c.name}`;
-      const h = seen.get(key) || { name: c.name, how, burr, deep: 0, sum: 0, hits: 0, past: 0 };
+      const h = seen.get(key) || { name: c.name, how, burr, deep: 0, sum: 0, hits: 0, past: 0, cusa: false };
+      if (e.tool === 'aspirator') h.cusa = true;
       h.deep = Math.max(h.deep, c.depth); h.sum += c.depth; h.hits++;
       if (c.depth > GRAZE) h.past++;
       seen.set(key, h);
@@ -167,11 +251,20 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       charge('brain', (h.how === 'stem' ? 2 : 1) * (h.burr ? 3 * h.deep + 0.5 * h.sum : 0.75 * h.deep + 0.1 * h.sum), h.name, h.deep);
     } else if (h.how === 'orbital') {
       charge('orbit', 3 * h.deep + h.hits, h.name, h.deep);
+    } else if (h.how === 'nerve') {
+      charge('vessels', NERVE_TORN, h.name, h.deep);
     } else if (h.how === 'major') {
       charge('vessels', 3 + 4 * h.deep + (h.hits - 1), h.name, h.deep);
     } else {
-      charge('vessels', 1.5 * Math.max(0, h.deep - GRAZE) + 0.5 * Math.max(0, h.past - 1), h.name, h.deep);
+      // Torn with the aspirator, even a small vessel bleeds: always worse than closing it with the bipolar first.
+      charge('vessels', (h.cusa ? 1.5 : 0) + 1.5 * Math.max(0, h.deep - GRAZE) + 0.5 * Math.max(0, h.past - 1), h.name, h.deep);
     }
+  }
+  for (const n of cut) charge('vessels', SPHENOPARIETAL.cut, `${n}, cut`);
+  // The dearest place a vessel was closed counts in full, and closing it again a quarter.
+  for (const [name, { heading, each }] of closed) {
+    const most = Math.max(...each);
+    charge(heading, most + 0.25 * (each.reduce((a, v) => a + v, 0) - most), `${name}, coagulated`);
   }
   // Past a heading's cap nothing more is lost, and what is listed under it adds up to the cap.
   for (const k of Object.keys(lost)) {
@@ -180,7 +273,10 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
     lost[k] = caps[k];
   }
   items.sort((a, b) => b.points - a.points);
-  return { lost, items, critical };
+  // The deepest is the one named, if a vessel was opened.
+  const worst = events.reduce((a, v) => (!a || v.depth > a.depth ? v : a), null);
+  const critical = worst && { name: worst.name, how: worst.how, depth: worst.depth, closed: worst.how === 'coagulated' };
+  return { lost, items, critical, events };
 }
 
 /**

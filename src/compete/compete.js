@@ -5,10 +5,10 @@
 // The simulator does not know about any of this beyond a few switches (beginCompete, hooks and
 // state.locked in src/main.js). A run is watched through the tool log: after every contact and
 // every stroke, and four times a second for the time that drains away, both bars are worked out
-// again (score.js). The score is the two added up. Opening a great artery ends the run with zero, and so
+// again (score.js). The score is the two added up. A critical event, such as opening a great artery, ends the run with zero, and so
 // does safety running out.
 
-import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
+import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, disaster, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
 import { encode, apply, Recorder } from './film.js';
 import * as player from './watch.js';
@@ -117,7 +117,7 @@ let trainer = null;
 
 async function training() {
   if (trainer) return;
-  trainer = { n0: strokes().length, drag: null, dragAt: 0, known: {}, bled: new Set(), waiting: 0, timer: 0 };
+  trainer = { n0: strokes().length, drag: null, dragAt: 0, known: {}, events: 0, graveTill: 0, waiting: 0, timer: 0 };
   const ops = await Promise.all(OPERATIONS.map(operation));
   const worst = (n) => ops.map((o) => o.structures[n] || 'free').filter((v) => v !== 'free')
     .sort((a, b) => SEVERITY.indexOf(a) - SEVERITY.indexOf(b))[0];
@@ -138,7 +138,7 @@ async function training() {
 /** The harm done in training since it began, and the drag under way if it is not yet logged. */
 function harmNow(t) {
   const all = strokes();
-  if (all.length < t.n0) { t.n0 = 0; t.known = {}; } // the log was cleared
+  if (all.length < t.n0) { t.n0 = 0; t.known = {}; t.events = 0; } // the log was cleared
   const mine = all.slice(t.n0);
   if (t.drag && all.length === t.dragAt) mine.push(live(t.drag));
   const harm = damage(t.op, mine, RULES.pterional, NO_CAPS);
@@ -150,10 +150,13 @@ function feel(t) {
   const { harm, known: now } = harmNow(t), before = t.known;
   const grew = (h) => h.points - (before[known(h)] || 0);
   t.known = now;
-  if (harm.critical && !t.bled.has(harm.critical.name)) {
-    t.bled.add(harm.critical.name);
-    return trainNote(`Critical bleeding: ${harm.critical.name}`, 9000);
+  const more = harm.events.length > t.events;
+  t.events = harm.events.length;
+  if (more) {
+    t.graveTill = performance.now() + 9000;
+    return trainNote(disaster(harm.events[harm.events.length - 1]), 9000);
   }
+  if (performance.now() < t.graveTill) return; // nothing lesser takes its place
   const top = harm.items.reduce((a, h) => (!a || grew(h) > grew(a) ? h : a), null);
   if (top && grew(top) > 0.2) trainNote(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name, 5000);
 }
@@ -245,8 +248,8 @@ async function board() {
   rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
 }
 
-/** Why a run ended with zero: a critical-bleed row keeps the safety it had left; an empty bar left none. */
-export const fate = (r) => (r.health > 0 ? 'Critical bleed' : 'Safety ran out');
+/** Why a run ended with zero: a critical-event row keeps the safety it had left; an empty bar left none. */
+export const fate = (r) => (r.health > 0 ? 'Critical event' : 'Safety ran out');
 /** An agent's model, as it gave it. */
 export const agentName = (r) => r.model || 'Agent';
 /** The agent with its nickname first, when its person gave it one. */
@@ -884,7 +887,7 @@ export async function start({ surgery, player, username, model = null, dryRun = 
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
   atlas.hooks.tool = (tool, r, a, b, on) => { if (!run.moves.now) glance(true); run.moves.tool(ms(), tool, r, a, b, on); watch(); };
   atlas.hooks.dura = (from, to, r) => run.moves.dura(ms(), from, to, r);
-  atlas.hooks.stroke = (op_, holes, brain) => { record(op_, holes, brain); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
+  atlas.hooks.stroke = (op_, holes, brain, closed) => { record(op_, holes, brain, closed); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
   tick();
   note(dryRun ? 'Dry run — hand in any time to see your local score.' : `You can hand in once progress reaches ${HAND_IN}.`);
   clearInterval(run.timer);
@@ -901,11 +904,11 @@ function glance(sure) {
 }
 atlas.controls.addEventListener('change', () => glance()); // a page in the background has few timers, but this comes with every move
 
-/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, the brain it took, and how the tool moved. */
-function record(cut, holes, brain) {
+/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, the brain it took, the vessels it closed, and how the tool moved. */
+function record(cut, holes, brain, closed) {
   run.film.push({
     t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(atlas.carve, cut), ...(holes ? { dura: encode(atlas.torn, holes) } : {}),
-    ...(brain ? { brain: encode(atlas.resect, brain) } : {}),
+    ...(brain ? { brain: encode(atlas.resect, brain) } : {}), ...(closed ? { closed } : {}),
     ...run.moves.end(ms()),
   });
 }
@@ -932,13 +935,15 @@ function watch() {
 
 /** A stroke still under way, as damage() takes it. */
 const live = (drag) => ({
-  tool: drag.tool, removed: {}, torn: drag.torn,
+  tool: drag.tool, removed: {}, torn: drag.torn, ...(drag.tool === 'burr' ? { size: atlas.state.burrRadius * 2 } : {}),
   contacts: [...drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown })),
+  ...(drag.closed?.length ? { coagulated: drag.closed.map(atlas.closedAs) } : {}),
+  ...(drag.divided ? { divided: [...drag.divided.names] } : {}),
 });
 
 const known = (h) => (h.heading === 'stray' || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
 
-/** Work out both bars as they stand now, show them, and end the run if a great artery is open. */
+/** Work out both bars as they stand now, show them, and end the run if there has been a critical event. */
 function weigh() {
   const all = strokes();
   if (run.drag) all.push(live(run.drag));
@@ -961,7 +966,7 @@ function weigh() {
   run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
   gauges(run.health, run.progress);
   $('#hud-finish').disabled = !run.dryRun && !ready();
-  // A great artery opened, or safety run out: the run is over, with zero.
+  // A critical event, or safety run out: the run is over, with zero.
   if (harm.critical || health <= 0) end('critical');
 }
 /** Enough has been done to hand the run in. Goes by the number on the bar. */
@@ -1071,7 +1076,7 @@ export function end(outcome) {
       surgery: result.surgery, rules: RULES[result.surgery], player: r.player, username: r.username, model: r.model,
       ...(r.nickname ? { nickname: r.nickname } : {}), score: result.score, health: result.health, seconds: result.seconds, outcome,
     };
-    // A run ended by a great artery keeps the safety it still had then, so that the board can tell
+    // A run ended by a critical event keeps the safety it still had then, so that the board can tell
     // it from one whose safety ran out (0). The score is zero either way.
     if (result.critical) row.health = Math.max(0.1, Math.round((r.lastSafety ?? HEALTH) * 10) / 10);
     const { carve } = atlas;
@@ -1099,13 +1104,13 @@ function verdict(v) {
   box.classList.toggle('bleed', v.outcome === 'critical');
   const kicker = $('#verdict-kicker');
   if (kicker) {
-    kicker.textContent = v.outcome === 'critical' ? (v.critical ? 'CRITICAL BLEEDING' : 'SAFETY RAN OUT')
+    kicker.textContent = v.outcome === 'critical' ? (v.critical ? 'CRITICAL EVENT' : 'SAFETY RAN OUT')
       : run.dryRun ? 'DRY RUN · LOCAL VERDICT' : 'APPROACH VERDICT';
   }
-  $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — ${v.critical ? 'critical bleeding' : 'safety ran out'}`
+  $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — ${v.critical ? 'critical event' : 'safety ran out'}`
     : `${run.op.title} approach`;
   $('#verdict-text').textContent = v.outcome === 'critical'
-    ? (v.critical ? `${v.critical.name} was opened, ${v.critical.depth.toFixed(1)} mm deep. The run ends here, with a score of zero.`
+    ? (v.critical ? `${v.critical.name} was ${v.critical.how}${v.critical.depth ? `, ${v.critical.depth.toFixed(1)} mm deep` : ''}. The run ends here, with a score of zero.`
       : 'Safety reached 0. The run ends here, with a score of zero.')
     : '';
   const facts = [el('b', '', v.score.toFixed(1))];
@@ -1138,7 +1143,7 @@ export function standing() {
   return {
     surgery: run.op.id, seconds_used: Math.round(seconds()), safety: Math.round(run.health * 10) / 10, progress: Math.round(run.progress * 10) / 10,
     harm: run.harm ? [...run.harm.items, ...run.stray.items].slice(0, 8).map((h) => ({ name: h.name, depth_mm: h.depth && Math.round(h.depth * 10) / 10, points: Math.round(h.points * 10) / 10 })) : [],
-    over: run.ended ? (run.harm.critical ? `critical bleeding: ${run.harm.critical.name}` : run.health <= 0 ? 'safety ran out: the score is zero' : 'the run has ended') : undefined,
+    over: run.ended ? (run.harm.critical ? disaster(run.harm.critical) : run.health <= 0 ? 'safety ran out: the score is zero' : 'the run has ended') : undefined,
   };
 }
 

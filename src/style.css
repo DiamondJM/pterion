@@ -334,7 +334,7 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
 .pill-toggle.on { background: var(--accent-tint); border-color: var(--accent-border); color: var(--accent); }
 .pill-toggle.on kbd { border-color: var(--accent-border); color: var(--accent); background: transparent; }
 
-.pills { display: flex; gap: 3px; }
+.pills { display: flex; gap: 2px; }
 .pill {
   background: var(--surface-muted); border: 1px solid var(--control-border);
   border-radius: var(--radius); padding: 1px 7px; color: var(--muted);

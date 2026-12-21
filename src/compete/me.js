@@ -133,7 +133,7 @@ function tiles(all, scored) {
     tile('Best', best ? best.score.toFixed(1) : '–', best ? `${day(best.at)}, in ${clock(best.seconds)}` : 'no completed run yet'),
     tile(`Last ${last.length || 5}, on average`, last.length ? mean(last).toFixed(1) : '–',
       change === null ? (last.length ? 'too few runs to compare' : '') : `${change >= 0 ? '+' : '−'}${Math.abs(change).toFixed(1)} on the ${before.length} before`),
-    tile('Ended early', String(scored.length - done.length), scored.length - done.length ? 'a great artery opened or safety ran out' : 'none'),
+    tile('Ended early', String(scored.length - done.length), scored.length - done.length ? 'a critical event, or safety ran out' : 'none'),
   );
 }
 
