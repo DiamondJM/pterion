@@ -422,9 +422,9 @@ input[type=range] { accent-color: var(--accent); height: 18px; margin: 0; cursor
 .seg a:hover, .seg button:hover { color: var(--ink); background: var(--surface-hover); }
 .seg a.on, .seg button.on { background: var(--ink); color: var(--surface); font-weight: 600; }
 
-.app-topbar #tool, .app-topbar .mode-switch { height: 30px; align-items: stretch; }
-.app-topbar #tool button, .app-topbar .mode-switch a { font: 500 11px/1 var(--mono); padding: 0 11px; }
-.app-topbar #tool button.on, .app-topbar .mode-switch a.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.app-topbar #tool { height: 30px; align-items: stretch; }
+.app-topbar #tool button { font: 500 11px/1 var(--mono); padding: 0 11px; }
+.app-topbar #tool button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .app-topbar #tool button:disabled { opacity: 0.4; }
 
 .check { display: flex; align-items: center; gap: 7px; cursor: pointer; min-height: 22px; user-select: none; }
