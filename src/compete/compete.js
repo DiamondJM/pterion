@@ -589,9 +589,11 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#lobby-
 function syncLobbyMenu(m) {
   const box = $('#lobby-menu-account');
   if (!box) return;
-  box.hidden = !account.accounts;
-  if (!account.accounts) return;
   const heading = el('p', 'eyebrow', 'ACCOUNT');
+  if (!account.accounts) {
+    box.replaceChildren(heading, el('p', 'lobby-drawer-note', 'Accounts are not available on this copy of the site.'));
+    return;
+  }
   const itemBtn = (label, onClick, disabled = false) => {
     const b = el('button', 'lobby-drawer-item', label);
     b.type = 'button';
