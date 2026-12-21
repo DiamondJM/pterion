@@ -15,6 +15,30 @@ const CUT = 64;
 /** A piece this many cells or more (about 360 cm3) is the brain, not a piece cut out of it. */
 const LIMIT = 700000;
 const SEED = 255, HALO = 254, MAX_PIECES = 200;
+// The lobes of the two hemispheres. Where these parts meet one another, or the cerebellum or the
+// brainstem, across a fissure they only touch (see `apart`).
+const LOBES = new Set(['Frontal lobe', 'Parietal lobe', 'Temporal lobe', 'Occipital lobe', 'Limbic lobe and insula']);
+const sideOf = (name) => (/^left /i.test(name) ? 'L' : /^right /i.test(name) ? 'R' : '');
+
+/**
+ * Whether two parts of the brain only touch, with a fissure between them, so that neither holds the
+ * other: the hemispheres across the midline, the frontal lobe and the postcentral gyrus against the
+ * temporal lobe across the Sylvian fissure, and the cerebellum and brainstem against the lobes over them.
+ * What really joins them (white matter, corpus callosum, insula, peduncles) are parts of their own.
+ */
+function apart(p, q) {
+  const a = LOBES.has(p.group), b = LOBES.has(q.group);
+  if (!a && !b) return false;
+  if (a && b) {
+    const l = sideOf(p.name), r = sideOf(q.name);
+    if (l && r && l !== r) return true;
+    const over = (u) => u.group === 'Frontal lobe' || /postcentral gyrus/i.test(u.name);
+    return (over(p) && q.group === 'Temporal lobe') || (over(q) && p.group === 'Temporal lobe');
+  }
+  const other = a ? q : p;
+  return other.group === 'Cerebellum' || other.group === 'Brainstem';
+}
+
 const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
 /** How pale each tissue's cut face is (see brainWallUniforms in carve.js). */
 const TONE = { nucleus: 0, grey: 0.4, limbic: 0.55, white: 1 };
@@ -27,6 +51,9 @@ export class BrainGrid {
     const { nx, ny, nz } = vol, n = nx * ny * nz;
     this.parts = parts.slice(0, 250);
     this.tone = this.parts.map((p) => Math.round(255 * (TONE[p.matKey] ?? 0.4)));
+    this.n1 = this.parts.length + 1;
+    this.apart = new Uint8Array(this.n1 * this.n1); // by owner of one cell * n1 + owner of the next
+    this.parts.forEach((p, i) => this.parts.forEach((q, j) => { if (apart(p, q)) this.apart[(i + 1) * this.n1 + j + 1] = 1; }));
     this.owner = new Uint8Array(n);                // 0 = not brain, else index into parts + 1
     this.filled = new Uint8Array(ny * nz);         // columns worked out so far
     this.mark = new Uint8Array(n);
@@ -195,11 +222,13 @@ export class BrainGrid {
 
   /**
    * Pieces of brain the operation in progress has cut loose from the rest, as in BoneGrid: each is
-   * { cells, box, volume }. Nothing bridges a gap here: brain is joined to brain only where it touches.
+   * { cells, box, volume }. Nothing bridges a gap here: brain is joined to brain only where it touches,
+   * and not where two parts touch across a fissure (see `apart`).
    */
   freePieces(op) {
     if (!op || !op.box) return [];
     const v = this.vol, d = v.data, own = this.owner, mark = this.mark, queue = this.queue, filled = this.filled;
+    const parted = this.apart, n1 = this.n1;
     const nx = v.nx, sl = nx * v.ny;
     const STEP = [1, -1, nx, -nx, sl, -sl];
     const isBrain = (j) => { const key = (j / nx) | 0; if (!filled[key]) this.column(key); return own[j] !== 0; };
@@ -229,10 +258,10 @@ export class BrainGrid {
       mark[seeds[si]] = id; queue[tail++] = seeds[si]; left--;
       walk: while (head < tail) {
         if (id === 1 && left === 0) { single = true; break; }
-        const i = queue[head++];
+        const i = queue[head++], from = own[i] * n1;
         for (let s = 0; s < 6; s++) {
           const j = i + STEP[s];
-          if (d[j] > CUT || !isBrain(j)) continue;
+          if (d[j] > CUT || !isBrain(j) || parted[from + own[j]]) continue;
           const m = mark[j];
           if (m === id) continue;
           if (m === SEED) left--;

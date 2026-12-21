@@ -141,12 +141,23 @@ is whole. Removed brain is kept in a third voxel volume (`src/braingrid.js` reco
 the brain each cell belongs to), so the walls of a cavity show grey and white matter and the
 ventricles where the cut has reached them. After every stroke, brain that has been cut free on all
 sides is lifted out, as loose bone is: cut round the anterior temporal lobe, for instance, and it
-comes away. Knife cuts and resected brain are undone, saved and put back with the bone.
+comes away. Two parts that only touch across a fissure do not hold one another (`apart` in
+`src/braingrid.js`): the hemispheres, the frontal and temporal lobes, and the cerebellum and brainstem
+against the lobes. Knife cuts and resected brain are undone, saved and put back with the bone.
+
+A vessel stops the aspirator: no brain is taken through it until it has been coagulated. The aspirator
+is gentle on it. Only held on one spot of a vessel does it tear it, after 1 second and half a second
+more for each mm of the vessel's width, 3 seconds at most (`leanOn` in `src/main.js`). The burr goes
+straight through any vessel it is 1 mm into; one lying on the dura gives way when the dura would, and a
+venous sinus is opened but not cut in two. Either way the vessel goes there with everything distal to
+it, as with the bipolar, and counts as harm. Vessels and nerves outside the skull, if they are
+displayed, go in the same way where the burr or the craniotome comes through them, and cost nothing.
+The log lists all of these as `severed`, and Undo brings them back with the stroke.
 
 The bipolar closes arteries and veins. Press on one and it goes there, with everything distal to
 that point; a branch left with no other way to fill, or a vein with no other way to drain, goes too,
-while one with a second route (through the circle of Willis, or from the Sylvian veins to the vein of
-Labbé) stays. "Distal" is away from the heart for an artery and away from the sinus it drains to for
+while one with a second route (through the circle of Willis) stays. The vein of Labbé drains back into the
+transverse sinus, so closing it takes all of it in front of that point; the Sylvian veins it meets stay. "Distal" is away from the heart for an artery and away from the sinus it drains to for
 a vein. The app works that out from the meshes when the tool is first picked (`src/vesseltree.js`): it
 joins the vessels end to end from the neck upward and measures the way along them. Where the way is
 not known, only about 4 mm either side goes. The same is so of the Sylvian veins, which drain either way: only
@@ -155,7 +166,8 @@ brain or whole dura.
 
 The great venous sinuses show through the outside of the dura as a faint blue band. Pointing at the
 band, or using the bipolar on it, is doing so to the sinus in it. With the dura hidden, or seen from
-inside it, they are drawn as any other vein.
+inside it, they are drawn as any other vein. The cavernous sinuses lie on the inner side of the vault's
+dura and have a leaf of dura of their own over them, which shows the band toward the brain.
 
 The dural knife and the aspirator are for training only, and are not offered in a Compete run.
 
@@ -335,7 +347,8 @@ in `src/config.js`, each browser keeps its own.
                          inner ear (tools/labyrinth.obj), for build_data.py
     tools/build_brain.py  refits the brain and ventricles in data/ so the parts meet
     tools/build_vessels.py  keeps the vessels on the brain's surface under the dura, and the dura's own on it
-    tools/build_layers.py  brings the vessels out of the brain onto its surface, and raises the dura over the sinuses
+    tools/build_layers.py  brings the vessels out of the brain onto its surface, and raises the dura over the sinuses,
+                         and covers the cavernous sinuses
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
@@ -430,6 +443,10 @@ Things to know about the data:
 - The great venous sinuses came through the outside of the dura here and there. `build_layers.py` raises the
   dura's outer face over them and stores how far each point of it lies over a sinus (`tint`), which the viewer
   draws as the band. The sinuses themselves are unchanged.
+- The dataset has no dura over the cavernous sinuses, and nearly half of each lay inside the
+  parahippocampal and inferior temporal gyri, up to 5 mm deep. `build_layers.py` lays a leaf of dura 0.9 mm
+  thick over each (`Dural wall of … cavernous sinus`), let into the vault's dura, and presses the temporal
+  lobe back until it is clear of that.
 - A few meshes are mislabelled in the dataset (for example a right glossopharyngeal nerve
   named "left"). `build_data.py` renames them (`CNS_RENAME_BY_ID`) and drops the older of any
   duplicated structure (`CNS_DROP`).

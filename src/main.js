@@ -793,7 +793,7 @@ async function load() {
   brainGrid = new BrainGrid(resect, parts.filter((p) => p.kind === 'brain'));
   brainWallUniforms.uBrainTex.value = brainGrid.texture;
   await loadOrbits();
-  coag = new Coagulation(parts.filter((p) => p.vessel));
+  coag = new Coagulation(parts.filter((p) => p.vessel || p.kind === 'nerve'));
   coag.changed = () => { bandStale = true; requestRender(); };
   await loadCuts();
   buildTree();
@@ -1182,29 +1182,30 @@ function sphereNearDist(part) {
 
 // ---- venous sinuses seen from outside the dura
 //
-// The dura's outer face runs over them, and shows each as a band. Pointing at the band is pointing at
-// the sinus in it.
+// The dura's outer face runs over them, and shows each as a band; over the cavernous sinuses it is a
+// leaf of dura of their own, seen from the brain's side. Pointing at the band is pointing at the sinus in it.
 
-const BANDED = /superior sagittal sinus|sinus confluence|transverse sinus|sigmoid sinus|occipital sinus|marginal sinus/i;
+const BANDED = /superior sagittal sinus|sinus confluence|transverse sinus|sigmoid sinus|occipital sinus|marginal sinus|^(right|left) cavernous sinus/i;
 const BAND_REACH = 9; // mm from the dura's outer face to the sinus, at most
 let bandStale = false;
-let bands = null;     // { part, own: [sinus part or null per vertex], tri: its nearest triangle, gone: whether that is gone }
+let bands = null;     // for each part of the dura that shows some: { part, own: [sinus part or null per vertex], vertex: the sinus's nearest, key }
 
 function bandsOf() {
   if (bands) return bands;
-  const part = parts.find((p) => p.tint);
-  if (!part) return (bands = { part: null });
-  const sinuses = parts.filter((p) => BANDED.test(p.name)), pos = part.mesh.geometry.attributes.position.array;
-  const own = new Array(part.tint.length).fill(null), vertex = new Int32Array(part.tint.length).fill(-1);
-  for (let i = 0; i < own.length; i++) {
-    if (!part.tint[i]) continue;
-    let reach = BAND_REACH;
-    for (const s of sinuses) {
-      const bvh = wholeBvh(s), d = bvh.nearest(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], reach);
-      if (d < reach) { reach = d; own[i] = s; vertex[i] = coag.whole ? coag.whole[coag.index.get(s)].index.array[3 * bvh.hit] : s.mesh.geometry.index.array[3 * bvh.hit]; }
+  const sinuses = parts.filter((p) => BANDED.test(p.name));
+  return (bands = parts.filter((p) => p.tint).map((part) => {
+    const pos = part.mesh.geometry.attributes.position.array;
+    const own = new Array(part.tint.length).fill(null), vertex = new Int32Array(part.tint.length).fill(-1);
+    for (let i = 0; i < own.length; i++) {
+      if (!part.tint[i]) continue;
+      let reach = BAND_REACH;
+      for (const s of sinuses) {
+        const bvh = wholeBvh(s), d = bvh.nearest(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], reach);
+        if (d < reach) { reach = d; own[i] = s; vertex[i] = coag.whole ? coag.whole[coag.index.get(s)].index.array[3 * bvh.hit] : s.mesh.geometry.index.array[3 * bvh.hit]; }
+      }
     }
-  }
-  return (bands = { part, own, vertex, key: '' });
+    return { part, own, vertex, key: '' };
+  }));
 }
 // The first time is while loading or after it, when a sinus may have lost some of itself already.
 const wholeBvh = (s) => {
@@ -1212,28 +1213,31 @@ const wholeBvh = (s) => {
   const w = coag.whole[coag.index.get(s)];
   return (w.bvh ||= new MeshBVH(w.position.array, w.index.array));
 };
-/** Bring the band in line with which sinuses are on show, what is left of them, and which is lit up. */
+/** Bring the bands in line with which sinuses are on show, what is left of them, and which is lit up. */
 function syncBand() {
   bandStale = false;
-  const { part, own, vertex } = bandsOf();
-  if (!part) return;
-  const key = [...new Set(own)].filter(Boolean).map((s) => `${s.shown}${s === state.selected ? 2 : s === state.hovered ? 1 : 0}`).join() + (coag.active ? coag.marks.length + coag.marks.map(String).join() : '');
-  if (key === bands.key) return;
-  bands.key = key;
-  const at = part.mesh.geometry.attributes.band, out = at.array;
-  for (let i = 0; i < own.length; i++) {
-    const s = own[i];
-    if (!s) continue;
-    out[2 * i] = s.shown && !(coag.active && coag.lost(s, vertex[i])) ? part.tint[i] : 0;
-    out[2 * i + 1] = s === state.selected ? 255 : s === state.hovered ? 128 : 0;
+  const marks = coag.active ? coag.marks.length + coag.marks.map(String).join() : '';
+  for (const band of bandsOf()) {
+    const { part, own, vertex } = band;
+    band.sinuses ||= [...new Set(own)].filter(Boolean);
+    const key = band.sinuses.map((s) => `${s.shown}${s === state.selected ? 2 : s === state.hovered ? 1 : 0}`).join() + marks;
+    if (key === band.key) continue;
+    band.key = key;
+    const at = part.mesh.geometry.attributes.band, out = at.array;
+    for (let i = 0; i < own.length; i++) {
+      const s = own[i];
+      if (!s) continue;
+      out[2 * i] = s.shown && !(coag.active && coag.lost(s, vertex[i])) ? part.tint[i] : 0;
+      out[2 * i + 1] = s === state.selected ? 255 : s === state.hovered ? 128 : 0;
+    }
+    at.needsUpdate = true;
+    requestRender();
   }
-  at.needsUpdate = true;
-  requestRender();
 }
 /** The sinus showing in the dura at a triangle of it, or null. */
 function bandAt(part, tri) {
   if (!part.tint) return null;
-  const { own } = bandsOf(), g = part.mesh.geometry, idx = g.index.array, out = g.attributes.band.array;
+  const { own } = bandsOf().find((b) => b.part === part), g = part.mesh.geometry, idx = g.index.array, out = g.attributes.band.array;
   let sum = 0, best = null, most = 0;
   for (let c = 0; c < 3; c++) {
     const v = idx[3 * tri + c];
@@ -2270,6 +2274,7 @@ function syncToolUI() {
     b.title = state.section.on ? 'Turn the cross-section off to use the tools' : b.dataset.title;
   }
   if (state.tool === 'bipolar') setTimeout(() => coag.ready(), 40); // worked out before it is first pressed
+  else if (state.tool === 'aspirator' || state.tool === 'craniotome') setTimeout(() => coag.ready(), 40);
   else if (state.tool === 'knife' || state.tool === 'burr') setTimeout(() => coag.onDura(duraNearest), 40);
   $('#burr-size-row').hidden = state.tool !== 'burr';
   $('#burr-size-out').textContent = `${(state.burrRadius * 2).toFixed(0)} mm`;
@@ -2289,7 +2294,7 @@ function syncToolUI() {
   const guide = state.tool === 'burr'
     ? {
       title: 'Burr',
-      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A stroke may start on dura or brain and cuts once it reaches what it can cut.',
+      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A vessel it gets into is cut through at once, and everything distal to that goes. A stroke may start on dura or brain and cuts once it reaches what it can cut.',
       controls: ['Drag on bone to drill', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
     }
     : state.tool === 'knife'
@@ -2301,7 +2306,7 @@ function syncToolUI() {
       : state.tool === 'aspirator'
         ? {
           title: 'Ultrasonic aspirator',
-          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. Brain cut free all round comes away by itself.',
+          text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second or more it tears it, which counts as harm. Brain cut free all round comes away by itself.',
           controls: ['Drag on brain to aspirate', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
         }
         : state.tool === 'bipolar'
@@ -2564,7 +2569,7 @@ function finishStroke(drag) {
   drag.brainOp = taken;
   pushCarveUndo(op, logStroke(drag, op, freed), holes, taken, null, drag.divided);
   syncCarve();
-  if (hooks.stroke) hooks.stroke(op, holes, taken);
+  if (hooks.stroke) hooks.stroke(op, holes, taken, drag.severed?.marks);
   return freed;
 }
 
@@ -2851,7 +2856,8 @@ function vesselsWent(some) {
 /**
  * Note against the stroke every soft structure within r of c, displayed or not, that the dura
  * does not cover. The craniotome's footplate runs between bone and dura, so for it the dura
- * itself does not count. `dir` is the way the tool points.
+ * itself does not count. `dir` is the way the tool points. A vessel the burr gets into is cut
+ * through there and then; the aspirator slides past vessels (see leanOn).
  */
 function touch(drag, c, r, dir, footplate = false) {
   if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
@@ -2862,9 +2868,10 @@ function touch(drag, c, r, dir, footplate = false) {
   const inView = (x, y, z) => !covered(dura, c, x, y, z);
   const bare = (x, y, z) => !lidOn(dura, x, y, z) && inView(x, y, z);
   const whole = (x, y, z) => !(torn.active && torn.sample(x, y, z) > 0.5) && !giving(drag, x, y, z);
+  const through = [];
   for (const p of softParts) {
     const isDura = p.kind === 'dura';
-    if (drag.tool === 'aspirator' && isStem(p)) continue; // near is not in: see takeBrain
+    if (drag.tool === 'aspirator' && (isStem(p) || p.vessel)) continue; // near is not in: see takeBrain and leanOn
     if (isDura && (footplate || drag.tool === 'aspirator' || !dura.includes(p))) continue; // the aspirator does not open dura
     const shielded = !isDura && !unshielded(p), reached = inside(p) ? bare : inView;
     if (shielded && under) continue;
@@ -2882,8 +2889,77 @@ function touch(drag, c, r, dir, footplate = false) {
     hit.depth = Math.max(hit.depth, r - dist);
     hit.samples++;
     hit.shown = hit.shown || p.shown;
+    if (drag.tool === 'burr' && severs(p, r - dist, r)) through.push([p, p.bvh.hit, new THREE.Vector3(...p.bvh.at)]);
   }
+  for (const [p, tri, at] of through) sever(drag, p, tri, at);
   if (hooks.contact && drag.contacts.size) hooks.contact(drag);
+}
+
+// ---- vessels cut through by the burr, or torn by an aspirator that is held on them
+
+const BURR_SEVERS = 1; // mm of the ball in a vessel that cut it through: a graze does not
+const SCALP = new Set(['External carotid artery', 'Neck arteries', 'Jugular and neck veins', 'Face, scalp and orbit veins']);
+/** Outside the skull: the vessels and nerves of the scalp, face and orbit. */
+const isOuter = (p) => (EXTRA.includes(p.size) || (LARGE.includes(p.size) && SCALP.has(p.group))) && !unshielded(p) && !isSinus(p) && !/(internal|common) carotid artery|vertebral artery/i.test(p.name);
+const isSinus = (p) => (p.group === 'Dural venous sinuses' && !/sphenoparietal/i.test(p.name)) || /bulb of|jugular vein/i.test(p.name);
+/**
+ * Whether a ball of radius r this deep in a vessel goes right through it. A great sinus is opened, not
+ * cut in two. What lies on the dura is met by a ball that only takes the last of the bone off it, and gives
+ * way when the dura would. What lies outside the skull is left alone while it is not displayed.
+ */
+function severs(p, depth, r) {
+  if (!p.vessel || isSinus(p) || (isOuter(p) && !p.shown)) return false;
+  return depth >= (unshielded(p) ? duraStands(r) : Math.min(BURR_SEVERS, 0.9 * r));
+}
+/** Cut a vessel through at a point on triangle `tri` of it: that and all distal to it goes. Undone with the stroke. */
+function sever(drag, part, tri, point) {
+  coag.ready();
+  severAt(drag, part, coag.vertexAt(part, tri, point));
+}
+/** The same at a vertex of a vessel's mesh, or a nerve's. */
+function severAt(drag, part, vertex) {
+  const did = vertex < 0 ? null : coag.close(part, vertex, [part.id, vertex, 'cut']);
+  if (!did) return;
+  drag.divided ||= { marks: [], ids: [], names: new Set() };
+  drag.divided.marks.push(did.mark);
+  for (const id of did.ids) drag.divided.ids.push(id);
+  (drag.severed ||= { marks: [], names: new Set() }).marks.push(did.mark);
+  drag.severed.names.add(part.name);
+  vesselsWent(did.parts);
+}
+
+// The vessels and nerves outside the skull, if they are displayed at all, are in the way of the burr and the
+// craniotome. They go where the tool comes through them, with what is distal to that.
+let outerSlices = null; // slices of them, those nearest their origin first
+function overlying() {
+  if (!coag.parts.some((p) => p.shown && isOuter(p))) return [];
+  outerSlices ||= coag.outer(isOuter);
+  return outerSlices.filter((s) => s.part.shown && !coag.goneAt(s));
+}
+/** Cut those that a tool of radius r at `to` has come through on its way from the viewer. */
+function comeThrough(drag, to, r) {
+  const from = camera.position, way = vOver.copy(to).sub(from), len = way.length();
+  way.multiplyScalar(1 / len);
+  for (const s of overlying()) {
+    const x = s.c[0] - from.x, y = s.c[1] - from.y, z = s.c[2] - from.z, t = x * way.x + y * way.y + z * way.z;
+    if (t > 0 && t < len + r && x * x + y * y + z * z - t * t < (r + 0.4) ** 2 && !coag.goneAt(s)) severAt(drag, s.part, s.vertex);
+  }
+}
+const vOver = new THREE.Vector3();
+/** Those over the bone that a loop of screen points takes. */
+function overLoop(pts) {
+  const r = canvas.getBoundingClientRect(), out = [];
+  for (const s of overlying()) {
+    const q = vOver.fromArray(s.c).project(camera), x = r.left + (q.x + 1) / 2 * r.width, y = r.top + (1 - q.y) / 2 * r.height;
+    let within = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[j];
+      if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) within = !within;
+    }
+    const run = within && toolRunAt(x, y);
+    if (run && vOver.fromArray(s.c).sub(raycaster.ray.origin).dot(raycaster.ray.direction) < run.tOut) out.push(s);
+  }
+  return out;
 }
 
 /** A vessel coagulated, as the log has it. */
@@ -2908,7 +2984,8 @@ function logStroke(drag, op, freed = 0) {
   if (drag.brainFreed) e.brainFreed = drag.brainFreed;
   e.contacts = contacts;
   if (drag.closed?.length) e.coagulated = drag.closed.map(closedAs);
-  if (drag.divided) e.divided = [...drag.divided.names]; // gone with the dura they ran on
+  if (drag.divided?.names.size) e.divided = [...drag.divided.names]; // gone with the dura they ran on
+  if (drag.severed) e.severed = [...drag.severed.names];
   if (drag.torn) e.torn = Math.round(drag.torn * 10) / 10; // mm2 of dura opened
   if (freed) e.freed = freed;
   if (drag.blocked) e.blocked = true; // the craniotome met bone too thick for it
@@ -3020,12 +3097,14 @@ function burrAt(clientX, clientY) {
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
         carve.sphere(renderer, vRun.lerpVectors(last, c, k / n), r);
         touch(drag, vRun, r, vRayD);
+        comeThrough(drag, vRun, r);
         takeBrain(drag, vRun, r, vRayD);
       }
     }
   }
   carve.sphere(renderer, c, r);
   touch(drag, c, r, vRayD);
+  comeThrough(drag, c, r);
   if (takeBrain(drag, c, r, vRayD) || drag.tookBrain) syncResect();
   drag.last = c;
   if (!carveClear.visible) syncCarve();
@@ -3074,12 +3153,14 @@ function craniotomy(pts, drag = { tool: 'craniotome', began: performance.now(), 
     const tOut = Math.min(run.tOut, run.tIn + CRANIOTOME_DEPTH - 2);
     return [run.tIn * cos, tOut * cos];
   };
+  const over = overLoop(pts);
   carve.begin();
   carve.prism(renderer, camera, loop, depthAt);
   const freed = liftLoose();
   const op = carve.end();
   if (op) for (const [at, dir] of feet) touch(drag, at, FOOT, dir, true);
-  pushCarveUndo(op, op && logStroke(drag, op, freed));
+  if (op) for (const s of over) if (!coag.goneAt(s)) severAt(drag, s.part, s.vertex);
+  pushCarveUndo(op, op && logStroke(drag, op, freed), null, null, null, drag.divided);
   syncCarve();
   return !!op;
 }
@@ -3307,9 +3388,11 @@ function kerfAt(clientX, clientY) {
     const n = Math.max(1, Math.ceil(Math.max(last.a.distanceTo(a), last.b.distanceTo(b)) / (0.4 * KERF)));
     for (let k = 1; k <= n; k++) {
       carve.capsule(renderer, vKerfA.lerpVectors(last.a, a, k / n), vKerfB.lerpVectors(last.b, b, k / n), KERF / 2);
+      comeThrough(drag, vKerfB, KERF / 2);
     }
   } else {
     carve.capsule(renderer, a, b, KERF / 2);
+    comeThrough(drag, b, KERF / 2);
   }
   touch(drag, vKerfA.copy(d).multiplyScalar(run.tOut + FOOT).add(o), FOOT, d, true);
   drag.last = { a, b };
@@ -3469,24 +3552,72 @@ function cusaTarget(clientX, clientY, drag) {
     const slid = Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) * mmPerPixel(drag.depth);
     if (hit.t > drag.depth + Math.max(r, 2) + 2.5 * slid) return null;
   }
-  return { t: hit.t, c: new THREE.Vector3().copy(raycaster.ray.direction).multiplyScalar(hit.t + CUSA_BITE - r).add(raycaster.ray.origin) };
+  const dir = raycaster.ray.direction.clone();
+  return { t: hit.t, dir, c: dir.clone().multiplyScalar(hit.t + CUSA_BITE - r).add(raycaster.ray.origin) };
+}
+
+// A vessel stops the aspirator: nothing is taken through it until it has been coagulated. The aspirator is gentle
+// on it, too. Only held on one spot of it for a while does it tear it, and the wider the vessel the longer that
+// takes. Then the vessel goes from there on, as if the burr had been through it, and it counts as harm.
+const LEAN_MS = 1000, LEAN_PER_MM = 500, LEAN_MOST = 3000; // ms held on a vessel until it tears: at least, more per mm of its width, at most
+const LEAN_SPOT = 1.5;  // mm along it, or the tip's radius if that is more, that count as the same spot
+const LEAN_DEEP = 1;    // mm the tip is in it then, at most
+const LEAN_CORE = 0.35; // of the tip's radius: a vessel this near the middle of the tip is under it
+const LEAN_FEEL = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/** The vessel under the aspirator's tip, nearest the viewer first, if it is not under whole dura: as vesselAt, or null. `t` is about how far off the tip is. */
+function vesselUnder(clientX, clientY, r, t) {
+  const px = LEAN_CORE * r / mmPerPixel(t);
+  let best = null;
+  for (const [x, y] of LEAN_FEEL) {
+    const at = vesselAt(clientX + px * x, clientY + px * y);
+    // A sinus shows through the dura over it, but the tip is on the dura.
+    if (at && (!best || at.t < best.t) && !(unshielded(at.part) && crosses(duraHere(), at.t + 0.2))) best = at;
+  }
+  return best;
+}
+
+/** The aspirator is on this vessel, or (null) on none: tear it once it has been there too long. */
+function leanOn(drag, hit, r, now) {
+  const was = drag.lean;
+  if (!hit) { drag.lean = null; return; }
+  const { part, point, tri } = hit;
+  if (!was || was.part !== part || was.at.distanceTo(point) > Math.max(LEAN_SPOT, r)) {
+    coag.ready();
+    const vertex = coag.vertexAt(part, tri, point), width = vertex < 0 ? 1 : coag.widthAt(part, vertex);
+    drag.lean = { part, at: point, since: now, width, holds: Math.min(LEAN_MOST, LEAN_MS + LEAN_PER_MM * width) };
+    return;
+  }
+  if (now - was.since < was.holds) return;
+  drag.lean = null;
+  const h = drag.contacts.get(part) || { depth: 0, samples: 0, shown: false };
+  drag.contacts.set(part, { depth: Math.max(h.depth, Math.min(LEAN_DEEP, r, was.width)), samples: h.samples + 1, shown: true });
+  if (!isSinus(part)) sever(drag, part, tri, point);
+  if (hooks.contact) hooks.contact(drag);
 }
 
 /** Work the aspirator at the cursor. */
 function cusaAt(clientX, clientY) {
   const drag = toolDrag, r = state.cusaRadius, now = performance.now();
   const hit = cusaTarget(clientX, clientY, drag);
-  showBurrRing(hit && { tIn: hit.t }, r);
-  if (!hit) { drag.last = null; return; }
-  if (now - drag.bit < CUSA_EVERY) return;
+  if (now - drag.bit < CUSA_EVERY) { if (!drag.lean) showBurrRing(hit && { tIn: hit.t }, r); return; }
   drag.bit = now;
+  const far = hit ? hit.t : drag.depth ?? camera.position.distanceTo(controls.target);
+  const vessel = vesselUnder(clientX, clientY, r, far), stopped = !!vessel && (!hit || vessel.t < hit.t);
+  leanOn(drag, stopped ? vessel : null, r, now);
+  showBurrRing(stopped ? { tIn: vessel.t } : hit && { tIn: hit.t }, r);
+  if (stopped || !hit) { drag.last = null; return; }
+  const from = drag.at;
   drag.depth = hit.t;
   drag.at = [clientX, clientY];
-  const c = hit.c, dir = raycaster.ray.direction.clone(), last = drag.last;
+  const c = hit.c, dir = hit.dir, last = drag.last;
   if (last) {
     const gap = last.distanceTo(c);
     if (gap < 4 * r) {
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
+        // Drawn quickly over a vessel, it does not take what is under that either.
+        const over = vesselUnder(from[0] + (clientX - from[0]) * k / n, from[1] + (clientY - from[1]) * k / n, r, hit.t);
+        if (over && over.t < hit.t + r) continue;
         vCusa.lerpVectors(last, c, k / n);
         takeBrain(drag, vCusa, r, dir);
         touch(drag, vCusa, r, dir);
@@ -3509,18 +3640,21 @@ const BIPOLAR_NEAR = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [Math.cos(k * Math.PI /
 const BIPOLAR_PX = 5;    // px round the cursor a vessel is still caught in: the small ones are a pixel or two wide
 const BIPOLAR_STEP = 8;  // px the tip has to move on before it closes another
 
-/** The vessel the bipolar would close with the cursor here: { part, t, point } or null. */
-function bipolarTarget(clientX, clientY) {
+/** The vessel that shows at the cursor and that a tool can get at: { part, tri, t, point } or null. */
+function vesselAt(clientX, clientY) {
   if (!state.layers.vessels) return null;
-  const look = (x, y) => {
-    const hit = {}, part = pickAt(x, y, hit);
-    if (!part || !part.vessel) return null;
-    if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
-    if (!unshielded(part) && crosses(duraHere(), hit.t - 0.2)) return null;
-    if (state.compete && !state.layers.brain && crosses(brainGrid.parts, hit.t - 1)) return null;
-    return { part, t: hit.t, point: new THREE.Vector3().copy(raycaster.ray.direction).multiplyScalar(hit.t).add(raycaster.ray.origin) };
-  };
-  const straight = look(clientX, clientY);
+  const hit = {}, part = pickAt(clientX, clientY, hit);
+  if (!part || !part.vessel) return null;
+  if (!softParts) softParts = parts.filter((p) => p.kind !== 'bone');
+  if (!unshielded(part) && crosses(duraHere(), hit.t - 0.2)) return null;
+  if (state.compete && !state.layers.brain && crosses(brainGrid.parts, hit.t - 1)) return null;
+  const point = new THREE.Vector3().copy(raycaster.ray.direction).multiplyScalar(hit.t).add(raycaster.ray.origin);
+  // Seen through the dura, the triangle under the cursor is not the vessel's own.
+  return { part, t: hit.t, point, get tri() { bvhOf(part).nearest(point.x, point.y, point.z, BAND_REACH); return part.bvh.hit; } };
+}
+/** The vessel the bipolar would close with the cursor here, or one just beside it. As vesselAt. */
+function bipolarTarget(clientX, clientY) {
+  const look = vesselAt, straight = look(clientX, clientY);
   if (straight) return straight;
   for (const f of [0.5, 1]) {
     let best = null;

@@ -113,6 +113,10 @@ away the brain it touches. Dura and brain that are shown and lie in front of bon
 stop the burr. Hide the layer to see and reach the bone behind, but hiding protects nothing: hidden dura
 is still there, and the burr opens it just the same.
 
+A vessel the burr is 1 mm into is cut through: it goes there with everything distal to it. Vessels and nerves
+outside the skull that are displayed go in the same way where the burr or the craniotome comes through
+them, which costs nothing. The report lists both as `cut_through`.
+
 **Craniotome.** It cuts a line 2.4 mm wide right through the bone along the path you drag.
 
 - It has to start at a burr hole, a cut that runs from one, or a natural edge of the bone, where

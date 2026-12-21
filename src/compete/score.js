@@ -38,6 +38,8 @@
 //    The runs before could only have scored less or the same for what they did, so they stay. Under the same
 //    numbers the great venous sinuses are critical to coagulate or to drill into, and the bridging veins go by where they are
 //    closed; the vessels of the brain's surface are brought out onto it (tools/build_layers.py) (2026-12-20)
+//    Still under the same numbers, the burr cuts vessels through. What it is charged for is as before, and a
+//    recording says which were cut, so earlier runs play and score as they did (2026-12-21)
 export const RULES = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };

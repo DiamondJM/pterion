@@ -19,6 +19,9 @@ it says so and stops, and to do it over the atlas is built from the start.
 3.  Sinuses. The great sinuses came through the outside of the dura here and there. The dura is raised over them,
     so that it covers them, and its points carry how far each lies over a sinus (`tint`, a byte a point), which
     the viewer shows as a band. The sinuses themselves stay as they are.
+4.  The cavernous sinuses. The dura of the data runs on the inner side of them only, and nearly half of their wall
+    lay in the temporal lobe. Each gets a leaf of dura of its own over it, let into the vault's, with `tint`
+    as above, and the brain is pressed back until it lies outside that leaf.
 
 Run tools/build_compete.py before it: the zone of the sphenoid ridge is measured to the brain's surface, and
 the grooves would move it.
@@ -65,6 +68,13 @@ CORTICAL = re.compile(r'paracentral', re.I)            # not a perforator for al
 SURFACE = {'Circle of Willis', 'Internal carotid artery', 'Anterior cerebral artery', 'Middle cerebral artery', 'Posterior cerebral artery',
            'Vertebrobasilar system', 'Cortical veins', 'Deep cerebral veins'}
 COVERED = re.compile(r'superior sagittal sinus|sinus confluence|transverse sinus|sigmoid sinus|occipital sinus|marginal sinus', re.I)
+CAVERNOUS = re.compile(r'^right cavernous sinus$', re.I)    # the left is its mirror image
+LEAF = 0.9            # mm: how thick the dura over the cavernous sinus is
+OFF = 0.2             # mm between it and the sinus
+SINKS = 0.6           # mm under the face of the vault's dura that it runs out
+CLEAR = 0.25          # mm between it and the brain
+HEMISPHERE = {'Frontal lobe', 'Parietal lobe', 'Temporal lobe', 'Occipital lobe', 'Limbic lobe and insula', 'White matter and commissures', 'Basal ganglia'}
+BACK = 14.0           # mm behind a place where the brain is pressed in, over which the press fades out
 flip = np.array([-1.0, 1, 1])
 
 
@@ -507,6 +517,197 @@ def along_with(q, old, went, _):
     return q + add(i, w * went[j], len(q)) / np.maximum(sums, 1e-12) * np.clip((4 - near) / 1.5, 0, 1)[:, None]
 
 
+# ---------------------------------------------------------------- 4. the cavernous sinuses
+
+def signed(full, h, reach):
+    a = distance(~full, reach, h)
+    a[~full] = -distance(full, reach, h)[~full]
+    return -(a + np.where(full, -h / 2, h / 2))          # > 0 outside
+
+
+def blurred(a, s):
+    """Gaussian blur, s in voxels, along every axis."""
+    n = int(np.ceil(3 * s))
+    k = np.exp(-(np.arange(-n, n + 1) / s) ** 2 / 2)
+    k /= k.sum()
+    for ax in range(a.ndim):
+        b = np.pad(a, [(n, n) if d == ax else (0, 0) for d in range(a.ndim)], mode='edge')
+        a = sum(w * np.take(b, range(q, q + a.shape[ax]), ax) for q, w in enumerate(k))
+    return a
+
+
+def surface(phi, g):
+    """The surface phi = 0 (phi < 0 inside), a point to every cell it goes through."""
+    s = phi < 0
+    n = np.array(phi.shape) - 1
+    total, count = np.zeros((*n, 3)), np.zeros(n, int)
+    corner = lambda c: tuple(slice(c[d], c[d] + n[d]) for d in range(3))
+    for ax in range(3):
+        for c in np.ndindex(2, 2, 2):
+            if c[ax]:
+                continue
+            e = list(c)
+            e[ax] = 1
+            a, b = phi[corner(c)], phi[corner(e)]
+            m = (a < 0) != (b < 0)
+            t = np.where(m, a / np.where(a == b, 1, a - b), 0)
+            count += m
+            for d in range(3):
+                total[..., d] += m * (t if d == ax else c[d])
+    has = count > 0
+    number = np.full(n, -1)
+    number[has] = np.arange(has.sum())
+    cells = np.argwhere(has)
+    v = g.lo + (cells + total[has] / count[has][:, None] + 0.5) * g.h
+    faces = []
+    for ax in range(3):
+        u, w = (ax + 1) % 3, (ax + 2) % 3
+        a = [slice(1, -1)] * 3
+        a[ax] = slice(0, -1)
+        b = list(a)
+        b[ax] = slice(1, None)
+        cross = s[tuple(a)] != s[tuple(b)]
+        at = np.argwhere(cross) + np.array([0 if d == ax else 1 for d in range(3)])
+        into = s[tuple(a)][cross]
+        q = []
+        for du, dw in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            c = at.copy()
+            c[:, u] -= du
+            c[:, w] -= dw
+            q.append(number[tuple(c.T)])
+        q = np.stack(q, 1)
+        q[~into] = q[~into][:, ::-1]
+        faces += [q[:, [0, 1, 2]], q[:, [0, 2, 3]]]
+    return v, np.concatenate(faces)
+
+
+def behind(phi, vault, g, reach=5.0):
+    """How much of the vault's dura lies between each place and the middle of the sinus, mm: what is on the other side
+    of it from the sinus has more than half its thickness in the way."""
+    way, solid = Field(phi, g), Field(vault.astype(float), g)
+    near = (phi > -0.5) & (phi < reach)
+    p = g.lo + (np.argwhere(near) + 0.5) * g.h
+    n, step = len(p), 0.25
+    met, on = np.zeros(n), np.ones(n, bool)
+    for _ in range(int((reach + 4) / step)):
+        met[on] += step * (solid.at(p[on]) > 0.5)
+        p[on] -= step * unit(way.slope(p[on], 0.4))
+        on[on] = way.at(p[on]) > -1.5
+        if not on.any():
+            break
+    out = np.zeros(g.shape)
+    out[near] = met
+    return blurred(out, 1.0)
+
+
+def sleeve(sinus, sac, keep_off):
+    """The leaf of dura over a cavernous sinus: { mesh, tint } and `out`, how far a point is outside it, mm."""
+    h = 0.4
+    g = BB.Grid(sinus[0].min(0) - 9, sinus[0].max(0) + 9, h)
+    phi, vault = blurred(signed(filled([sinus], g), h, 8.0), 1.5), filled([sac], g)
+    # The sinus and what is about it, running smoothly on into the vault's dura: SINKS under its face, so that the
+    # leaf goes in cleanly at its edge and the two never lie in the same place.
+    a, b = phi - OFF - LEAF, blurred(signed(vault, h, 8.0), 1.0) + SINKS
+    k = 1.5
+    t = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
+    whole = b * (1 - t) + a * t - k * t * (1 - t)
+    leaf = np.maximum.reduce([whole, -(whole + LEAF), OFF - phi, a - 3.0, -(b + 0.6), behind(phi, vault, g) - 0.9])
+    if keep_off:
+        leaf = np.maximum(leaf, 0.3 - blurred(signed(filled(keep_off, g), h, 4.0), 1.0))
+    v, f = surface(leaf, g)
+    # Fading out where it comes down to the vault.
+    tone = np.clip((2.9 - Field(phi, g).at(v)) / 1.3, 0, 1) * np.clip((Field(b, g).at(v) - SINKS) / 1.2, 0, 1)
+    over = np.maximum(whole, a - 0.8)
+    return (v, f), np.round(255 * tone).astype(np.uint8), Field(over, g), g
+
+
+def set_back(verts, out, g, tissue_meshes, side):
+    """How far each point of the brain moves so that none is within CLEAR of the leaf. Seen along the way from the
+    sinus into the brain, a column of tissue that starts inside the leaf is squeezed together from there to
+    BACK mm behind it."""
+    tissue = filled(tissue_meshes, g)
+    full = tissue & (out.a < CLEAR)
+    if not full.any():
+        return np.zeros_like(verts)
+    p = g.lo + (np.argwhere(full) + 0.5) * g.h
+    w = unit(out.slope(p, 1.0)).mean(0)
+    w = unit((w * [1, 1, 0.3])[None])[0]
+    u = unit(np.cross(w, [0, 0, 1.0])[None])[0]
+    z = np.cross(w, u)
+    c = 0.4
+    lo = np.array([(p @ u).min(), (p @ z).min()]) - 8
+    n = np.ceil((np.array([(p @ u).max(), (p @ z).max()]) + 8 - lo) / c).astype(int)
+    # Where each column leaves the leaf (the last place along it that is too near), and from there inward how far
+    # the tissue goes on: what lies beyond a gap is on the other side of the sinus.
+    s = np.arange((p @ w).min() - 1, (p @ w).max() + 10, 0.2)
+    mid = np.stack(np.meshgrid(*[lo[d] + (np.arange(n[d]) + 0.5) * c for d in range(2)], indexing='ij'), -1).reshape(-1, 2)
+    last, first, ended = np.full(len(mid), -np.inf), np.full(len(mid), np.inf), np.zeros(len(mid), bool)
+    brain = Field(tissue.astype(float), g)
+    for x in s[::-1]:
+        q = mid[:, :1] * u + mid[:, 1:] * z + x * w
+        within = np.all((q > g.lo) & (q < g.lo + np.array(g.shape) * g.h), 1)
+        near, there = within & (out.at(q) < CLEAR), within & (brain.at(q) > 0.5)
+        fresh = near & ~np.isfinite(last)
+        last[fresh] = x
+        on = np.isfinite(last) & ~ended
+        first[on & there] = x
+        ended |= on & ~there & (np.isfinite(first) | (last - x > 1.0))
+    last = last.reshape(n)
+    deep = np.where(np.isfinite(first), last.ravel() - first, 0).reshape(n)
+    print('  %s: %d mm3 of brain in it, up to %.1f mm deep, pressed towards %s' % ('right' if side > 0 else 'left', full.sum() * g.h ** 3, deep.max(), w.round(2)))
+    # A little more round about, so that no point between two columns is left behind, then evened out.
+    wide = deep.copy()
+    r = 3
+    for a in range(-r, r + 1):
+        for b in range(-r, r + 1):
+            if a * a + b * b <= r * r:
+                wide = np.maximum(wide, np.roll(deep, (a, b), (0, 1)))
+    wide = np.maximum(blurred(wide, 3.0), deep)
+    level = np.where(np.isfinite(last), last, np.nan)
+    seen = np.isfinite(level)
+    fill = np.where(seen, level, 0.0)
+    level = np.where(seen, level, blurred(fill, 4.0) / np.maximum(blurred(seen.astype(float), 4.0), 1e-6))
+    level[blurred(seen.astype(float), 4.0) < 1e-4] = level[seen].min()
+    two = BB.Grid(np.array([0, *lo]), np.array([0, *lo]) + c, c)
+    look = lambda m: Field(np.repeat(m[None], 3, 0), two).at(np.concatenate([np.full((len(verts), 1), 0.6), np.stack([verts @ u, verts @ z], 1)], 1))
+    inside = np.all((np.stack([verts @ u, verts @ z], 1) > lo) & (np.stack([verts @ u, verts @ z], 1) < lo + (n - 1) * c), 1)
+    P, H, x = look(wide), look(level), verts @ w
+    s0 = x - H                                   # where it is: 0 at the leaf, < 0 within it
+    m = inside & (P > 0.02) & (s0 > -P - 1.5) & (s0 < BACK)
+    new = (s0 + P) * BACK / (BACK + P)
+    return np.where(m, np.maximum(new - s0, 0), 0)[:, None] * w
+
+
+def cavernous(parts, geo, sac):
+    """Cover both cavernous sinuses and press the brain back from them. Changes `geo`; returns the new parts and their tints."""
+    tints, extra = {}, []
+    sinus = next(p for p in parts if CAVERNOUS.search(p['name']))
+    beside = [geo[p['id']] for p in parts if p['kind'] == 'brain' and (p['group'] == 'Brainstem' or re.search('pituitary gland', p['name'], re.I))]
+    # The hemispheres only: the brainstem and hypothalamus lie beside the sinus, not in it. The ventricles are walled
+    # by the brain and move with it.
+    soft = [p for p in parts if (p['kind'] == 'brain' and p['group'] in HEMISPHERE) or p['kind'] == 'ventricle']
+    for side in (1, -1):
+        sv, sf = geo[sinus['id']]
+        (lv, lf), lt, out, g = sleeve((sv * (flip if side < 0 else 1), sf), geo[sac['id']], beside)
+        name = 'Dural wall of %s cavernous sinus' % ('right' if side > 0 else 'left')
+        leaf = {**{k: sac[k] for k in ('kind', 'group', 'tissue')}, 'id': sinus['id'] + ('-W' if side > 0 else '-WL'), 'name': name}
+        extra.append(leaf)
+        geo[leaf['id']], tints[leaf['id']] = (lv, lf), lt
+        print('  %s: %d points' % (name, len(lv)))
+        assert len(lv) < 65536
+        give = set_back(np.concatenate([geo[p['id']][0] for p in soft]), out, g, [geo[p['id']] for p in soft if p['kind'] == 'brain'], side)
+        at = 0
+        for p in soft:
+            v, f = geo[p['id']]
+            u = give[at:at + len(v)]
+            at += len(v)
+            if np.abs(u).max() > 0.02:
+                geo[p['id']] = (v + u, f)
+        rest = filled([geo[p['id']] for p in soft if p['kind'] == 'brain'], g) & (out.a < 0)
+        print('    pressed back by up to %.1f mm; %.0f mm3 left in it' % (np.linalg.norm(give, axis=1).max(), rest.sum() * g.h ** 3))
+    return extra, tints
+
+
 # ---------------------------------------------------------------- the whole
 
 def settled(p):
@@ -630,6 +831,11 @@ def main(data):
                 here[side] = (was, new)
     print('dura: %d points (%.0fs)' % (len(v), time.time() - t0))
 
+    # 4. The cavernous sinuses.
+    extra, tints = cavernous(parts, geo, sac)
+    tints[sac['id']] = tint
+    print('cavernous sinuses (%.0fs)' % (time.time() - t0))
+
     # Out again. A vessel that no longer is the mirror image of its fellow becomes two parts.
     out, blob, n, split, worst = [], bytearray(), 0, 0, 0.0
 
@@ -640,11 +846,11 @@ def main(data):
         blob.extend(np.asarray(v, '<f4').tobytes())
         m['iOff'], m['iCount'] = len(blob), f.size
         blob.extend(np.asarray(f, '<u2').tobytes())
-        if m['id'] == BV.SAC:
+        if m['id'] in tints:
             m['tint'] = len(blob)
-            blob.extend(np.asarray(tint, 'u1').tobytes())
+            blob.extend(np.asarray(tints[m['id']], 'u1').tobytes())
         out.append(m)
-    for m in parts:
+    for m in parts + extra:
         v, f = geo[m['id']]
         here = moved.get(m['id'], {})
         far = max([np.linalg.norm(b - a, axis=1).max() for a, b in here.values()], default=0)

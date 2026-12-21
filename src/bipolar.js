@@ -4,8 +4,12 @@
 // A place coagulated is kept as a mark, [part id, vertex of its mesh]. The marks in the order they were
 // made are all there is to save, and to send with a run: the rest follows from them.
 //
+// The nerves are in the tree as well, from the brain outward, for the burr and the craniotome to cut those that
+// lie over the skull. The bipolar does not close them.
+//
 // The vessels that run on the dura go with it where it is opened, and so does what lies distal to that.
-// Such a place is marked [part id, vertex, 'cut'].
+// Such a place is marked [part id, vertex, 'cut'], and so is one where the burr went through a vessel or the
+// aspirator tore it.
 
 import * as THREE from 'three';
 import { MeshBVH } from './bvh.js';
@@ -16,8 +20,11 @@ const ROOT = /common carotid|vertebral artery, extracranial|internal jugular vei
 // Joined to others at both ends in life, so that what lies beyond may still be fed, or drained, the other way.
 const FIRM = /communicating artery|\(A1\)|\(P1\)|basilar artery|vertebral artery|internal carotid|anastomotic vein|superficial middle cerebral vein|sinus|bulb of|jugular vein proper/i;
 const CIRCLE = /^((left|right) )?(anterior|posterior) communicating artery$|\((A1|P1)\)|basilar artery/i;
+// Labbé's vein drains back into the transverse sinus, though its front end meets the Sylvian veins.
+const TO_SINUS = /vein \(of Labbe\)/i;
 // It drains both ways: only the stretch that is coagulated goes, and nothing is lost for it.
 const EITHER = /superficial middle cerebral vein/i;
+const BRAINSTEM = [0, -15, 0]; // the end of a nerve's trunk nearest here is where it starts
 const INNER = /Circle of Willis|Internal carotid|cerebral|Vertebrobasilar|Ophthalmic|Dural|Cortical/;
 const ON_DURA = /mening|superior tympanic artery|clivus branch|tentorial|sphenoparietal sinus/i;
 const RESTS = 3;      // mm from the middle of a vessel to the dura it rests on, at most
@@ -25,7 +32,7 @@ const REACH = 14;     // mm: the widest a tube is taken to be
 const NOTHING = { at: [0, 0, 0], hit: -1, nearest: () => Infinity, anyHit: () => false, crossings: () => [], inBox() {} };
 
 export class Coagulation {
-  /** `parts` are the viewer's arteries and veins. */
+  /** `parts` are the viewer's arteries, veins and nerves. */
   constructor(parts) {
     this.parts = parts;
     this.index = new Map(parts.map((p, k) => [p, k]));
@@ -44,7 +51,7 @@ export class Coagulation {
     });
     this.tree = new VesselTree(this.parts.map((p, k) => ({
       kind: p.kind, group: p.group, system: INNER.test(p.group), rank: p.large ? 0 : FIRM.test(p.name) ? 1 : 2,
-      root: ROOT.test(p.name), firm: FIRM.test(p.name), circle: CIRCLE.test(p.name), either: EITHER.test(p.name),
+      root: p.kind === 'nerve' ? p.large && BRAINSTEM : ROOT.test(p.name), firm: FIRM.test(p.name), circle: CIRCLE.test(p.name), either: EITHER.test(p.name), toSinus: TO_SINUS.test(p.name),
       sinus: p.group === 'Dural venous sinuses', feeds: p.group === 'Cortical veins' || p.group === 'Deep cerebral veins',
       pos: this.whole[k].position.array, idx: this.whole[k].index.array, thick: (i) => this.thick(k, i),
     })));
@@ -91,12 +98,28 @@ export class Coagulation {
     return { mark, ids, width: tree.widthAt(id), along: tree.nodes[id].along, parts };
   }
 
+  /** How wide a vessel is at a vertex of it, mm. */
+  widthAt(part, vertex) {
+    const tree = this.ready();
+    return tree.widthAt(tree.sliceAt(this.index.get(part), vertex));
+  }
+
   /** Whether what is at a vertex of a part's whole mesh is gone. */
   lost(part, vertex) {
     if (!this.tree) return false;
     const v = this.tree.vessels[this.index.get(part)];
     return !!this.tree.gone[this.tree.node[v.at[vertex]]];
   }
+
+  /** The slices of those parts that `pick` picks, nearest the root first: [{ id, part, vertex, c: its middle }]. */
+  outer(pick) {
+    const tree = this.ready();
+    return tree.nodes.filter((s) => pick(this.parts[s.vessel])).sort((a, b) => a.d - b.d).map((s) => {
+      const v = tree.vessels[s.vessel];
+      return { id: s.id, part: this.parts[s.vessel], vertex: v.vert[s.points[0] - v.first], c: s.c };
+    });
+  }
+  goneAt(s) { return !!this.tree.gone[s.id]; }
 
   /** Where each slice of a vessel of the dura rests on it: [{ id, at }], the slices nearest the root first. */
   onDura(nearest) {

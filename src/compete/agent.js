@@ -63,6 +63,7 @@ function brief(e) {
   if (e.freed) out.came_free_mm3 = e.freed;
   if (e.torn) out.dura_opened_mm2 = e.torn;
   if (e.divided) out.divided_with_dura = e.divided;
+  if (e.severed) out.cut_through = e.severed;
   if (e.blocked) out.stopped_by_thick_bone = true;
   out.touched = e.contacts.map((c) => ({ name: c.name, kind: c.kind, depth_mm: c.depth, displayed: c.shown }));
   if (e.coagulated) out.coagulated = e.coagulated.map((c) => ({ name: c.name, kind: c.kind, width_mm: c.width, displayed: c.shown }));

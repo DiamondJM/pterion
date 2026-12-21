@@ -25,11 +25,12 @@ const TAPER = 0.75;   // an end this much narrower than the other is the distal 
 export class VesselTree {
   /**
    * `vessels`: [{ kind, group, system, rank, root, firm, pos, idx, thick }]. `rank`: 0 for the trunks, more
-   * for lesser vessels. `root`: its lowest end is where the tree starts. `thick(i)`: how wide the tube is at
+   * for lesser vessels. `root`: its lowest end is where the tree starts, or if this is a point, its end nearest that. `thick(i)`: how wide the tube is at
    * vertex i, mm. `firm`: a vessel that joins others at both ends in life (the circle of Willis, the dural sinuses,
    * the anastomotic veins), so what hangs beyond a coagulated point may still be fed from its other side.
    * `circle`: one of the circle of Willis, where the rest of the vessel itself may be. `either`: flows either
    * way, so that nothing is distal to a point on it.
+   * `toSinus`: drains into its sinus and no other way, so it is not joined to a vein that flows either way.
    * `sinus`, `feeds`: a dural venous sinus, and a vein of the brain, which drains into one.
    */
   constructor(vessels) {
@@ -167,7 +168,8 @@ export class VesselTree {
     }
   }
   link({ a, b, gap }) {
-    const { joins, vessels, of } = this;
+    const { joins, vessels, of } = this, one = vessels[of[a]], two = vessels[of[b]];
+    if ((one.toSinus && two.either) || (two.toSinus && one.either)) return;
     for (const [p, q] of [[a, b], [b, a]]) {
       const u = vessels[of[p]], v = vessels[of[q]];
       const cost = 0.01 + gap * JOIN_COST + (gap > JOIN ? WIDE_COST : 0) + RANK_COST * Math.max(0, u.rank - v.rank) + (u.feeds && v.sinus ? UP_COST : 0)
@@ -185,7 +187,8 @@ export class VesselTree {
     for (const v of vessels) {
       if (!v.root) continue;
       let low = v.first;
-      for (let i = v.first; i < v.end; i++) if (xyz[3 * i + 1] < xyz[3 * low + 1]) low = i;
+      const far = Array.isArray(v.root) ? (i) => Math.hypot(xyz[3 * i] - v.root[0], xyz[3 * i + 1] - v.root[1], xyz[3 * i + 2] - v.root[2]) : (i) => xyz[3 * i + 1];
+      for (let i = v.first; i < v.end; i++) if (far(i) < far(low)) low = i;
       from.push([low, 0]);
     }
     let r = this.spread(from, { joined: true });
