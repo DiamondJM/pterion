@@ -194,7 +194,7 @@ export async function claim(username) {
   return out.username;
 }
 
-/** Forget the account here and at Clerk. Its existing runs stay on the boards under its last name. */
+/** Delete the account here (along with its runs, replays, and agent keys) and at Clerk. */
 export async function forget() {
   await call('/me', { method: 'DELETE' });
   try { localStorage.removeItem(AGENT_KEY); } catch { /* private window */ }

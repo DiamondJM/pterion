@@ -361,7 +361,7 @@ async function revokeKey(k, here) {
 
 async function forget() {
   const name = account.me.username || 'your account';
-  if (!confirm(`Delete ${name}? This cannot be undone. Your existing runs stay on the leaderboards under that name, and anyone may then claim it.`)) return;
+  if (!confirm(`Delete ${name}? This cannot be undone. Your profile, agent keys, and all of your runs and replays will be permanently removed from the leaderboards.`)) return;
   try {
     await account.forget();
     location.hash = '#compete';

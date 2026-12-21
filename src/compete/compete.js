@@ -228,9 +228,7 @@ async function board() {
     s.innerHTML = '<svg viewBox="0 0 16 16"><rect x="3" y="4.5" width="10" height="8" rx="2"/><path d="M8 2v2.5M6 8.5h.01M10 8.5h.01M6.2 10.5h3.6"/></svg>';
     return s;
   };
-  const userLink = (r) => (r.profile === 0
-    ? r.username
-    : Object.assign(el('a', 'who-link', r.username), { href: account.profileHash(r.username) }));
+  const userLink = (r) => Object.assign(el('a', 'who-link', r.username), { href: account.profileHash(r.username) });
   const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';

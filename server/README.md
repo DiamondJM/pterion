@@ -86,10 +86,12 @@ To set them up, in this order:
 6. **Point the site at it.** Put the production publishable key (`pk_live_…`) in `CLERK` in
    `src/config.js`, and publish the site.
 
-Deleting an account from My Account frees its username and deletes the Clerk user; its existing
-runs stay under the last name. Someone who deletes their Clerk user from Clerk's own
-window instead leaves the username held. It can be freed in the D1 console:
-`UPDATE runs SET account = NULL WHERE account = 'user_…';` then `DELETE FROM users WHERE id = 'user_…';`.
+Deleting an account from My Account permanently removes its runs, replays, agent keys, and username
+and deletes the Clerk user. Someone who deletes their Clerk user from Clerk's own window instead
+leaves the database rows behind; they can be scrubbed in the D1 console:
+`DELETE FROM evidence WHERE run IN (SELECT id FROM runs WHERE account = 'user_…');`,
+`DELETE FROM runs WHERE account = 'user_…';`, `DELETE FROM agent_keys WHERE account = 'user_…';`,
+`DELETE FROM users WHERE id = 'user_…';`.
 
 ## Scores are taken on trust
 

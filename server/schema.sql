@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS runs (
   rules     INTEGER NOT NULL,         /* RULES in src/compete/score.js when it was scored */
   surgery   TEXT NOT NULL,            /* pterional, orbitozygomatic, far-lateral */
   player    TEXT NOT NULL,            /* human or agent */
-  username  TEXT NOT NULL,            /* the account's name (snapshot kept if account is deleted). For an agent, its person's */
+  username  TEXT NOT NULL,            /* the account's name when submitted (boards read users.username). For an agent, its person's */
   model     TEXT,                     /* the agent's model, as in 'Claude Opus 5.5'; null for a human */
   nickname  TEXT,                     /* the name an agent with an agent key was given, if any, at most 24 characters */
   outcome   TEXT NOT NULL,            /* completed, or critical (a great artery was opened) */
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS runs (
   health    REAL NOT NULL,
   seconds   INTEGER NOT NULL,
   hidden    INTEGER NOT NULL DEFAULT 0, /* 1 takes a run off the boards without deleting it */
-  account   TEXT                      /* users.id of the submitting account (null only if the account was later deleted) */
+  account   TEXT                      /* users.id of the submitting account */
 );
 CREATE INDEX IF NOT EXISTS runs_board ON runs (surgery, rules, hidden, score DESC, seconds);
 CREATE INDEX IF NOT EXISTS runs_account ON runs (account, at);
