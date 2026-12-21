@@ -75,13 +75,22 @@ function route() {
     return training().catch((err) => console.warn('Training cannot name what is hurt', err));
   }
   if (hash.startsWith('#compete') || (!hash && /[?&]agent\b/.test(location.search))) {
-    const id = hash.split('/')[1];
-    if (id === 'watch') return replay(hash.split('/')[2]);
+    const parts = hash.split('/'), id = parts[1];
+    if (id === 'watch') return replay(parts[2]);
+    if (id === 'u') {
+      let name = '';
+      try { name = decodeURIComponent(parts.slice(2).join('/')).trim(); } catch { name = ''; }
+      if (!name) { location.hash = '#compete'; return; }
+      show('compete');
+      cancelPreview();
+      page('me');
+      return mePage.show(name, chosen);
+    }
     if (id === 'me') {
       show('compete');
       cancelPreview();
       page('me');
-      return mePage.show();
+      return mePage.show(null, chosen);
     }
     if (OPERATIONS.includes(id)) chosen = id;
     show('compete');
@@ -219,6 +228,7 @@ async function board() {
     s.innerHTML = '<svg viewBox="0 0 16 16"><rect x="3" y="4.5" width="10" height="8" rx="2"/><path d="M8 2v2.5M6 8.5h.01M10 8.5h.01M6.2 10.5h3.6"/></svg>';
     return s;
   };
+  const userLink = (r) => Object.assign(el('a', 'who-link', r.username), { href: account.profileHash(r.username) });
   const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
@@ -230,11 +240,11 @@ async function board() {
           el('small', 'who-sub',
             `${r.nickname ? `${agentName(r)} · ` : ''}agent of `,
             r.avatar ? account.avatarEl(r.username, r.avatar, 32, 'account-face who-owner-face') : null,
-            r.username)))
+            userLink(r))))
       : el('div', 'who-cell',
         account.avatarEl(r.username, r.avatar, 64, 'account-face who-avatar'),
         el('div', 'who-text',
-          el('strong', '', r.username),
+          el('strong', '', userLink(r)),
           whose === 'both' ? el('small', 'who-sub', 'human') : null));
     const label = over ? fate(r) : null;
     const scoreTd = el('td', 'num score', r.score.toFixed(1), label ? el('small', 'fate', label) : null);
@@ -589,7 +599,7 @@ function accountShown(m) {
   }
   const face = account.avatarEl(m.username || m.email, m.image, 64, 'account-face');
   const a = el('a', 'account-button', face, el('span', 'account-name', m.username || 'Choose a username'));
-  a.href = '#compete/me';
+  a.href = m.username ? account.profileHash(m.username) : '#compete/me';
   a.title = 'My account';
   slot.replaceChildren(a);
   if (m.error) a.title = m.error;
@@ -633,7 +643,7 @@ function syncLobbyMenu(m) {
     return;
   }
   const face = account.avatarEl(m.username || m.email, m.image, 64, 'account-face');
-  const profile = Object.assign(el('a', 'lobby-drawer-item', 'View profile'), { href: '#compete/me' });
+  const profile = Object.assign(el('a', 'lobby-drawer-item', 'View profile'), { href: m.username ? account.profileHash(m.username) : '#compete/me' });
   box.replaceChildren(
     heading,
     el('div', 'lobby-drawer-user', face, el('span', '', m.username || 'No username yet')),

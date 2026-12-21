@@ -2,6 +2,7 @@
 //
 //   GET    /runs?surgery=pterional&player=both&rules=2   { runs: [...] }, best first, at most 100
 //   GET    /runs/<id>                                    { run, evidence }: one run with its recording
+//   GET    /users?username=…                             { user: { username, avatar, since }, runs }: public profile
 //   POST   /runs                                         one run, as src/compete/store.js sends it (requires auth)
 //
 // Accounts. Signing in is Clerk's (src/compete/account.js); the browser sends Clerk's session
@@ -10,7 +11,7 @@
 //
 //   GET    /me                                           { username, avatar, keys, since }; username is null until chosen
 //   PUT    /me          { username?, avatar? }           choose/change username and/or sync Clerk profile photo
-//   DELETE /me                                           forget the account; its runs stay under its last name
+//   DELETE /me                                           delete the account, its agent keys, and all of its runs and replays
 //   GET    /me/runs                                      { runs }: every run of the account and its agents
 //   GET    /me/keys                                      { keys: [{ id, label, at, used }] }: the account's agent keys
 //   POST   /me/keys     { label }                        { key, id }: a new agent key, for one browser
@@ -39,10 +40,10 @@ const PER_HOUR = 30;              // runs from one address
 const MAX_BODY = 1_900_000;       // bytes; D1 takes at most 2 MB in a row
 const MAX_KEYS = 20;              // agent keys an account may hold at once
 
-// A run as the boards show it: under the account's present name and avatar when it has one.
-const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, COALESCE(u.username, r.username) AS username,
-  u.avatar, r.model, r.nickname, r.outcome, r.score, r.health, r.seconds`;
-const JOINED = 'runs r LEFT JOIN users u ON u.id = r.account';
+// A run as the boards show it: always joined to its active account's current username and avatar.
+const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, u.username, u.avatar,
+  r.model, r.nickname, r.outcome, r.score, r.health, r.seconds`;
+const JOINED = 'runs r JOIN users u ON u.id = r.account';
 
 const reply = (value, status, headers) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 class Refusal extends Error {
@@ -253,13 +254,10 @@ async function me(request, env) {
     if (name.length < 2) throw new Refusal('a username needs at least 2 characters');
     const other = await holder(name, env);
     if (other && other !== id) throw new Refusal(`${name} is taken by another account`, 409);
-    // The runs take the new name too, so that they keep it if the account is deleted.
     const since = user ? user.at : new Date().toISOString();
     if (user) {
-      await env.DB.batch([
-        env.DB.prepare('UPDATE users SET username = ?2, handle = ?3, avatar = ?4 WHERE id = ?1').bind(id, name, handle(name), avatar),
-        env.DB.prepare('UPDATE runs SET username = ?2 WHERE account = ?1').bind(id, name),
-      ]);
+      await env.DB.prepare('UPDATE users SET username = ?2, handle = ?3, avatar = ?4 WHERE id = ?1')
+        .bind(id, name, handle(name), avatar).run();
     } else {
       await env.DB.prepare('INSERT INTO users (id, username, handle, avatar, at) VALUES (?1, ?2, ?3, ?4, ?5)')
         .bind(id, name, handle(name), avatar, since).run();
@@ -268,7 +266,8 @@ async function me(request, env) {
   }
   if (request.method === 'DELETE') {
     await env.DB.batch([
-      env.DB.prepare('UPDATE runs SET account = NULL WHERE account = ?1').bind(id),
+      env.DB.prepare('DELETE FROM evidence WHERE run IN (SELECT id FROM runs WHERE account = ?1)').bind(id),
+      env.DB.prepare('DELETE FROM runs WHERE account = ?1').bind(id),
       env.DB.prepare('DELETE FROM agent_keys WHERE account = ?1').bind(id),
       env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(id),
     ]);
@@ -311,10 +310,24 @@ async function keys(request, env, url) {
   return { deleted: true };
 }
 
+async function userProfile(url, env) {
+  const name = line(url.searchParams.get('username') || '', 'username', 32);
+  const { results: found } = await env.DB.prepare(
+    'SELECT id, username, avatar, at FROM users WHERE handle = ?1',
+  ).bind(handle(name)).all();
+  if (!found.length) throw new Refusal('no such account', 404);
+  const u = found[0];
+  const { results: runs } = await env.DB.prepare(
+    `SELECT ${COLUMNS} FROM ${JOINED} WHERE r.account = ?1 AND r.hidden = 0 ORDER BY r.at DESC LIMIT 2000`,
+  ).bind(u.id).all();
+  return { user: { username: u.username, avatar: u.avatar || null, since: u.at }, runs };
+}
+
 // ---------------------------------------------------------------- the door
 
 const ROUTES = {
   '/runs': { GET: (rq, env, url) => list(url, env), POST: (rq, env) => add(rq, env) },
+  '/users': { GET: (rq, env, url) => userProfile(url, env) },
   '/me': { GET: me, PUT: me, DELETE: me },
   '/me/runs': { GET: mine },
   '/me/keys': { GET: keys, POST: keys, DELETE: keys },

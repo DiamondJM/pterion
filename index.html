@@ -211,15 +211,17 @@
       <div class="me-id">
         <button class="me-avatar" id="me-avatar" type="button" title="Change profile picture" aria-label="Change profile picture" hidden></button>
         <div>
-          <p class="eyebrow">MY ACCOUNT</p>
+          <p class="eyebrow" id="me-eyebrow">MY ACCOUNT</p>
           <h1 id="me-name"></h1>
           <p class="lobby-deck" id="me-about"></p>
         </div>
       </div>
       <div class="me-actions">
-        <button class="btn" type="button" id="me-rename">Change username</button>
-        <button class="btn" type="button" id="me-manage">Profile &amp; sign-in</button>
-        <button class="btn" type="button" id="me-signout">Sign out</button>
+        <a class="btn" id="me-back" href="#compete">&larr; Leaderboard</a>
+        <button class="btn" type="button" id="me-copy-link" hidden>Copy profile link</button>
+        <button class="btn me-own-only" type="button" id="me-rename">Change username</button>
+        <button class="btn me-own-only" type="button" id="me-manage">Profile &amp; sign-in</button>
+        <button class="btn me-own-only" type="button" id="me-signout">Sign out</button>
       </div>
     </div>
 
@@ -263,7 +265,7 @@
 
     <details class="fine me-danger">
       <summary>Delete account</summary>
-      <p>Deleting your account frees your username and signs you out of Clerk for good. Your existing runs stay on the leaderboards under that name, and anyone may then claim it.</p>
+      <p>Deleting your account permanently removes your profile, agent keys, and all of your runs and replays from the leaderboards, frees your username, and deletes your Clerk account.</p>
       <button class="btn danger" type="button" id="me-forget">Delete my account</button>
     </details>
   </div>
@@ -385,10 +387,6 @@
         <span class="topbar-label">Section</span>
         <kbd>C</kbd>
       </label>
-
-      <a id="topbar-compete" class="topbar-link" href="#compete" title="Open timed Compete mode">
-        <span>Compete</span><span aria-hidden="true">&#8599;</span>
-      </a>
 
       <div id="theme-switch" class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">

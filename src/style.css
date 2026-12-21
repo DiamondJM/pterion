@@ -218,17 +218,16 @@ kbd {
 .icon-btn.stage-icon { background: var(--stage-btn-bg); border-color: var(--stage-btn-border); color: var(--stage-muted); }
 .icon-btn.stage-icon:hover { background: var(--stage-btn-hover); color: var(--stage-ink); }
 
-.topbar-toggle, .topbar-link, .topbar-mod-check {
+.topbar-toggle, .topbar-mod-check {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px;
   border-radius: var(--radius); border: 1px solid var(--control-border); background: var(--control-bg);
   color: var(--ink-secondary); font: 500 11px/1 var(--mono); text-decoration: none;
   cursor: pointer; user-select: none; white-space: nowrap;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.topbar-toggle:hover, .topbar-link:hover, .topbar-mod-check:hover {
+.topbar-toggle:hover, .topbar-mod-check:hover {
   background: var(--control-hover); color: var(--ink); border-color: var(--muted);
 }
-.topbar-link { gap: 4px; padding: 0 10px; }
 .topbar-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 .topbar-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .topbar-toggle:has(input:checked) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
@@ -721,7 +720,7 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
 }
 
 @media (max-width: 1040px) {
-  .topbar-toggle .topbar-label, .topbar-link, .theme-option span { display: none; }
+  .topbar-toggle .topbar-label, .theme-option span { display: none; }
   .app-topbar .topbar-toggle { width: 30px; height: 30px; padding: 0; justify-content: center; }
   .app-topbar .theme-switch { padding: 0; border: 0; background: transparent; height: 30px; }
   .app-topbar .theme-option[aria-pressed='true'] { display: none; }

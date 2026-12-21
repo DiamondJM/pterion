@@ -65,6 +65,12 @@ function go(to) {
 }
 
 const AVATAR_HOSTS = new Set(['img.clerk.com', 'images.clerk.dev']);
+const normHandle = (s) => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/** Case- and accent-insensitive username equality, matching server/worker.js handle(). */
+export const sameHandle = (a, b) => !!a && !!b && normHandle(a) === normHandle(b);
+/** Shareable hash & full URL for a surgeon's profile. */
+export const profileHash = (username) => `#compete/u/${encodeURIComponent(username)}`;
+export const profileUrl = (username) => `${location.href.split('#')[0]}${profileHash(username)}`;
 /** Normalize a Clerk image URL to origin + pathname, or null if not hosted by Clerk. */
 export function normalizeAvatar(url) {
   if (!url || typeof url !== 'string') return null;
@@ -188,7 +194,7 @@ export async function claim(username) {
   return out.username;
 }
 
-/** Forget the account here and at Clerk. Its existing runs stay on the boards under its last name. */
+/** Delete the account here (along with its runs, replays, and agent keys) and at Clerk. */
 export async function forget() {
   await call('/me', { method: 'DELETE' });
   try { localStorage.removeItem(AGENT_KEY); } catch { /* private window */ }
@@ -273,4 +279,17 @@ export async function keyOwner(key) {
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(out.error || `the score service answered ${res.status}`);
   return out.username;
+}
+
+/** Public profile and runs of any surgeon by username (no sign-in required). */
+export async function profile(username) {
+  if (!SCORES) throw new Error('the score service is not configured');
+  const res = await fetch(`${SCORES}/users?${new URLSearchParams({ username })}`);
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(out.error || `the score service answered ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return { user: out.user, runs: (out.runs || []).map((r) => ({ ...r, film: true })) };
 }
