@@ -410,6 +410,8 @@ in `src/config.js`, each browser keeps its own.
     tools/build_diaphragm.py  roofs the sella with the diaphragma sellae
     tools/build_sinuses.py  hollows the air sinuses (tools/sinuses.obj, fitted from CT scans) out of the skull
     tools/build_caudate.py  splits each caudate nucleus into head and body, and tail
+    tools/build_under.py  brings the brain and its vessels back under the dura at the sphenoid ridge and
+                         above the petrous bone, where they came through it
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
@@ -433,9 +435,10 @@ some minutes. Run it in this order:
     python3 tools/build_diaphragm.py data
     python3 tools/build_sinuses.py data
     python3 tools/build_caudate.py data
+    python3 tools/build_under.py data
     python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py` and `build_caudate.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py` and `build_under.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
 worked out again at the end, from the finished brain.
 

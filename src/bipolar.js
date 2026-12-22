@@ -29,6 +29,8 @@ const INNER = /Circle of Willis|Internal carotid|cerebral|Vertebrobasilar|Ophtha
 // The arteries at the base of the brain: they never go with a piece of brain that comes away (goWith).
 const AT_BASE = /internal carotid|basilar artery|vertebral artery|communicating artery|\((A1|M1|P1|P2)\)/i;
 const ON_DURA = /mening|superior tympanic artery|clivus branch|tentorial|sphenoparietal sinus/i;
+// The arteries of the brain itself, which are never fed by one that runs in the dura, however near it lies.
+const CEREBRAL = /^(Anterior|Middle|Posterior) cerebral artery$/;
 const RESTS = 3;      // mm from the middle of a vessel to the dura it rests on, at most
 const REACH = 14;     // mm: the widest a tube is taken to be
 const NOTHING = { at: [0, 0, 0], hit: -1, nearest: () => Infinity, anyHit: () => false, crossings: () => [], inBox() {} };
@@ -56,6 +58,7 @@ export class Coagulation {
       kind: p.kind, group: p.group, system: INNER.test(p.group), rank: p.large && !p.zone ? 0 : FIRM.test(p.name) ? 1 : 2,
       root: p.kind === 'nerve' ? p.large && !p.zone && BRAINSTEM : ROOT.test(p.name), firm: FIRM.test(p.name), circle: CIRCLE.test(p.name), either: EITHER.test(p.name), toSinus: TO_SINUS.test(p.name),
       sinus: p.group === 'Dural venous sinuses', feeds: p.group === 'Cortical veins' || p.group === 'Deep cerebral veins',
+      layer: p.kind !== 'artery' ? null : ON_DURA.test(p.name) ? 'dura' : CEREBRAL.test(p.group) ? 'brain' : null,
       pos: this.whole[k].position.array, idx: this.whole[k].index.array, thick: (i) => this.thick(k, i),
     })));
     return this.tree;

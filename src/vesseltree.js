@@ -31,6 +31,7 @@ export class VesselTree {
    * `circle`: one of the circle of Willis, where the rest of the vessel itself may be. `either`: flows either
    * way, so that nothing is distal to a point on it.
    * `toSinus`: drains into its sinus and no other way, so it is not joined to a vein that flows either way.
+   * `layer`: what it lies in, where that keeps it apart from vessels of another layer: no join between the two.
    * `sinus`, `feeds`: a dural venous sinus, and a vein of the brain, which drains into one.
    */
   constructor(vessels) {
@@ -170,6 +171,7 @@ export class VesselTree {
   link({ a, b, gap }) {
     const { joins, vessels, of } = this, one = vessels[of[a]], two = vessels[of[b]];
     if ((one.toSinus && two.either) || (two.toSinus && one.either)) return;
+    if (one.layer && two.layer && one.layer !== two.layer) return;
     for (const [p, q] of [[a, b], [b, a]]) {
       const u = vessels[of[p]], v = vessels[of[q]];
       const cost = 0.01 + gap * JOIN_COST + (gap > JOIN ? WIDE_COST : 0) + RANK_COST * Math.max(0, u.rank - v.rank) + (u.feeds && v.sinus ? UP_COST : 0)
