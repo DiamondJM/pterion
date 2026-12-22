@@ -36,6 +36,7 @@ does to a site after its graphics have crashed there, the page says so and shows
 | Action | How |
 | --- | --- |
 | Rotate / pan / zoom | Drag / Space-drag or right-drag / scroll or pinch |
+| On a touch screen, with two fingers | Slide to pan, pinch to zoom, twist to spin the view in-plane; all at once |
 | Select a structure | Click it, or click its name in the list; click again to deselect |
 | Remove the selection | Remove button, Delete or H |
 | Bring it back | Undo remove (Z), its checkbox in the list, or Restore all |

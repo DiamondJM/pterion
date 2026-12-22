@@ -1876,18 +1876,38 @@ function panBy(dx, dy) {
   burrRing.setAttribute('visibility', 'hidden');
   requestRender();
 }
-// Unified multi-touch pinch-zoom + two-finger pan on the 3D stage.
-// Works cleanly in every mode (including Cross-Section Plane/Pan/Orbit) and prevents
-// single-finger drag handlers from alternating between two touch pointers.
+// Two fingers on the 3D stage move the view as a map is moved: sliding them pans, pinching
+// zooms, and twisting them rolls the head about the line of sight, all at once and all about the
+// point between the fingers, so what is under them stays under them. A twist counts once the
+// fingers have turned TWIST_START together, so that a pinch does not tilt the head; from then on
+// it follows them. Works cleanly in every mode (including Cross-Section Plane/Pan/Orbit) and
+// prevents single-finger drag handlers from alternating between two touch pointers.
 const activeTouches = new Map(); // pointerId -> { x, y }
 let pinchDrag = null, touchHold = false, clearingTouch = false;
+const TWIST_START = THREE.MathUtils.degToRad(6);
 function touchPair() {
   const it = activeTouches.values();
   const a = it.next().value, b = it.next().value;
   return {
     mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2,
     dist: Math.hypot(b.x - a.x, b.y - a.y),
+    angle: Math.atan2(b.y - a.y, b.x - a.x),
+    twist: 0, twisting: false,
   };
+}
+/** Roll the view by `d` (radians, clockwise on screen) about a point of the screen. */
+function twistBy(d, clientX, clientY) {
+  noteInteractiveMove();
+  const r = canvas.getBoundingClientRect();
+  const c = vP.copy(controls.target).project(camera); // the roll turns the picture about here
+  const cx = r.left + (c.x + 1) / 2 * r.width, cy = r.top + (1 - c.y) / 2 * r.height;
+  const forward = vP.copy(controls.target).sub(camera.position).normalize();
+  camera.up.applyAxisAngle(forward, -d).normalize();
+  camera.lookAt(controls.target);
+  camera.updateMatrixWorld();
+  // Pan back what the roll carried away from under the fingers.
+  const ox = clientX - cx, oy = clientY - cy, cos = Math.cos(d), sin = Math.sin(d);
+  panBy(ox - (cos * ox - sin * oy), oy - (sin * ox + cos * oy));
 }
 function zoomBy(factor, clientX = null, clientY = null) {
   noteInteractiveMove();
@@ -1915,7 +1935,7 @@ stage.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch' || e.target !== canvas) return;
   activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (activeTouches.size < 2) return;
-  // Two or more fingers on the canvas: hand off to smooth pinch-zoom + pan unless actively cutting.
+  // Two or more fingers on the canvas: hand off to pan, pinch-zoom and twist unless actively cutting.
   pointer.down = false;
   if (toolDrag) return;
   if (panDrag) onPanEnd({ pointerId: panDrag.id });
@@ -1944,7 +1964,20 @@ window.addEventListener('pointermove', (e) => {
   if (!pinchDrag || activeTouches.size < 2) return;
   const cur = touchPair();
   panBy(cur.mx - pinchDrag.mx, cur.my - pinchDrag.my);
-  if (pinchDrag.dist > 8 && cur.dist > 8) zoomBy(clamp(pinchDrag.dist / cur.dist, 0.7, 1.4), cur.mx, cur.my);
+  if (pinchDrag.dist > 8 && cur.dist > 8) {
+    let d = cur.angle - pinchDrag.angle;
+    if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
+    cur.twisting = pinchDrag.twisting;
+    if (!cur.twisting) {
+      cur.twist = pinchDrag.twist + d;
+      if (Math.abs(cur.twist) >= TWIST_START) { cur.twisting = true; d = cur.twist - Math.sign(cur.twist) * TWIST_START; } else d = 0;
+    }
+    if (d) twistBy(d, cur.mx, cur.my);
+    zoomBy(clamp(pinchDrag.dist / cur.dist, 0.7, 1.4), cur.mx, cur.my);
+  } else {
+    cur.twist = pinchDrag.twist;
+    cur.twisting = pinchDrag.twisting;
+  }
   pinchDrag = cur;
 });
 function onTouchClear(e) {
