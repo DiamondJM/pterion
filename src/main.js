@@ -3,7 +3,7 @@ import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { VOXEL, LOW_POWER, emptyVolume, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole, injectPia } from './carve.js';
-import { MeshBVH } from './bvh.js';
+import { MeshBVH, fullIndex } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
 import { log } from './log.js';
@@ -30,7 +30,7 @@ const lastLoss = () => { try { return JSON.parse(localStorage.getItem(GPU_LOST))
 const lossLine = (l) => l && `${new Date(l.at).toLocaleString()}: lost ${l.t} s after loading, while ${l.doing}; `
   + `${l.tris} triangles${l.calls ? ` in ${l.calls} draws` : ''} a frame at ${l.dpr}x${l.aa === false ? ', no antialiasing' : ''}`
   + `${l.ago !== undefined ? `, last frame ${l.ago} ms before` : ''}${l.live ? `; cut volumes on the GPU: ${l.live}` : ''}`
-  + `${l.safer ? '; lighter mode' : ''}; ${l.gpu}.`;
+  + `${l.safer ? '; lighter mode' : ''}${l.lite ? '; lighter meshes' : ''}; ${l.gpu}.`;
 // A phone whose graphics were lost here in the last three days starts lighter: one pixel to the CSS
 // pixel and no antialiasing (?quality=high goes back to the usual). Otherwise a phone draws at no more
 // than 1.5 device pixels to the CSS pixel: at 2 or 3 the buffers alone take tens of megabytes of a
@@ -101,7 +101,7 @@ canvas.addEventListener('webglcontextlost', (e) => {
   const loss = {
     at: Date.now(), t: Math.round((now - loadedAt) / 1000), gpu: GPU, dpr: renderer.getPixelRatio(),
     tris: renderer.info.render.triangles.toLocaleString('en'), calls: renderer.info.render.calls, frames: framesDrawn,
-    ago: Math.round(now - drawnAt), aa: !SAFER, safer: SAFER,
+    ago: Math.round(now - drawnAt), aa: !SAFER, safer: SAFER, lite: liteDrawn,
     live: [['bone', carve], ['dura', torn], ['brain', resect], ['pia', pial]].filter(([, v]) => v?.live).map(([k]) => k).join(', ') || 'none',
     doing: hidden ? 'in the background'
       : `${now - turnedAt < 1500 ? 'turning the head' : 'still'} (${loaded ? `tool ${state.tool}${carve?.active ? ', bone cut' : ''}${torn?.active ? ', dura open' : ''}` : 'still loading'})`,
@@ -413,7 +413,7 @@ brainDepthMat.onBeforeCompile = (shader) => injectResect(shader);
 function computeCavity(geometry) {
   const pos = geometry.attributes.position.array;
   const nor = geometry.attributes.normal.array;
-  const idx = geometry.index.array;
+  const idx = fullIndex(geometry).array;
   const n = pos.length / 3;
   const weld = new Uint32Array(n);
   const seen = new Map();
@@ -775,7 +775,7 @@ async function fetchBuffer(url, size, onProgress) {
 }
 
 const partById = new Map();
-function addPart(meta, id, name, positions, indices, tint = null) {
+function addPart(meta, id, name, positions, indices, tint = null, lite = null) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
@@ -791,6 +791,11 @@ function addPart(meta, id, name, positions, indices, tint = null) {
     : meta.kind;
   const capKey = capKeyOf[matKey];
   if (matKey === 'bone') computeCavity(geometry);
+  // Drawn from the lighter index; the whole one stays for the tools (fullIndex). The normals are the whole mesh's.
+  if (lite) {
+    geometry.userData.fullIndex = geometry.index;
+    geometry.setIndex(new THREE.BufferAttribute(lite, 1));
+  }
   let skin = null;
   if (tint && (meta.kind === 'pia' || meta.kind === 'brain')) { // which face looks at brain; where the brain has pia on it
     geometry.setAttribute(meta.kind === 'pia' ? 'inner' : 'pia', new THREE.BufferAttribute(tint, 1, true));
@@ -852,7 +857,25 @@ const startsOn = (p) => isDefaultOn(p) && !EXTRA.includes(p.size);
 /** An operation's own additions to what starts on: names, 'group:NAME', or 'zone:NAME' ('zone:orbit', the vessels and nerves of the orbit that do not start on). */
 const asked = (show, p) => show.includes(p.name) || show.includes(`group:${p.group}`) || (!!p.zone && show.includes(`zone:${p.zone}`));
 
+// A phone draws lighter meshes (tools/build_lite.py: 1.0 of 3.5 million triangles, none further
+// than 0.2 mm from the whole surface). Its graphics chip needs memory for every triangle it is sent,
+// and some (Pixel's PowerVR) lose the context at about two million a frame. ?lite=0 or ?lite=1
+// overrides.
+const LITE = /[?&]lite=1\b/.test(location.search) || (LOW_POWER && !/[?&]lite=0\b/.test(location.search));
+let liteDrawn = false;
+async function loadLite() {
+  if (!LITE) return null;
+  try {
+    const [meta, res] = await Promise.all([
+      fetch('data/atlas-lite.json', { cache: 'no-cache' }).then((r) => r.json()),
+      fetch('data/atlas-lite.bin', { cache: 'no-cache' }),
+    ]);
+    return res.ok ? { meta, buf: await res.arrayBuffer() } : null;
+  } catch { return null; } // the whole meshes will do
+}
+
 async function load() {
+  const lited = loadLite();
   const meta = await (await fetch('data/atlas.json', { cache: 'no-cache' })).json();
   const size = Math.max(...meta.parts.map((m) => Math.max(m.vOff + m.vCount * 12, m.iOff + m.iCount * 2, (m.tint || 0) + (m.tint ? m.vCount : 0))));
   const buf = await fetchBuffer('data/atlas.bin', size, (p) => {
@@ -864,10 +887,16 @@ async function load() {
   if (buf.byteLength < size) throw new Error(`data/atlas.bin is incomplete: ${buf.byteLength} of ${size} bytes`);
   groups = meta.groups;
   defaultOff = new Set(meta.defaultOff);
+  const lite = await lited;
+  // Only if made from this very atlas: a lighter index into other vertices would be nonsense.
+  const liteOf = lite && lite.meta.atlasBytes === buf.byteLength ? new Map(lite.meta.parts.map((l) => [l.id, l])) : null;
+  liteDrawn = !!liteOf;
   for (const m of meta.parts) {
     const pos = new Float32Array(buf, m.vOff, m.vCount * 3);
     const idx = new Uint16Array(buf, m.iOff, m.iCount);
-    addPart(m, m.id, m.name, pos, idx, m.tint === undefined ? null : new Uint8Array(buf, m.tint, m.vCount));
+    const l = liteOf && liteOf.get(m.id);
+    const lidx = l && l.vCount === m.vCount && l.count ? new Uint16Array(lite.buf, l.off, l.count) : null;
+    addPart(m, m.id, m.name, pos, idx, m.tint === undefined ? null : new Uint8Array(buf, m.tint, m.vCount), lidx);
     if (m.mirrorName) {
       // Mirror across the midsagittal plane; reverse winding so faces still point outward.
       const mpos = new Float32Array(pos);
@@ -876,7 +905,12 @@ async function load() {
       for (let i = 0; i < idx.length; i += 3) {
         midx[i] = idx[i]; midx[i + 1] = idx[i + 2]; midx[i + 2] = idx[i + 1];
       }
-      addPart(m, `${m.id}-L`, m.mirrorName, mpos, midx);
+      let mlite = null;
+      if (lidx) {
+        mlite = new Uint16Array(lidx.length);
+        for (let i = 0; i < lidx.length; i += 3) { mlite[i] = lidx[i]; mlite[i + 1] = lidx[i + 2]; mlite[i + 2] = lidx[i + 1]; }
+      }
+      addPart(m, `${m.id}-L`, m.mirrorName, mpos, midx, null, mlite);
     }
   }
   const skull = new THREE.Box3();
@@ -1305,7 +1339,7 @@ function bandsOf() {
       let reach = BAND_REACH;
       for (const s of sinuses) {
         const bvh = wholeBvh(s), d = bvh.nearest(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], reach);
-        if (d < reach) { reach = d; own[i] = s; vertex[i] = coag.whole ? coag.whole[coag.index.get(s)].index.array[3 * bvh.hit] : s.mesh.geometry.index.array[3 * bvh.hit]; }
+        if (d < reach) { reach = d; own[i] = s; vertex[i] = coag.whole ? coag.whole[coag.index.get(s)].index.array[3 * bvh.hit] : fullIndex(s.mesh.geometry).array[3 * bvh.hit]; }
       }
     }
     return { part, own, vertex, key: '' };
@@ -1341,7 +1375,7 @@ function syncBand() {
 /** The sinus showing in the dura at a triangle of it, or null. */
 function bandAt(part, tri) {
   if (!part.tint) return null;
-  const { own } = bandsOf().find((b) => b.part === part), g = part.mesh.geometry, idx = g.index.array, out = g.attributes.band.array;
+  const { own } = bandsOf().find((b) => b.part === part), g = part.mesh.geometry, idx = fullIndex(g).array, out = g.attributes.band.array;
   let sum = 0, best = null, most = 0;
   for (let c = 0; c < 3; c++) {
     const v = idx[3 * tri + c];
@@ -2157,7 +2191,7 @@ stage.addEventListener('wheel', (e) => {
 /** Where the cut plane crosses a part's surface: pairs of points, one pair per triangle crossed. */
 function cutSegments(part) {
   const pos = part.mesh.geometry.attributes.position.array;
-  const idx = part.mesh.geometry.index.array;
+  const idx = fullIndex(part.mesh.geometry).array;
   const n = clipPlane.normal, c = clipPlane.constant;
   const dist = new Float32Array(pos.length / 3);
   for (let v = 0, i = 0; v < dist.length; v++, i += 3) dist[v] = n.x * pos[i] + n.y * pos[i + 1] + n.z * pos[i + 2] + c;
@@ -2268,7 +2302,7 @@ function boneRayHits() {
 }
 
 function triNormalOf(mesh, triIndex) {
-  const pos = mesh.geometry.attributes.position.array, idx = mesh.geometry.index.array;
+  const pos = mesh.geometry.attributes.position.array, idx = fullIndex(mesh.geometry).array;
   const t3 = triIndex * 3;
   const a = idx[t3] * 3, b = idx[t3 + 1] * 3, c = idx[t3 + 2] * 3;
   const e1x = pos[b] - pos[a], e1y = pos[b + 1] - pos[a + 1], e1z = pos[b + 2] - pos[a + 2];
@@ -2373,7 +2407,7 @@ function crosses(list, tMax) {
     const along = vBar.copy(sph.center).sub(o).dot(d);
     if (along - sph.radius > tMax || along + sph.radius < 0) continue;
     if (vBar.lengthSq() - along * along > sph.radius * sph.radius) continue;
-    if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+    if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, fullIndex(g).array);
     if (p.bvh.anyHit(o.x, o.y, o.z, d.x, d.y, d.z, tMax, accept)) return true;
   }
   return false;
@@ -2862,7 +2896,7 @@ function pushCarveUndo(op, event = null, holes = null, taken = null, knife = nul
 // The pia is a film on the brain: whatever meets it meets the brain, so it is not counted on its own.
 let softParts = null;
 const isSoft = (p) => p.kind !== 'bone' && p.kind !== 'pia';
-const bvhOf = (p) => p.bvh || (p.bvh = new MeshBVH(p.mesh.geometry.attributes.position.array, p.mesh.geometry.index.array));
+const bvhOf = (p) => p.bvh || (p.bvh = new MeshBVH(p.mesh.geometry.attributes.position.array, fullIndex(p.mesh.geometry).array));
 
 // The dura is in the way of what lies under it. Taking the last of the bone off it does it no
 // harm: the ball rides with half its radius sunk in (see burrTarget), so it comes through that
@@ -2906,7 +2940,7 @@ function lidOn(dura, x, y, z) {
 
 /** The burr is in the dura at a point of `p`, found by its bvh: that much of it will give way. */
 function duraStrained(drag, p, c, r) {
-  const { bvh } = p, g = p.mesh.geometry, pos = g.attributes.position.array, idx = g.index.array, t3 = bvh.hit * 3;
+  const { bvh } = p, g = p.mesh.geometry, pos = g.attributes.position.array, idx = fullIndex(g).array, t3 = bvh.hit * 3;
   const at = new THREE.Vector3(...bvh.at);
   const corner = (k) => new THREE.Vector3().fromArray(pos, idx[t3 + k] * 3);
   const a = corner(0), n = corner(1).sub(a).cross(corner(2).sub(a)).normalize();
@@ -2943,7 +2977,7 @@ function duraGives(drag, all = false) {
     const whole = [];
     for (const p of softParts) {
       if (p.kind !== 'dura') continue;
-      const pos = p.mesh.geometry.attributes.position.array, idx = p.mesh.geometry.index.array;
+      const pos = p.mesh.geometry.attributes.position.array, idx = fullIndex(p.mesh.geometry).array;
       bvhOf(p).inBox(q, (t) => {
         const [a, b, c] = [0, 1, 2].map((k) => new THREE.Vector3().fromArray(pos, idx[3 * t + k] * 3));
         const mid = new THREE.Vector3().add(a).add(b).add(c).multiplyScalar(1 / 3);
@@ -3776,7 +3810,7 @@ const piaParts = () => parts.filter((p) => p.kind === 'pia' && p.shown);
 
 /** Whether a ray along (dx, dy, dz) meets this triangle of the pia from within: on a face that looks at brain, from its front. */
 function fromWithin(part, tri, dx, dy, dz) {
-  const g = part.mesh.geometry, inner = g.attributes.inner.array, idx = g.index.array;
+  const g = part.mesh.geometry, inner = g.attributes.inner.array, idx = fullIndex(g).array;
   if (!(inner[idx[3 * tri]] && inner[idx[3 * tri + 1]] && inner[idx[3 * tri + 2]])) return false;
   const n = triNormalOf(part.mesh, tri);
   return n.x * dx + n.y * dy + n.z * dz < 0;
@@ -3794,14 +3828,14 @@ const isGyrus = (p) => !!p && p.matKey === 'grey' && !!p.skin && /lobe/.test(p.g
 /** The part of the brain that a face of the pia, met at q, holds to. Null if there is none. */
 function piaOn(part, tri, q) {
   const g = part.mesh.geometry, n = triNormalOf(part.mesh, tri);
-  const k = g.attributes.inner.array[g.index.array[3 * tri]] ? 0.6 : -0.6 - 0.35; // from its other side, through it
+  const k = g.attributes.inner.array[fullIndex(g).array[3 * tri]] ? 0.6 : -0.6 - 0.35; // from its other side, through it
   return brainPartAt(q.x + k * n.x, q.y + k * n.y, q.z + k * n.z);
 }
 
 /** Whether a point on this triangle of the brain, whose brain has been taken, is still there as pia (injectResect draws it so). */
 function skinAt(part, tri, q) {
   if (!part.skin || state.compete || pial.removedAt(q)) return false;
-  const idx = part.mesh.geometry.index.array, s = part.skin;
+  const idx = fullIndex(part.mesh.geometry).array, s = part.skin;
   return s[idx[3 * tri]] + s[idx[3 * tri + 1]] + s[idx[3 * tri + 2]] > 3 * 191;
 }
 

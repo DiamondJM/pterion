@@ -12,7 +12,7 @@
 // aspirator tore it.
 
 import * as THREE from 'three';
-import { MeshBVH } from './bvh.js';
+import { MeshBVH, fullIndex } from './bvh.js';
 import { VesselTree } from './vesseltree.js';
 
 // Where the tree starts: the arteries at the bottom of the neck, and the veins that leave it there.
@@ -47,7 +47,7 @@ export class Coagulation {
     if (this.tree) return this.tree;
     this.whole = this.parts.map((p) => {
       const g = p.mesh.geometry;
-      return { position: g.attributes.position, normal: g.attributes.normal, index: g.index, bvh: null };
+      return { position: g.attributes.position, normal: g.attributes.normal, index: fullIndex(g), lite: g.userData.fullIndex ? g.index : null, bvh: null };
     });
     // A large one with a zone is a branch all the same (the oculomotor nerve's, in the orbit).
     this.tree = new VesselTree(this.parts.map((p, k) => ({
@@ -74,7 +74,7 @@ export class Coagulation {
 
   /** The vertex of a part's whole mesh nearest a point on it, from the triangle `tri` of the mesh as it is now. */
   vertexAt(part, tri, point) {
-    const g = part.mesh.geometry, idx = g.index.array, pos = g.attributes.position.array;
+    const g = part.mesh.geometry, idx = fullIndex(g).array, pos = g.attributes.position.array;
     const most = this.whole[this.index.get(part)].position.count; // past that are the ends closed over by trim()
     let best = -1, near = Infinity;
     for (let c = 0; c < 3; c++) {
@@ -188,9 +188,11 @@ export class Coagulation {
     if (kept.length === idx.length) {
       g.setAttribute('position', whole.position);
       g.setAttribute('normal', whole.normal);
-      g.setIndex(whole.index);
+      g.setIndex(whole.lite || whole.index);
+      g.userData.fullIndex = whole.lite ? whole.index : null;
       return;
     }
+    g.userData.fullIndex = null; // a cut vessel is drawn from its whole mesh
     if (part.gone) part.bvh = NOTHING;
     // Close the open ends over, drawn out to a blunt tip.
     const p = whole.position.array, tips = [], open = new Map(); // welded point -> [next welded point, vertex, next vertex, the third vertex]

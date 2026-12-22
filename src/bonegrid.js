@@ -1,5 +1,5 @@
 import { VOXEL } from './carve.js';
-import { MeshBVH } from './bvh.js';
+import { MeshBVH, fullIndex } from './bvh.js';
 
 // Which cells of the carve volume are bone, and which bone.
 //
@@ -122,7 +122,7 @@ export class BoneGrid {
           if (z0 < dz0) dz0 = z0; if (z1 > dz1) dz1 = z1;
           for (let h = 0; h < hits.length; h++) {
             const p = hits[h], g = p.mesh.geometry, bb = g.boundingBox;
-            if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+            if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, fullIndex(g).array);
             const py0 = Math.max(y0, Math.floor((bb.min.y - c.min.y) / VOXEL) - 1);
             const py1 = Math.min(y1, Math.ceil((bb.max.y - c.min.y) / VOXEL) + 1);
             const pz0 = Math.max(z0, Math.floor((bb.min.z - c.min.z) / VOXEL) - 1);
@@ -179,7 +179,7 @@ export class BoneGrid {
     for (let b = 0; b < this.bones.length; b++) {
       const p = this.bones[b], g = p.mesh.geometry, bb = g.boundingBox;
       if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
-      if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+      if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, fullIndex(g).array);
       const ts = this.inside(p, ox, cy, cz);
       for (let k = 0; k < ts.length; k += 2) {
         const f0 = (ox + ts[k] - c.min.x) / VOXEL - 0.5, f1 = (ox + ts[k + 1] - c.min.x) / VOXEL - 0.5;
