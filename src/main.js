@@ -1946,9 +1946,15 @@ stage.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch' || e.target !== canvas) return;
   activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (activeTouches.size < 2) return;
-  // Two or more fingers on the canvas: hand off to pan, pinch-zoom and twist unless actively cutting.
+  // Two or more fingers on the canvas: hand off to pan, pinch-zoom and twist, with a tool on as well.
+  // A stroke that had not begun yet (holdTool) never does; one under way ends where it is, and a loop
+  // not yet closed cuts nothing.
   pointer.down = false;
-  if (toolDrag) return;
+  heldTool?.drop();
+  if (toolDrag) {
+    onToolEnd({ type: 'pointercancel', pointerId: toolDrag.id });
+    controls.enabled = false; // it never saw the finger the stroke had
+  }
   if (panDrag) onPanEnd({ pointerId: panDrag.id });
   if (planeDrag) onPlaneDragEnd({ pointerId: planeDrag.id });
   if (rollDrag) onRollEnd({ pointerId: rollDrag.id });
@@ -2440,7 +2446,7 @@ function syncToolUI() {
     ? {
       title: 'Burr',
       text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A vessel it gets into is cut through at once, and everything distal to that goes. A stroke may start on dura or brain and cuts once it reaches what it can cut.',
-      controls: ['Drag on bone to drill', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
+      controls: ['Drag on bone to drill', 'Hold still to deepen', TWO_FINGERS, 'Esc to inspect'],
     }
     : state.tool === 'knife'
       ? {
@@ -2452,24 +2458,24 @@ function syncToolUI() {
         ? {
           title: 'Ultrasonic aspirator',
           text: 'Press and drag on brain where the dura is open to take it away, a little at a time; hold still to go deeper. It does not cut bone or dura. A vessel stops it: coagulate the vessel first to get at the brain behind. It is gentle on vessels, but held on one spot of a vessel for a second it tears it, which counts as harm. It goes straight through the pia from the surface, but from within, where the pia shows red, it stops there, so a gyrus can be emptied and its pia left; held on one spot for half a second, it goes through. Choroid plexus stops it too, and is not taken. Brain cut free all round comes away by itself.',
-          controls: ['Drag on brain to aspirate', 'Hold still to deepen', 'Two-finger drag to rotate', 'Esc to inspect'],
+          controls: ['Drag on brain to aspirate', 'Hold still to deepen', TWO_FINGERS, 'Esc to inspect'],
         }
         : state.tool === 'bipolar'
           ? {
             title: 'Bipolar',
             text: 'Press on an artery or vein to coagulate it, or drag across several. The vessel goes there and everything distal to that point with it, along with any branch left with no other supply or way to drain. Where there is no telling which way is distal, only a short stretch goes. A small vessel hardly matters to safety; a large one matters a great deal.',
-            controls: ['Press on a vessel to coagulate', 'Drag across several', 'Two-finger drag to rotate', 'Esc to inspect'],
+            controls: ['Press on a vessel to coagulate', 'Drag across several', TWO_FINGERS, 'Esc to inspect'],
           }
         : state.advanced
       ? {
         title: 'Advanced craniotome',
         text: 'Start at a burr hole at least 6 by 8 mm, a cut that runs from one, or a natural bone edge and drag: the craniotome cuts a line. A stroke may also start on dura or brain and cuts once it reaches such an edge. It stops at bone more than 1 cm thick along your line of sight, so look at the bone square-on and take thick bone down with the burr. The flap lifts out once it is cut free all the way round.',
-        controls: ['Start at burr hole or edge', '1 cm blade limit', 'Two-finger drag to rotate', 'Esc to inspect'],
+        controls: ['Start at burr hole or edge', '1 cm blade limit', TWO_FINGERS, 'Esc to inspect'],
       }
       : {
         title: 'Craniotome',
         text: 'Drag a loop on exposed bone. The bone inside lifts out when you let go, cut no more than 1 cm deep, and the tool switches off. A loop may start over dura and swing out over bone.',
-        controls: ['Drag loop on exposed bone', 'Max 1 cm depth', 'Two-finger drag to rotate', 'Esc to inspect'],
+        controls: ['Drag loop on exposed bone', 'Max 1 cm depth', TWO_FINGERS, 'Esc to inspect'],
       };
   hint.textContent = guide.text;
   const titleEl = $('#tool-guide-title'), labelEl = $('#tool-guide-label'), ctrlEl = $('#tool-guide-controls');
@@ -2541,8 +2547,48 @@ function showBurrRing(run, radius = state.burrRadius) {
   burrRing.setAttribute('visibility', 'visible');
 }
 
-stage.addEventListener('pointerdown', (e) => {
-  if (state.tool === 'pointer' || state.locked || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey || spaceDown || toolDrag || pinchDrag || touchHold) return;
+// Two fingers never land at the same instant. So on a touch screen a stroke waits until the finger
+// has moved a little, or stayed for a moment: if a second one lands first, the two move the view
+// and nothing is cut.
+const TWO_FINGERS = matchMedia('(pointer: coarse)').matches ? 'Two fingers to move and zoom' : 'Two-finger drag to rotate';
+const HOLD_MS = 130, HOLD_PX = 7;
+let heldTool = null;
+function holdTool(e) {
+  const id = e.pointerId, x = e.clientX, y = e.clientY;
+  let at = [x, y];
+  const drop = () => {
+    clearTimeout(timer);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    heldTool = null;
+    if (!touchHold) controls.enabled = !anim;
+  };
+  const begin = () => {
+    drop();
+    const nothing = () => {};
+    toolDown({ pointerId: id, pointerType: 'touch', clientX: x, clientY: y, target: canvas, button: 0, stopPropagation: nothing, preventDefault: nothing }, true);
+    if (at[0] !== x || at[1] !== y) onToolMove({ pointerId: id, clientX: at[0], clientY: at[1] });
+  };
+  const move = (m) => {
+    if (m.pointerId !== id) return;
+    at = [m.clientX, m.clientY];
+    if (Math.hypot(at[0] - x, at[1] - y) > HOLD_PX) begin();
+  };
+  const up = (u) => {
+    if (u.pointerId !== id) return;
+    if (u.type === 'pointercancel') { drop(); return; }
+    begin(); // a tap is a short stroke
+    onToolEnd(u);
+  };
+  const timer = setTimeout(begin, HOLD_MS);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+  heldTool = { drop };
+}
+function toolDown(e, held = false) {
+  if (state.tool === 'pointer' || state.locked || !carve || e.target !== canvas || e.button !== 0 || anim || e.shiftKey || spaceDown || toolDrag || heldTool || pinchDrag || touchHold) return;
   if (state.section.on && e.altKey) return;          // Alt-drag still turns the cut plane
   if (gizmo.enabled && gizmo.axis !== null) return;  // on a ring
   const soft = state.tool === 'knife' || state.tool === 'aspirator' || state.tool === 'bipolar';
@@ -2554,6 +2600,7 @@ stage.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     e.preventDefault();
     controls.enabled = false;
+    if (e.pointerType === 'touch' && !held) { holdTool(e); return; }
     toolDrag = {
       id: e.pointerId, tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
       began: performance.now(), contacts: new Map(), giving: [], torn: 0, lines: [], closed: [], off: 0, bit: 0, cutting: true,
@@ -2588,6 +2635,7 @@ stage.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   e.preventDefault();
   controls.enabled = false;
+  if (e.pointerType === 'touch' && !held) { holdTool(e); return; }
   toolDrag = {
     id: e.pointerId, tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
     kerf, lifted: false, blocked: false, cutting: false, began: performance.now(), contacts: new Map(), giving: [], torn: 0,
@@ -2623,7 +2671,8 @@ stage.addEventListener('pointerdown', (e) => {
   window.addEventListener('pointermove', onToolMove);
   window.addEventListener('pointerup', onToolEnd);
   window.addEventListener('pointercancel', onToolEnd);
-}, { capture: true });
+}
+stage.addEventListener('pointerdown', (e) => toolDown(e), { capture: true });
 
 /** Say by the cursor why the tool is not cutting, for long enough to be read. */
 function showTip(text, clientX, clientY) {
@@ -2724,6 +2773,7 @@ function finishStroke(drag) {
 
 /** Let go of the tool in the middle of a stroke, as if the button had come up. */
 function endStroke() {
+  heldTool?.drop();
   if (toolDrag) onToolEnd({ type: 'pointerup', pointerId: toolDrag.id });
 }
 
