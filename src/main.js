@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { VOXEL, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole, injectPia } from './carve.js';
+import { VOXEL, LOW_POWER, emptyVolume, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole, injectPia } from './carve.js';
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
@@ -24,7 +24,9 @@ const clamp = THREE.MathUtils.clamp;
 
 // ---------------------------------------------------------------- renderer
 
-const FULL_DPR = Math.min(window.devicePixelRatio || 1, 2);
+// On a phone the canvas is drawn at no more than 1.5 device pixels to the CSS pixel: at 2 or 3 the
+// buffers alone take tens of megabytes of a graphics memory the volumes in carve.js already crowd.
+let FULL_DPR = Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.5 : 2);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
 renderer.setPixelRatio(FULL_DPR);
 renderer.setClearColor(0x000000, 0);
@@ -48,11 +50,44 @@ scene.add(camera);
 
 // Studio lighting fixed to the patient, not the camera, so shading and shadows shift as
 // the head turns. A soft camera-mounted fill keeps whatever faces the viewer readable.
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const makeEnvironment = () => new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = makeEnvironment();
+
+// The browser can take the graphics context away: on a phone when graphics memory runs short, or
+// when the graphics process restarts. three.js asks for it back. When it comes back, everything
+// with a copy on this side (meshes, and the voxel volumes, whose arrays are kept up to date) is
+// sent again by itself; what was only ever drawn on the graphics side is drawn again here. On a
+// phone, or lost a second time, the page then draws at one pixel to the CSS pixel and without
+// shadows, to ask less.
+let contextLosses = 0, restoreWait = 0;
+const gpuNote = $('#gpu-note');
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  contextLosses++;
+  gpuNote.hidden = false;
+  gpuNote.querySelector('span').textContent = 'The graphics were reset. Restoring the view…';
+  clearTimeout(restoreWait);
+  restoreWait = setTimeout(() => {
+    gpuNote.querySelector('span').textContent = 'The graphics stopped. Reload to carry on: your bone cuts are kept.';
+  }, 4000);
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  clearTimeout(restoreWait);
+  gpuNote.hidden = true;
+  if (contextLosses > 1 || LOW_POWER) {
+    FULL_DPR = 1;
+    renderer.shadowMap.enabled = false;
+  }
+  scene.environment = makeEnvironment();
+  fitView();
+  invalidateShadows();
+  hlDirty = true;
+  requestRender();
+});
 const keyLight = new THREE.DirectionalLight(0xfff0dc, 1.9);
 keyLight.position.set(-260, 430, 360); // above, in front, toward the patient's right
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.mapSize.set(LOW_POWER ? 1024 : 2048, LOW_POWER ? 1024 : 2048);
 Object.assign(keyLight.shadow.camera, { left: -240, right: 240, top: 240, bottom: -280, near: 100, far: 1300 });
 keyLight.shadow.bias = -0.0008;
 keyLight.shadow.normalBias = 1.2;
@@ -804,11 +839,14 @@ async function load() {
   for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
   carve = new CarveVolume(skull);
   torn = new CarveVolume(skull, { uniforms: Object.values(tornUniforms), solid: false });
-  resect = new CarveVolume(skull, { uniforms: Object.values(resectUniforms), solid: false });
+  resect = new CarveVolume(skull, {
+    uniforms: Object.values(resectUniforms), solid: false,
+    onLive: () => { brainWallUniforms.uBrainTex.value = brainGrid.texture; },
+  });
   pial = new CarveVolume(skull, { uniforms: Object.values(pialUniforms), solid: false });
   grid = new BoneGrid(carve);
   brainGrid = new BrainGrid(resect, parts.filter((p) => p.kind === 'brain'));
-  brainWallUniforms.uBrainTex.value = brainGrid.texture;
+  brainWallUniforms.uBrainTex.value = resect.live ? brainGrid.texture : emptyVolume(THREE.RGFormat);
   await loadOrbits();
   coag = new Coagulation(parts.filter((p) => p.vessel || p.kind === 'nerve'));
   coag.changed = () => { bandStale = true; requestRender(); };

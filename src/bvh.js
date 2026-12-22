@@ -67,6 +67,13 @@ export class MeshBVH {
       count[node] = 0;
       stack.push(left, start, i, left + 1, i, end);
     }
+    // Room was made for the most nodes a tree can have, about four times what it uses: keep only
+    // those used. Across all the brain, dura and vessels that is some 75 MB less, which a phone needs.
+    if (nodes < cap) {
+      this.box = box.slice(0, nodes * 6);
+      this.first = first.slice(0, nodes);
+      this.count = count.slice(0, nodes);
+    }
   }
 
   /**

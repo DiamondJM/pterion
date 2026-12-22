@@ -7,6 +7,21 @@ import * as THREE from 'three';
 // a staircase. The same array is read on the CPU for picking and for the tools themselves.
 
 export const VOXEL = 0.8; // mm
+
+// Phones and tablets have far less memory, for the page and for its graphics, than a computer, and
+// a graphics chip that gives up on a long shader. There the canvas is drawn at fewer pixels, the
+// shadows are coarser, and the cut walls are looked for in fewer, longer steps. The voxel grid stays
+// the same everywhere: runs in Compete are recorded and scored against it. ?quality=low or
+// ?quality=high overrides the guess.
+const QUALITY = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('quality') : null;
+const NAV = typeof navigator !== 'undefined' ? navigator : {};
+export const LOW_POWER = QUALITY === 'low' || (QUALITY !== 'high' && (
+  /Android|iPhone|iPad|iPod|Mobile/i.test(NAV.userAgent || '')
+  || (NAV.maxTouchPoints > 1 && /Macintosh/.test(NAV.userAgent || '')) // an iPad that says it is a Mac
+  || (NAV.deviceMemory > 0 && NAV.deviceMemory <= 4)));
+/** The most steps a cut-wall shader takes along a ray. */
+const MARCH = LOW_POWER ? 96 : 200;
+const MARCH_BRAIN = LOW_POWER ? 112 : 240;
 // A cell of bone that came away in a piece cut free, rather than drilled (255). It looks the same;
 // tools leave it as it is, and they never write it themselves.
 export const LIFTED = 254;
@@ -74,13 +89,31 @@ if (torn > 0.5) discard;`)
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.05, 0.06), 0.75 * smoothstep(0.02, 0.4, torn));`);
 }
 
+// Until a volume is first written to, the shaders read one empty cell in its place. Each volume
+// takes 14 MB of graphics memory (the brain's walls 28), which a phone cannot spare for tools that
+// have not been used yet: it is sent to the graphics card the first time it holds anything.
+const empties = new Map();
+/** A 3D texture of one cell holding nothing, in this format (RedFormat or RGFormat). */
+export function emptyVolume(format = THREE.RedFormat) {
+  if (!empties.has(format)) {
+    const t = new THREE.Data3DTexture(new Uint8Array(format === THREE.RGFormat ? 2 : 1), 1, 1, 1);
+    t.format = format;
+    t.type = THREE.UnsignedByteType;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+    empties.set(format, t);
+  }
+  return empties.get(format);
+}
+
 export class CarveVolume {
   /**
    * @param {THREE.Box3} box region of the model the tools may work in
    * @param uniforms the shader values this volume feeds: [texture, min, inverse size, on]
    * @param solid whether it also holds how much of each cell is bone (see solidUniforms)
+   * @param onLive called once, when the volume is first written to (see emptyVolume)
    */
-  constructor(box, { uniforms = Object.values(carveUniforms), solid = true } = {}) {
+  constructor(box, { uniforms = Object.values(carveUniforms), solid = true, onLive = null } = {}) {
     this.min = box.min.clone().addScalar(-3);
     const size = box.max.clone().addScalar(3).sub(this.min);
     this.nx = Math.ceil(size.x / VOXEL);
@@ -100,7 +133,7 @@ export class CarveVolume {
       this.solid.minFilter = this.solid.magFilter = THREE.LinearFilter;
       this.solid.unpackAlignment = 1;
       this.solid.needsUpdate = true;
-      solidUniforms.uSolidTex.value = this.solid;
+      solidUniforms.uSolidTex.value = emptyVolume();
     }
     this.active = false;          // anything removed at all
     this.bounds = new THREE.Box3(); // world box around everything removed so far
@@ -108,7 +141,10 @@ export class CarveVolume {
 
     const [tex, min, inv, on] = uniforms;
     this.on = on;
-    tex.value = this.texture;
+    this.texUniform = tex;
+    this.live = false;
+    this.onLive = onLive;
+    tex.value = emptyVolume();
     min.value.copy(this.min);
     inv.value.set(1 / (this.nx * VOXEL), 1 / (this.ny * VOXEL), 1 / (this.nz * VOXEL));
   }
@@ -266,10 +302,10 @@ export class CarveVolume {
         }
       }
       this.upload(renderer, b);
-    } else if (this.active || !hasTex) {
+    } else if (this.active || (!hasTex && this.live)) {
       this.data.fill(0);
       this.texture.needsUpdate = true;
-      renderer.initTexture(this.texture);
+      if (this.live) renderer.initTexture(this.texture);
     }
     this.active = false;
     this.bounds.makeEmpty();
@@ -322,12 +358,22 @@ export class CarveVolume {
   }
 
   /** Send a changed box of carved cells to the GPU without re-uploading the whole volume. */
-  upload(renderer, b) { this.uploadTex(renderer, this.texture, this.data, b); }
+  upload(renderer, b) { this.goLive(); this.uploadTex(renderer, this.texture, this.data, b); }
+
+  /** From now on the shaders read this volume itself, not an empty stand-in (see emptyVolume). */
+  goLive() {
+    if (this.live) return;
+    this.live = true;
+    this.texUniform.value = this.texture;
+    if (this.solid) solidUniforms.uSolidTex.value = this.solid;
+    if (this.onLive) this.onLive();
+  }
 
   /** Send a changed box of bone occupancy cells to the GPU without re-uploading the whole volume. */
   uploadSolid(renderer, b) { if (this.solid) this.uploadTex(renderer, this.solid, this.solid.image.data, b); }
 
   markChanged(b) {
+    this.goLive();
     this.active = true;
     this.on.value = 1;
     const m = this.min;
@@ -721,7 +767,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         float t0 = max(max(tlo.x, tlo.y), max(tlo.z, 0.0));
         float t1 = min(min(thi.x, thi.y), thi.z);
         if (t1 <= t0) discard;
-        float stepLen = max(0.6, (t1 - t0) / 200.0);
+        float stepLen = max(0.6, (t1 - t0) / ${MARCH}.0);
         float t = t0;
         bool found = false;
         #ifdef BETWEEN
@@ -729,7 +775,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         // this bone the walk is over.
         float wall = 0.0, air = 0.0;
         bool bone = false;
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < ${MARCH}; i++) {
           t += stepLen;
           if (t > t1) break;
           vec3 q = vWorld + dir * t;
@@ -742,7 +788,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         }
         t = wall;
         #else
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < ${MARCH}; i++) {
           t += stepLen;
           if (t > t1) break;
           vec3 q = vWorld + dir * t;
@@ -932,10 +978,10 @@ export function brainWallMaterial(maskOn) {
         vec3 thi = max(ta, tb);
         float t1 = min(min(thi.x, thi.y), thi.z);
         if (t1 <= 0.0) discard;
-        float stepLen = max(0.4, t1 / 240.0);
+        float stepLen = max(0.4, t1 / ${MARCH_BRAIN}.0);
         float t = 0.0, wall = -1.0;
         bool tissue = false;
-        for (int i = 0; i < 240; i++) {
+        for (int i = 0; i < ${MARCH_BRAIN}; i++) {
           t += stepLen;
           if (t > t1) break;
           vec3 q = vWorld + dir * t;

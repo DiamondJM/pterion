@@ -703,6 +703,13 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
 .guide-panel.fine .guide-body { padding: 9px 10px 11px; gap: 9px; }
 
 /* ---------- Update Toast ---------- */
+#gpu-note {
+  position: fixed; left: 0; right: 0; top: 64px; margin: 0 auto; z-index: 50; width: max-content;
+  display: flex; gap: 10px; align-items: center; padding: 7px 10px 7px 14px; max-width: calc(100% - 24px);
+  background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius);
+  box-shadow: var(--shadow-card); color: var(--ink); font-size: 13px;
+}
+#gpu-note[hidden] { display: none; }
 #update-note {
   position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 50;
   display: flex; gap: 10px; align-items: center; padding: 7px 10px 7px 14px;

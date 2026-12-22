@@ -16,6 +16,14 @@ then open http://localhost:8137. Everything is local; no internet connection is 
 The page opens on a choice. **Train** is the simulator, described under Controls. **Compete** is
 described further down. `#train` and `#compete` in the address go straight to either.
 
+On phones and tablets, which have far less memory, the page draws at no more than 1.5 device
+pixels to the CSS pixel, with a coarser shadow map, and the shaders that draw cut walls take
+fewer steps (`LOW_POWER` in `src/carve.js`). `?quality=low` or `?quality=high` in the address
+overrides the guess. Each voxel volume is sent to the graphics card only once something has been
+cut into it. If the browser takes the graphics context away, the page asks for it back and
+redraws what was there, from then on at one pixel per CSS pixel and without shadows on a phone
+(elsewhere, after a second loss).
+
 ## Controls
 
 | Action | How |
