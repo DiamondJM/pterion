@@ -126,8 +126,8 @@ html[data-theme='dark'] {
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body {
-  height: 100%; margin: 0; background: var(--bg); color: var(--ink);
-  font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden;
+  height: 100%; width: 100%; max-width: 100%; margin: 0; background: var(--bg); color: var(--ink);
+  font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden; overflow: clip;
 }
 [hidden], .hidden { display: none !important; }
 button, input, a { -webkit-tap-highlight-color: transparent; }
@@ -152,12 +152,12 @@ kbd {
 }
 
 /* ---------- App Shell & Unified Topbar (shared by Train & Compete) ---------- */
-#app { display: flex; flex-direction: column; height: 100dvh; width: 100%; overflow: hidden; background: var(--bg); }
+#app { display: flex; flex-direction: column; height: 100dvh; width: 100%; max-width: 100%; overflow: hidden; overflow: clip; background: var(--bg); }
 
 .app-topbar {
-  height: var(--topbar-h); flex: none; z-index: 30;
+  height: var(--topbar-h); width: 100%; max-width: 100%; flex: none; z-index: 30;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px;
-  background: var(--surface); border-bottom: 1px solid var(--rule-strong);
+  background: var(--surface); border-bottom: 1px solid var(--rule-strong); overflow: hidden; overflow: clip;
 }
 .topbar-left, .topbar-right { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 0; }
 .topbar-center { display: flex; align-items: center; justify-content: center; gap: 8px; flex: none; }
@@ -263,8 +263,8 @@ kbd {
 .theme-option[aria-pressed='true'] { background: var(--ink); color: var(--surface); }
 
 /* ---------- Workspace Body & Left Rail Sidebar ---------- */
-.app-body { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.drawer-backdrop { position: fixed; inset: 0; z-index: 35; border: 0; padding: 0; background: var(--drawer-backdrop); display: none; }
+.app-body { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; overflow: clip; }
+.drawer-backdrop { position: absolute; inset: 0; z-index: 35; border: 0; padding: 0; background: var(--drawer-backdrop); display: none; }
 
 #sidebar {
   position: absolute; top: 0; left: 0; bottom: 0; width: var(--sidebar-w); z-index: 25;
@@ -732,7 +732,7 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
 }
 
 @media (max-width: 960px) {
-  #sidebar { position: fixed; width: min(86vw, 316px); z-index: 40; box-shadow: var(--shadow-drawer); }
+  #sidebar { width: min(86vw, 316px); z-index: 40; box-shadow: var(--shadow-drawer); }
   #app:not(.no-sidebar) #sidebar-backdrop { display: block; }
   #app:not(.no-sidebar) #info,
   #app:not(.no-sidebar) #orient,
