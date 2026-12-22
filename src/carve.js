@@ -106,6 +106,18 @@ export function emptyVolume(format = THREE.RedFormat) {
   return empties.get(format);
 }
 
+// A stroke changes a volume many times between two frames: the dural knife, a few hundred times a
+// second. Each change sent to the graphics card on its own can make a phone's driver copy the whole
+// volume (14 MB) while a frame still in flight reads the old one, and a Pixel's PowerVR lost its
+// graphics that way. So changes are gathered into one box per volume and sent once, just before
+// the next frame is drawn (flushVolumes, called from main.js). The tools read the arrays here,
+// never the textures, so nothing waits on that.
+const volumes = new Set();
+/** When volume changes were last sent to the graphics card, for a report of a lost context. */
+export const uploadTimes = [];
+/** Send what every volume has gathered since the last frame. */
+export function flushVolumes() { for (const v of volumes) v.flush(); }
+
 export class CarveVolume {
   /**
    * @param {THREE.Box3} box region of the model the tools may work in
@@ -137,6 +149,8 @@ export class CarveVolume {
     }
     this.active = false;          // anything removed at all
     this.bounds = new THREE.Box3(); // world box around everything removed so far
+    this.pending = null;          // index box changed since the last frame, not yet sent
+    volumes.add(this);
     this.op = null;               // undo record being filled
 
     const [tex, min, inv, on] = uniforms;
@@ -358,7 +372,25 @@ export class CarveVolume {
   }
 
   /** Send a changed box of carved cells to the GPU without re-uploading the whole volume. */
-  upload(renderer, b) { this.goLive(); this.uploadTex(renderer, this.texture, this.data, b); }
+  upload(renderer, b) {
+    this.goLive();
+    this.renderer = renderer;
+    const p = this.pending;
+    if (!p) { this.pending = { ...b }; return; }
+    p.x0 = Math.min(p.x0, b.x0); p.y0 = Math.min(p.y0, b.y0); p.z0 = Math.min(p.z0, b.z0);
+    p.x1 = Math.max(p.x1, b.x1); p.y1 = Math.max(p.y1, b.y1); p.z1 = Math.max(p.z1, b.z1);
+  }
+
+  /** Send the cells gathered by upload() since the last frame, in one go. */
+  flush() {
+    const b = this.pending;
+    if (!b) return;
+    this.pending = null;
+    this.uploadTex(this.renderer, this.texture, this.data, b);
+    const now = performance.now();
+    uploadTimes.push(now);
+    while (uploadTimes.length && (uploadTimes.length > 400 || uploadTimes[0] < now - 2000)) uploadTimes.shift();
+  }
 
   /** From now on the shaders read this volume itself, not an empty stand-in (see emptyVolume). */
   goLive() {

@@ -30,7 +30,9 @@ a flap out), once the dura is cut whatever inside lies outside the cut's outline
 (0.3 to 0.5 million, by angle), and the deep brain while the cortex is whole (`unseen` in `src/main.js`; checked pixel
 for pixel against drawing everything, from 54 directions in each state). The pia, which shows only where brain has been
 taken, is left out until then on every device. Each voxel volume is sent to the graphics card only
-once something has been cut into it. If the browser takes the graphics context away, the page asks
+once something has been cut into it, and what a stroke changes is sent once a frame, not with each
+step of the tool (`flushVolumes` in `src/carve.js`): the dural knife made some 300 updates a
+second, and the PowerVR in a Pixel lost its graphics under them. If the browser takes the graphics context away, the page asks
 for it back and redraws what was there, from then on at one pixel per CSS pixel on a phone
 (elsewhere, after a second loss and without shadows); the notice says what the page was doing,
 and the next visit keeps it. A phone that lost its graphics here in the last three days starts at

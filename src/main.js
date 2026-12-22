@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { VOXEL, LOW_POWER, emptyVolume, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole, injectPia } from './carve.js';
+import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole, injectPia } from './carve.js';
 import { MeshBVH, fullIndex } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
@@ -30,6 +30,7 @@ const lastLoss = () => { try { return JSON.parse(localStorage.getItem(GPU_LOST))
 const lossLine = (l) => l && `${new Date(l.at).toLocaleString()}: lost ${l.t} s after loading, while ${l.doing}; `
   + `${l.tris} triangles${l.calls ? ` in ${l.calls} draws` : ''} a frame at ${l.dpr}x${l.aa === false ? ', no antialiasing' : ''}`
   + `${l.ago !== undefined ? `, last frame ${l.ago} ms before` : ''}${l.live ? `; cut volumes on the GPU: ${l.live}` : ''}`
+  + `${l.sent !== undefined ? `; ${l.sent} volume updates in the last 2 s` : ''}`
   + `${l.safer ? '; lighter mode' : ''}${l.lite ? '; lighter meshes' : ''}; ${l.gpu}.`;
 // A phone whose graphics were lost here in the last three days starts lighter: one pixel to the CSS
 // pixel and no antialiasing (?quality=high goes back to the usual). Otherwise a phone draws at no more
@@ -102,6 +103,7 @@ canvas.addEventListener('webglcontextlost', (e) => {
     at: Date.now(), t: Math.round((now - loadedAt) / 1000), gpu: GPU, dpr: renderer.getPixelRatio(),
     tris: renderer.info.render.triangles.toLocaleString('en'), calls: renderer.info.render.calls, frames: framesDrawn,
     ago: Math.round(now - drawnAt), aa: !SAFER, safer: SAFER, lite: liteDrawn,
+    sent: uploadTimes.filter((t) => t > now - 2000).length,
     live: [['bone', carve], ['dura', torn], ['brain', resect], ['pia', pial]].filter(([, v]) => v?.live).map(([k]) => k).join(', ') || 'none',
     doing: hidden ? 'in the background'
       : `${now - turnedAt < 1500 ? 'turning the head' : 'still'} (${loaded ? `tool ${state.tool}${carve?.active ? ', bone cut' : ''}${torn?.active ? ', dura open' : ''}` : 'still loading'})`,
@@ -4902,6 +4904,7 @@ function unseen(cam) {
 }
 const drawScene = renderer.render.bind(renderer), sealed = [];
 renderer.render = (s, cam) => {
+  flushVolumes();
   if (s === scene) {
     for (const list of unseen(cam)) for (const p of list) if (p.mesh.visible) { p.mesh.visible = false; sealed.push(p.mesh); }
   }
