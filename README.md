@@ -17,12 +17,19 @@ The page opens on a choice. **Train** is the simulator, described under Controls
 described further down. `#train` and `#compete` in the address go straight to either.
 
 On phones and tablets, which have far less memory, the page draws at no more than 1.5 device
-pixels to the CSS pixel, with a coarser shadow map, and the shaders that draw cut walls take
-fewer steps (`LOW_POWER` in `src/carve.js`). `?quality=low` or `?quality=high` in the address
-overrides the guess. Each voxel volume is sent to the graphics card only once something has been
-cut into it. If the browser takes the graphics context away, the page asks for it back and
-redraws what was there, from then on at one pixel per CSS pixel and without shadows on a phone
-(elsewhere, after a second loss).
+pixels to the CSS pixel, without shadows, and the shaders that draw cut walls take fewer steps
+(`LOW_POWER` in `src/carve.js`). `?quality=low` or `?quality=high` in the address overrides the
+guess. A phone's graphics chip needs memory for every triangle it is sent, seen or not, so there
+the page leaves out what cannot be seen: everything inside the skull while it is whole (0.7 of
+3 million triangles are drawn), everything under the dura while that is whole, and the deep brain
+while the cortex is whole (`unseen` in `src/main.js`; checked pixel for pixel against drawing
+everything, from 54 directions in each state). The pia, which shows only where brain has been
+taken, is left out until then on every device. Each voxel volume is sent to the graphics card only
+once something has been cut into it. If the browser takes the graphics context away, the page asks
+for it back and redraws what was there, from then on at one pixel per CSS pixel on a phone
+(elsewhere, after a second loss and without shadows); the notice says what the page was doing,
+and the next visit keeps it. If the browser gives the page no 3D graphics at all, which Chrome
+does to a site after its graphics have crashed there, the page says so and shows that record.
 
 ## Controls
 

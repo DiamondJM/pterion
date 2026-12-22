@@ -710,6 +710,24 @@ body.competing #tool [data-train-only], body.watching #tool [data-train-only] { 
   box-shadow: var(--shadow-card); color: var(--ink); font-size: 13px;
 }
 #gpu-note[hidden] { display: none; }
+#gpu-note > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#gpu-note small { color: var(--ink-soft, var(--ink)); opacity: .75; font-size: 11px; line-height: 1.35; }
+#gpu-note small:empty { display: none; }
+#gpu-fail {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 20px;
+  background: rgba(10, 12, 16, .72);
+}
+#gpu-fail[hidden] { display: none; }
+.gpu-fail-card {
+  max-width: 440px; padding: 20px 22px; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow-card);
+}
+.gpu-fail-card h2 { margin: 0 0 10px; font-size: 17px; }
+.gpu-fail-card p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
+.gpu-fail-card .gpu-fail-last { font-size: 12px; opacity: .75; }
+.gpu-fail-card .gpu-fail-last:empty { display: none; }
+.gpu-fail-actions { display: flex; gap: 10px; margin-top: 14px; }
+.gpu-fail-actions a { text-decoration: none; }
 #update-note {
   position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 50;
   display: flex; gap: 10px; align-items: center; padding: 7px 10px 7px 14px;

@@ -27,11 +27,35 @@ const clamp = THREE.MathUtils.clamp;
 // On a phone the canvas is drawn at no more than 1.5 device pixels to the CSS pixel: at 2 or 3 the
 // buffers alone take tens of megabytes of a graphics memory the volumes in carve.js already crowd.
 let FULL_DPR = Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.5 : 2);
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
+
+// What the page was doing when the graphics were last lost, kept for the next visit (see gpuLost).
+const GPU_LOST = 'pterion-gpu-lost';
+const lastLoss = () => { try { return JSON.parse(localStorage.getItem(GPU_LOST)); } catch { return null; } };
+const lossLine = (l) => l && `${new Date(l.at).toLocaleString()}: lost ${l.t} s after loading, while ${l.doing}; ${l.tris} triangles a frame at ${l.dpr}x; ${l.gpu}.`;
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
+} catch (err) {
+  // The browser gives no 3D graphics to the page: most often because they crashed here before
+  // and Chrome has turned them off for the site until it is restarted.
+  const box = $('#gpu-fail');
+  box.hidden = false;
+  const l = lossLine(lastLoss());
+  if (l) box.querySelector('.gpu-fail-last').textContent = `Last time: ${l}`;
+  throw err;
+}
+const GPU = (() => {
+  try {
+    const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).replace(/^ANGLE \((.*)\)$/, '$1').slice(0, 80);
+  } catch { return 'unknown graphics'; }
+})();
 renderer.setPixelRatio(FULL_DPR);
 renderer.setClearColor(0x000000, 0);
 renderer.localClippingEnabled = true;
-renderer.shadowMap.enabled = true;
+// No shadows on a phone: the shadow map is redrawn from every mesh after each cut.
+renderer.shadowMap.enabled = !LOW_POWER;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
@@ -58,14 +82,26 @@ scene.environment = makeEnvironment();
 // with a copy on this side (meshes, and the voxel volumes, whose arrays are kept up to date) is
 // sent again by itself; what was only ever drawn on the graphics side is drawn again here. On a
 // phone, or lost a second time, the page then draws at one pixel to the CSS pixel and without
-// shadows, to ask less.
+// shadows, to ask less. What it was doing at the time is shown and kept (GPU_LOST), so that a
+// report from a phone can say what ran out.
 let contextLosses = 0, restoreWait = 0;
 const gpuNote = $('#gpu-note');
+const loadedAt = performance.now();
+let turnedAt = -1e9, framesDrawn = 0;
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
   contextLosses++;
+  const now = performance.now(), hidden = document.visibilityState === 'hidden';
+  const loss = {
+    at: Date.now(), t: Math.round((now - loadedAt) / 1000), gpu: GPU, dpr: renderer.getPixelRatio(),
+    tris: renderer.info.render.triangles.toLocaleString('en'), frames: framesDrawn,
+    doing: hidden ? 'in the background'
+      : `${now - turnedAt < 1500 ? 'turning the head' : 'still'} (${loaded ? `tool ${state.tool}${carve?.active ? ', bone cut' : ''}${torn?.active ? ', dura open' : ''}` : 'still loading'})`,
+  };
+  if (!hidden) try { localStorage.setItem(GPU_LOST, JSON.stringify(loss)); } catch {}
   gpuNote.hidden = false;
   gpuNote.querySelector('span').textContent = 'The graphics were reset. Restoring the view…';
+  gpuNote.querySelector('small').textContent = lossLine(loss);
   clearTimeout(restoreWait);
   restoreWait = setTimeout(() => {
     gpuNote.querySelector('span').textContent = 'The graphics stopped. Reload to carry on: your bone cuts are kept.';
@@ -652,7 +688,7 @@ controls.minDistance = 60;
 controls.maxDistance = 2000;
 controls.keys = ['', '', ''];
 controls.target.copy(HOME.target);
-controls.addEventListener('change', () => { noteInteractiveMove(); requestRender(); });
+controls.addEventListener('change', () => { turnedAt = performance.now(); noteInteractiveMove(); requestRender(); });
 
 // Screen-space pan offset (in units of stage height): positive x shifts the skull right,
 // positive y shifts it down. Applied via camera.setViewOffset so controls.target stays
@@ -838,6 +874,7 @@ async function load() {
   const skull = new THREE.Box3();
   for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
   carve = new CarveVolume(skull);
+  sealSetup(skull);
   torn = new CarveVolume(skull, { uniforms: Object.values(tornUniforms), solid: false });
   resect = new CarveVolume(skull, {
     uniforms: Object.values(resectUniforms), solid: false,
@@ -4701,6 +4738,70 @@ function renderHighlightMask() {
   edgePass.visible = true;
 }
 
+// ---------------------------------------------------------------- what a phone need not draw
+//
+// A phone's graphics chip sorts every triangle it is sent into screen tiles, and the memory for that
+// grows with the triangles, seen or not: with the whole head (some three million) that runs out
+// within a few frames. So on a phone, while the skull is whole and seen from outside, nothing
+// inside it is drawn; while the dura is whole, nothing under it; and while the surface of the
+// brain is whole, nothing deep in it (the white matter, nuclei and ventricles). Whole means every
+// bone (dura, cortex) that the atlas opens with is on show and uncut, opaque, with no
+// cross-section. Not from below, where the foramen magnum looks in; the brainstem, which passes
+// through it, is always drawn. On every device the pia is left out until brain is taken: until
+// then none of it is drawn (injectPia).
+const sealSkull = [], sealDura = [], sealBrain = [], wholeBone = [], wholeDura = [], wholeCortex = [], pias = [];
+let skullBox = null, sealedAs = -1, noSeal = false; // noSeal: draw everything, to compare
+function sealSetup(box) {
+  pias.push(...parts.filter((p) => p.kind === 'pia'));
+  if (!LOW_POWER) return;
+  skullBox = box.clone().expandByScalar(4);
+  for (const p of parts) {
+    const inside = ['dura', 'brain', 'pia', 'ventricle'].includes(p.kind) || p.zone === 'skull';
+    // In sight through the foramen magnum and the cribriform plate: the brainstem, what runs low
+    // beside it, and the olfactory filaments.
+    const through = p.group === 'Brainstem' || p.group === 'Spinal cord' || p.group === 'CN I Olfactory'
+      || (p.kind === 'pia' && /brainstem/i.test(p.name))
+      || ((p.vessel || p.kind === 'nerve') && p.mesh.geometry.boundingBox.min.y < -30);
+    // The dura of the vault, the sinuses and the meningeal vessels on the dura's outside show
+    // through the gaps of the skull's sutures and foramina, and through any opening in it.
+    const onDura = p.kind === 'dura' || p.group === 'Dural venous sinuses' || /meningeal/i.test(p.name);
+    if (inside && !through) {
+      if (!onDura) sealDura.push(p);
+      if (!onDura || (p.kind === 'dura' && !/vault/i.test(p.name))) sealSkull.push(p);
+    }
+    if (p.kind === 'bone' && startsOn(p)) wholeBone.push(p);
+    if (p.kind === 'dura' && p.group !== 'Dural venous sinuses' && startsOn(p)) wholeDura.push(p);
+    if (p.kind === 'brain' && p.group !== 'Brainstem' && p.matKey === 'grey' && startsOn(p)) wholeCortex.push(p);
+    if ((p.kind === 'brain' && p.matKey !== 'grey' || p.kind === 'ventricle') && !through) sealBrain.push(p);
+  }
+}
+const NONE = [], offLists = [];
+function unseen(cam) {
+  let level = 0;
+  offLists.length = 0;
+  if (!loaded || noSeal) return offLists;
+  if (!resect.active) offLists.push(pias);
+  if (skullBox && !state.section.on && state.boneOpacity >= 1 && !skullBox.containsPoint(cam.position)
+    && cam.position.y - controls.target.y > -0.3 * cam.position.distanceTo(controls.target)) {
+    if (!carve.active && wholeBone.every((p) => p.shown)) level = 3;
+    else if (!torn.active && wholeDura.every((p) => p.shown)) level = 2;
+    else if (!resect.active && wholeCortex.every((p) => p.shown)) level = 1;
+  }
+  if (level !== sealedAs) { sealedAs = level; invalidateShadows(); }
+  offLists.push([NONE, sealBrain, sealDura, sealSkull][level]);
+  return offLists;
+}
+const drawScene = renderer.render.bind(renderer), sealed = [];
+renderer.render = (s, cam) => {
+  if (s === scene) {
+    for (const list of unseen(cam)) for (const p of list) if (p.mesh.visible) { p.mesh.visible = false; sealed.push(p.mesh); }
+  }
+  try { drawScene(s, cam); } finally {
+    for (const m of sealed) m.visible = true;
+    sealed.length = 0;
+  }
+};
+
 function frame(now) {
   requestAnimationFrame(frame);
   if (anim) stepAnim(now); else controls.update();
@@ -4720,6 +4821,7 @@ function frame(now) {
     if (hlDirty) updateHighlightCut();
     renderHighlightMask();
     renderer.render(scene, camera);
+    framesDrawn++;
     updateOrient();
     drawArrows();
   }
@@ -4761,7 +4863,7 @@ window.atlas = {
     }
     return false;
   },
-  log, get grid() { return grid; }, throughAt, entryNear,
+  log, get grid() { return grid; }, throughAt, entryNear, get sealedAs() { return sealedAs; }, set noSeal(v) { noSeal = !!v; }, lastLoss,
   /** What a burr of radius r at `at`, pointing along `dir`, would touch as things stand. */
   touching(at, r, dir) { const d = { contacts: new Map(), giving: [], torn: 0 }; touch(d, at, r, dir); return d.contacts; },
   renderNow() { if (bandStale) syncBand(); if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },

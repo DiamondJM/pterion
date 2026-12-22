@@ -723,8 +723,19 @@
 </div>
 
 <div id="gpu-note" role="status" hidden>
-  <span></span>
+  <div><span></span><small></small></div>
   <button class="btn primary sm" type="button" onclick="location.reload()" title="Reload the page. Bone cuts are kept; the view and removed structures are not.">Reload</button>
+</div>
+<div id="gpu-fail" role="alert" hidden>
+  <div class="gpu-fail-card">
+    <h2>3D graphics are turned off for this page</h2>
+    <p>The browser would not give the page any 3D graphics. Chrome does this to a site after its graphics have crashed there. To get them back, close Chrome completely (swipe it away in the app switcher), then open the page again.</p>
+    <p class="gpu-fail-last"></p>
+    <div class="gpu-fail-actions">
+      <button class="btn primary sm" type="button" onclick="location.reload()">Try again</button>
+      <a class="btn ghost sm" href="./">Main menu</a>
+    </div>
+  </div>
 </div>
 <div id="update-note" hidden>
   <span>A newer version of the atlas is ready.</span>
