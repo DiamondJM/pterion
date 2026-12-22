@@ -367,14 +367,18 @@ in `src/config.js`, each browser keeps its own.
     tools/facial.py, tools/labyrinth.py  the internal acoustic canal, CN VII and VIII, and the
                          inner ear (tools/labyrinth.obj), for build_data.py
     tools/build_deep.py  moves the deep structures of the brain to where MRI has them
+    tools/build_stem.py  gives the pons and medulla the shape they have on MRI, and sets out the cisterns about
+                         them: the PCA, the tentorial edge, the trochlear nerve
     tools/build_brain.py  refits the brain and ventricles in data/ so the parts meet
+    tools/courses.py     leads the cerebral arteries through the fissures and sulci, for build_brain.py
     tools/build_vessels.py  keeps the vessels on the brain's surface under the dura, and the dura's own on it
     tools/orbital_nerves.py  leads CN III, IV and VI through the superior orbital fissure, for build_layers.py
     tools/build_layers.py  brings the vessels out of the brain onto its surface, and raises the dura over the sinuses,
                          and covers the cavernous sinuses and Meckel's caves
     tools/build_pia.py   lays the pia mater on the brain
+    tools/build_diaphragm.py  roofs the sella with the diaphragma sellae
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
-                         build_deep.py and build_brain.py use
+                         build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
@@ -385,15 +389,22 @@ some minutes. Run it in this order:
 
     python3 tools/build_data.py source-meshes data
     python3 tools/build_deep.py data
+    python3 tools/build_stem.py data
     python3 tools/build_brain.py source-meshes data
     python3 tools/build_vessels.py data
     python3 tools/build_orbits.py data
     python3 tools/build_compete.py
     python3 tools/build_layers.py data
     python3 tools/build_pia.py data
+    python3 tools/build_diaphragm.py data
 
-`build_deep.py` and `build_layers.py` run once only, on a freshly built atlas. The zones have to be worked out before
-it, because it presses grooves into the brain that the zone of the sphenoid ridge would follow.
+`build_deep.py`, `build_stem.py`, `build_layers.py` and `build_diaphragm.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow.
+
+The zone of the sphenoid ridge reaches as far as the frontal and temporal cortex is near, so it follows changes to the
+brain too. The files in `data/compete/` are from before the medial temporal pole had cortex (2026-12-21): worked out
+anew, that zone is 16% larger. They were kept, since no bone had changed and the boards' scores hang on them. After a
+rebuild that leaves the bone alone, put them back with `git checkout data/compete`.
 
 ## Publishing
 
@@ -429,9 +440,28 @@ Things to know about the data:
   horn as a slit, a ribbon of cortex as thick as measured in each gyrus (1.9 to 2.8 mm, times 1.08 for this large
   head), and the arbor vitae, whose branches come from one of the scans.
 - Still off against the scans: the thalamus is about 4 mm low, the caudate and the third ventricle are large, the
-  white matter of the cerebellum sits about 5 mm low, the brainstem is large, the cerebellum about 30% under its volume
+  white matter of the cerebellum sits about 5 mm low, the cerebellum about 30% under its volume
   (it fills the fossa this skull has), the lingual gyri are small and the postcentral gyri large. The sulci are the
   dataset's, and some of them are closed.
+- In the dataset the pons was a block with a flat top that stood out like a shelf from under the midbrain, a third too
+  wide, and with the medulla, the basilar artery and the veins on it lay up to 4 mm in front of the clival dura, in the
+  bone. `build_stem.py` gives it, from the interpeduncular fossa to the medulla, the outline of the average of the ten
+  scans, far enough behind the dura for the basilar artery, and puts the floor of the fourth ventricle where the scans
+  have it. The ventricle has the size it has in the scans behind that floor, a sloping channel up to the aqueduct, and
+  the superior medullary velum over the channel. The vessels, veins and nerve roots on the brainstem's surface go with
+  it: each is moved by its middle and its wall is made anew (`Tube` in `courses.py`). The upper midbrain and the lower
+  medulla are the dataset's.
+- The dataset has two P2 segments side by side. Here they are one, midway between them, and the branches of both come
+  off it. Its thalamogeniculate artery started as wide as they were, from P1; it is now a perforator of P2,
+  0.36 mm wide. In cadavers it is 0.35 mm on average, usually one of several, and from P2 in four of five
+  (Milisavljevic et al., Neurosurgery 1991;28:523-530). Only one is drawn. The basal vein was 3.2 mm wide in the
+  same cistern and is now 2.0, and the two tentorial arteries of the carotid are at most 0.6 (0.9 and 0.8 before).
+- The free edge of the dataset's tentorium went down into the side of the pons, below the trigeminal nerve. It now runs
+  beside the midbrain and upper pons and forward over Meckel's cave to the cavernous sinus, with P2 above it and the
+  superior cerebellar artery below. The trochlear nerve goes round the brainstem at the pontomesencephalic sulcus and
+  along the edge, just under it, between the two arteries, and through it into the wall of the cavernous sinus. It is
+  0.8 mm wide in the cistern (0.74 measured in cadavers). The course is drawn from descriptions, not from a scan: the
+  nerve does not show on these.
 - The dataset models most vessels on the right only. Left-sided vessels here are mirror images
   of the right, so normal left-right asymmetries (for example transverse sinus dominance) are absent.
 - It contains two overlapping generations of the cerebral arteries. `build_data.py` keeps one
@@ -453,16 +483,26 @@ Things to know about the data:
   is then filled from whichever side is nearer, up to a width set for each pair of tissues in
   `RULES`: up to 9 mm where cortex faces white matter, for example (filled with white matter),
   and 10 mm between the capsule and a nucleus. Sulci and cisterns stay open. Vessels of the
-  circle of Willis, the ACA, PCA and vertebrobasilar trees, the M1 and M2 segments and the
-  deep veins are cut out of the brain where they lie within 3 mm of its surface. Cortical
-  branches, the small veins on the brainstem, the nerves, the falx and the tentorium act as
-  walls the growth stops at. The labels are then smoothed (`smooth_labels`): each voxel goes
+  circle of Willis, the ACA, PCA and vertebrobasilar trees and the
+  deep veins are cut out of the brain where they lie within 3 mm of its surface, and the middle cerebral artery
+  wherever it runs in a fissure or a sulcus. Its branches on the convexity, the cortical veins, the small veins on
+  the brainstem, the nerves, the falx and the tentorium act as walls the growth stops at. The labels are then smoothed (`smooth_labels`): each voxel goes
   to the part most present within about 0.75 mm of it, which takes away single-voxel pits,
   bumps and ragged edges but keeps shapes of a millimetre and more; vessel channels stay
   open, and a thin part that would lose much of itself (the aqueduct) is left as it was.
   Neighbouring parts then share one surface, so they meet exactly on a cut. The result was checked by eye
   against the MNI ICBM152 2009c template, registered onto this head. The dataset's gyri include
   their own white matter; what lies deeper than the cortical ribbon is given to the cerebral white matter.
+- In the dataset the trunks of the middle cerebral artery ate into the temporal operculum, and its temporal,
+  temporo-occipital and parietal branches ran through white matter, up to 8 mm from the nearest sulcus.
+  `tools/courses.py`, which `build_brain.py` calls, gives every stretch of a cerebral artery that lies in the brain a new
+  course through subarachnoid space: over the insula, between the opercula, along the sulci. It is the cheapest way
+  through the volume between the two ends of the stretch, at most 13 mm or so from the old one, where brain, dura and
+  other arteries cost most. Arteries that do not hang together are kept apart, so that the bipolar's tree stays true. Calibres, branches and joins are kept. The long thin triangles of the dataset's tubes are tidied first (`tidy`),
+  or they would flip where a tube bends. The orbitofrontal artery loses a loop over the insula,
+  about a third of its length. The fissure is opened by half a millimetre round each artery, and cortex is
+  laid between that space and the white matter (`lined`), as well as on the temporal pole and the limen, where the
+  dataset had bare white matter facing the fissure. Perforating arteries stay in the brain, no wider there than 0.6 mm.
 - The ventricles are drawn as see-through light blue casts of the fluid in them (`glass` in
   `TISSUE`, `src/main.js`). The choroid plexus shows inside them, and a cut through one has no
   fill: it opens into the ventricle, onto the caudate, thalamus, septum and fornix that wall it,
@@ -481,8 +521,7 @@ Things to know about the data:
 - The same vessels also ran through the gyri: more than half of each vein of Trolard lay inside the brain.
   `build_layers.py` lifts what goes into the cortex and comes out again onto the surface, by at most 6 mm,
   and where there is no room under the dura it presses a groove in the brain, at most 3 mm deep. Perforating
-  arteries, the vessels of the brainstem, arteries that go into the brain and end there, and stretches more than 4 mm
-  deep, which run down a sulcus that this brain model has closed, are left as they were.
+  arteries, the vessels of the brainstem and arteries that go into the brain and end there are left as they were.
 - The great venous sinuses came through the outside of the dura here and there. `build_layers.py` raises the
   dura's outer face over them and stores how far each point of it lies over a sinus (`tint`), which the viewer
   draws as the band. The sinuses themselves are unchanged.
@@ -492,6 +531,14 @@ Things to know about the data:
   order given by Lieber and Fernandez-Miranda (J Neurol Surg B 2020;81:319-332): the oculomotor nerve below the
   anterior clinoid process and just lateral to the optic strut, where it divides, and the trochlear nerve above, crossing
   over the optic nerve to the superior oblique. `build_layers.py` runs it.
+- The dataset has no diaphragma sellae: its pituitary lay open to the cistern. `build_diaphragm.py` stretches a sheet
+  of dura 0.5 mm thick from the tuberculum sellae to the dorsum sellae and between the roofs of the cavernous sinuses.
+  Its rim is where this skull has those places, some 12 mm from front to back and 23 across (in 100 cadavers 11.7
+  and 15.8 on average, the widest 24.6: Yohannan et al., Anat Res Int 2015;618042). It is all but flat, as most are.
+  The opening for the infundibulum is 4.75 by 5.26 mm, the mean of 153 cadavers (Ahmadi et al., Interdisciplinary
+  Neurosurgery 2022); other series have means of 6 to 11 mm, and it varies a great deal. The dataset's gland stood
+  higher than the rim, and its top is pressed down by up to 1.5 mm. The two intercavernous sinuses now run just under
+  the front and back edge and show through as a band. None of this comes from a scan.
 - The dataset has no dura over the cavernous sinuses, and nearly half of each lay inside the parahippocampal and
   inferior temporal gyri. `build_layers.py` lays a leaf of dura 0.9 mm thick over each sinus together with the nerves
   in its wall (CN III, IV, V1, V2 and VI; `HELD`), forward to the superior orbital fissure and the foramen rotundum.

@@ -29,8 +29,8 @@ made from it in `data/`) comes from two datasets licensed under
 The labelled volume was resampled to 0.2 mm, made into surfaces, smoothed and thinned, then
 turned, moved and mirrored to fit this skull (`tools/labyrinth.py`).
 
-The positions and sizes of the deep structures of the brain, the thickness of the cortex and the white matter of the
-cerebellum (`tools/scan_fit.npz`, and the parts fitted with it in `data/`) were worked out from T1-weighted MRI scans of
+The positions and sizes of the deep structures of the brain, the shape of the brainstem, the thickness of the cortex and the white matter of the
+cerebellum (`tools/scan_fit.npz`, `tools/stem_fit.npz`, and the parts fitted with it in `data/`) were worked out from T1-weighted MRI scans of
 ten people and their FreeSurfer segmentations, from OpenNeuro, released under
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/): datasets ds000224 (the Midnight Scan Club), ds002872, ds004835
 and ds004894. No scan is included here.

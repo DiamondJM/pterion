@@ -4,6 +4,8 @@
 Usage:  python3 tools/scan_fit.py score data scans      how each structure compares with the scans
         python3 tools/scan_fit.py fit   data scans      makes tools/scan_fit.npz; data: straight from the
                                                         BodyParts3D meshes, by build_data.py alone
+        python3 tools/scan_fit.py stem  data scans      makes tools/stem_fit.npz, for tools/build_stem.py; the scans
+                                                        must have been laid on the model by one of the other two
 
 Needs numpy, scipy, nibabel, SimpleITK and about 300 MB of scans, which it downloads into `scans` the first time.
 Not part of the build: scan_fit.npz is kept in the repository. Run it only to measure, or to fit anew.
@@ -24,6 +26,8 @@ What goes into scan_fit.npz (viewer space):
   arbor        the white matter of the cerebellum, 0.5 mm voxels, from one scan (ds000224, sub-MSC05), since an
                average has no branches: its cerebellum brought onto the model's, and its T1 cut at the level that
                gives the 22 % of white matter FreeSurfer finds
+And into stem_fit.npz: the mean T1 of the ten about the brainstem, 200 = the white matter of each brainstem, 1 mm voxels,
+the same on both sides; and how many of the ten have the fourth ventricle there (200 = all).
 """
 import glob
 import json
@@ -342,7 +346,30 @@ def fit(data, scans):
                         arbor=np.packbits(tree), arbor_shape=tree.shape, arbor_lo=tree_lo, arbor_h=0.5, **nuc)
 
 
+def stem(data, scans):
+    import SimpleITK as sitk
+    lo, n, h = np.array([-36.0, -46, -46]), (144, 164, 136), 0.5
+    ref = sitk.Image(n[0], n[2], n[1], sitk.sitkFloat32)
+    ref.SetSpacing([h] * 3)
+    ref.SetOrigin([lo[0] + h / 2, -(lo[2] + n[2] * h) + h / 2, lo[1] + h / 2])
+
+    def on(image, a):
+        return sitk.GetArrayFromImage(sitk.Resample(image, ref, a, sitk.sitkLinear, 0.0))[:, ::-1].transpose(2, 0, 1)
+    total, fourth = np.zeros(n), np.zeros(n)
+    folders = sorted(f for f in glob.glob(os.path.join(scans, 'ds*')) if os.path.exists(os.path.join(f, 'affine.tfm')))
+    for f in folders:
+        a = sitk.ReadTransform(os.path.join(f, 'affine.tfm'))
+        t1 = on(sitk.ReadImage(os.path.join(f, 't1.nii.gz'), sitk.sitkFloat32), a)
+        labels = sitk.ReadImage(os.path.join(f, 'labels.nii.gz'), sitk.sitkFloat32)
+        fourth += on(sitk.Cast(labels == 15, sitk.sitkFloat32), a) / len(folders)
+        total += t1 / np.median(t1[on(sitk.Cast(labels == 16, sitk.sitkFloat32), a) > 0.95])
+    m, fourth = (((k + k[::-1]) / 2).reshape(72, 2, 82, 2, 68, 2).mean((1, 3, 5)) for k in (total / len(folders), fourth))
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stem_fit.npz')
+    np.savez_compressed(out, t1=np.clip(m * 200, 0, 255).astype(np.uint8), v4=np.round(fourth * 200).astype(np.uint8), lo=lo, h=1.0)
+    print('%s: %d scans' % (out, len(folders)))
+
+
 if __name__ == '__main__':
-    if len(sys.argv) != 4 or sys.argv[1] not in ('score', 'fit'):
+    if len(sys.argv) != 4 or sys.argv[1] not in ('score', 'fit', 'stem'):
         sys.exit(__doc__)
-    {'score': score, 'fit': fit}[sys.argv[1]](sys.argv[2], sys.argv[3])
+    {'score': score, 'fit': fit, 'stem': stem}[sys.argv[1]](sys.argv[2], sys.argv[3])

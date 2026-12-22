@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lay the pia mater on the brain.
 
-Usage:  python3 tools/build_pia.py data      (last, after tools/build_layers.py)
+Usage:  python3 tools/build_pia.py data      (after tools/build_layers.py)
 
 Needs numpy and pyfqmr. Adds the pia to data/atlas.bin and data/atlas.json, or puts it there anew.
 

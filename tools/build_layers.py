@@ -78,7 +78,7 @@ OFF = 0.2             # mm between it and the sinus
 SINKS = 0.6           # mm under the face of the vault's dura that it runs out
 # The nerves in its wall, each from the place (z, mm) where it goes into the dura. In front they go as far as the
 # vault's dura: the superior orbital fissure, and the foramina rotundum and ovale.
-HELD = [(r'^%s oculomotor nerve$', 23.5), (r'^%s trochlear nerve$', 19.0), (r'^%s abducens nerve$', 11.0),
+HELD = [(r'^%s oculomotor nerve$', 23.5), (r'^%s trochlear nerve$', 9.0), (r'^%s abducens nerve$', 11.0),
         (r'^%s (ophthalmic|maxillary|mandibular|nasociliary|frontal|lacrimal) nerve$', -9.0), (r'^%s trigeminal nerve$', -9.0)]
 TWIG = r'^%s middle meningeal nerve$'       # a branch of V2: only skimmed over, next to the others
 MOUTH = -4.0          # z, mm: Meckel's cave opens here, on the ridge of the petrous bone, for the trigeminal root

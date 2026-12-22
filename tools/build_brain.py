@@ -19,7 +19,12 @@ script puts every part in one labelled volume (0.5 mm voxels) and works on that:
     colours already layered them. Parts of equal priority split their overlap down the middle;
     that is what sets the wall between the caudate and the lateral ventricle, which on the MNI
     ICBM152 template lies between the two meshes.
-2.  Vessels. The vessel meshes come from another model and run through brain tissue in places:
+2.  Vessels. The arteries of the surface are first led through the fissures and sulci (tools/courses.py): they
+    came through the opercula and the white matter of the temporal lobe. Round those of the middle cerebral
+    artery the fold they lie in opens by half a millimetre, unless they are within CONVEX of the dura of the
+    vault, where build_layers.py sees to them; and where that reaches white matter, cortex goes in between
+    (`lined`), so that pia covers the wall of every such space.
+    The vessel meshes come from another model and run through brain tissue in places:
     the pericallosal arteries lie in the bottom edge of the cingulate gyrus, the internal
     cerebral veins in the top of the thalami. Each vessel in CARVE, with half a millimetre round
     it, is taken out of the brain, which leaves it in a groove of open space (the callosal
@@ -65,6 +70,7 @@ import time
 import numpy as np
 try:
     from scipy import ndimage as ndi
+    from scipy.spatial import cKDTree
 except ImportError:   # build_layers.py uses some of what is here, and needs only numpy
     ndi = None
 
@@ -72,6 +78,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import build_data as B  # noqa: E402
 import build_deep as D  # noqa: E402  where MRI of real people has the deep structures
+if ndi:
+    import courses  # noqa: E402
 
 VOXEL = 0.5        # mm
 CARVE_MARGIN = 1   # voxels of clearance round a carved vessel
@@ -137,8 +145,8 @@ CARVE_GROUPS = {'Circle of Willis', 'Internal carotid artery', 'Anterior cerebra
                 'Posterior cerebral artery', 'Vertebrobasilar system', 'Deep cerebral veins'}
 CARVE_NAMES = re.compile(r'(sphenoid|insular) part of .*middle cerebral|inferior sagittal sinus|straight sinus', re.I)
 BARRIER_GROUPS = {'Middle cerebral artery', 'Cortical veins'}
-# The small veins on the surface of the brainstem lie on it without grooving it: barriers, not carved.
-SURFACE_VEINS = re.compile(r'(medullary|pontine|pontomesencephalic|mesencephalic|lateral recess) vein', re.I)
+# The small veins and arteries on the surface of the brainstem lie on it without grooving it: barriers, not carved.
+SURFACE_VEINS = re.compile(r'(medullary|pontine|pontomesencephalic|mesencephalic|lateral recess) vein|pontine artery', re.I)
 # Vessels that lie in a ventricle or under its lining, and the choroid plexus: the space they leave
 # becomes ventricle (step 3), so the ventricle meets its wall rather than a gutter with no wall.
 VENTRICULAR = re.compile(r'choroid plexus|choroid vein|choroidal artery|septum pellucidum|vein of .*caudate|'
@@ -151,6 +159,10 @@ THICK = [('superior frontal', 2.66), ('middle frontal', 2.38), ('inferior fronta
          ('inferior temporal', 2.65), ('fusiform', 2.61), ('parahippocampal', 2.80), ('cuneus', 1.89), ('lingual', 1.95),
          ('occipital', 2.11), ('cingulate', 2.35), ('insula', 2.83)]
 LARGER = 1.08
+CONVEX = 6.0          # mm from the dura of the vault: an artery nearer to it than this lies on the outside of the brain
+LINING = 2.6          # mm of cortex between the space of an artery and the white matter
+POLE = 12.0           # mm from the middle cerebral artery, within which bare white matter in the fissure gets cortex
+PERFORATED = 21.0     # mm from the midline, further out than this
 CLAUSTRUM = 0.9       # mm thick
 SLIT = 1.2            # mm: how far the temporal horn stands off the hippocampus and the plexus in it
 HORN = (24.0, -16.0)  # it is what of the lateral ventricle lies below this height and in front of this
@@ -189,8 +201,8 @@ def to_viewer(verts):
     return D.moved(np.stack([v[:, 0] - ox, v[:, 2] - oz, -(v[:, 1] - oy)], 1))
 
 
-def write_atlas(data, meta, buf, replace):
-    """Write the atlas again with the geometry of the parts in replace (id -> (verts, faces))."""
+def rewritten(meta, buf, replace):
+    """The atlas's geometry again, with that of the parts in replace (id -> (verts, faces))."""
     blob = bytearray()
     for m in meta['parts']:
         while len(blob) % 4:
@@ -207,6 +219,11 @@ def write_atlas(data, meta, buf, replace):
         blob += vb
         m['iOff'] = len(blob)
         blob += ib
+    return bytes(blob)
+
+
+def write_atlas(data, meta, buf, replace):
+    blob = rewritten(meta, buf, replace)
     with open(os.path.join(data, 'atlas.bin'), 'wb') as f:
         f.write(blob)
     with open(os.path.join(data, 'atlas.json'), 'w') as f:
@@ -453,6 +470,51 @@ def tidy(L, nlab, min_voxels=64):
         moved += sm.sum()
     print('  tidy: %d stray voxels reassigned' % moved)
     return L
+
+
+# ---------------------------------------------------------------- the arteries of the surface
+
+def led(meta, buf, whole, cls, g):
+    """The arteries on their way through the fissures and sulci. Changes meta, and returns the geometry that goes
+    with it. One that differs on the left becomes a part of its own there."""
+    dura = np.zeros(g.shape, bool)
+    for m in meta['parts']:
+        if m['kind'] == 'dura':
+            for mirror in (False, True) if m.get('mirrorName') else (False,):
+                got = solid(*atlas_mesh(m, buf, mirror), g)
+                if got:
+                    paint(dura, got[0], got[1], True)
+    new, _ = courses.lead(meta['parts'], lambda m, mirror: atlas_mesh(m, buf, mirror), whole, cls, g, dura)
+    parts, replace = [], {}
+    for m in meta['parts']:
+        i = m['id']
+        parts.append(m)
+        if (i, False) not in new and (i, True) not in new:
+            continue
+        replace[i] = new.get((i, False)) or atlas_mesh(m, buf)
+        if m.get('mirrorName'):
+            other = {k: x for k, x in m.items() if k != 'mirrorName'}
+            other['id'], other['name'] = i + '-L', m.pop('mirrorName')
+            replace[i + '-L'] = new.get((i, True)) or atlas_mesh(m, buf, True)
+            parts.append(other)
+    meta['parts'], meta['led'] = parts, 1
+    return rewritten(meta, buf, replace)
+
+
+def lined(L, names, cls, g, room, fissure):
+    """Cortex between the white matter and the space an artery lies in, and on the bare white matter that the dataset
+    has on the temporal pole and the limen, where they face the lateral fissure. Changes L."""
+    room = room & (L == 0)
+    about = (L == 0) & (ndi.distance_transform_edt(~fissure, sampling=g.h) < POLE)
+    x = np.abs(g.lo[0] + (np.arange(L.shape[0]) + 0.5) * g.h)
+    about[x < PERFORATED] = False       # the anterior perforated substance has no such cortex
+    white = np.isin(L, [i + 1 for i, c in enumerate(cls) if c == 'WM'])
+    far = ndi.distance_transform_edt(~room, sampling=g.h)
+    cortex = np.isin(L, [i + 1 for i, c in enumerate(cls) if c == 'C'])
+    d, near = ndi.distance_transform_edt(~cortex, sampling=g.h, return_indices=True)
+    m = white & (((far < LINING) & (d < LINING + 1)) | ((ndi.distance_transform_edt(~about, sampling=g.h) < LINING) & (d < POLE)))
+    L[m] = L[tuple(n[m] for n in near)]
+    print('cortex laid between arteries and white matter: %.1f ml' % (m.sum() * g.h ** 3 / 1000))
 
 
 # ---------------------------------------------------------------- what the scans show
@@ -785,11 +847,26 @@ def main():
     L[contested] = 0
     print('labelled; %d voxels claimed by two parts (%.0fs)' % (contested.sum(), time.time() - t0))
 
+    # The brainstem as the scans have it (tools/build_stem.py).
+    if not meta.get('stem'):
+        sys.exit('Run tools/build_stem.py on this atlas first.')
+    import build_stem
+    stem = build_stem.Stem(meta['parts'], lambda m, mirror: atlas_mesh(m, buf, mirror))
+    build_stem.shaped(stem, L, names, cls, g)
+
     # 2. Vessels, nerves and dura.
+    if not meta.get('led'):
+        whole = close_gaps(L.copy(), cls, names, g.h, contested)     # the brain before any vessel has cut into it
+        buf = led(meta, buf, whole, cls, g)
+        del whole
+        print('arteries led through the sulci (%.0fs)' % (time.time() - t0))
+    vault = cKDTree(atlas_mesh(next(m for m in meta['parts'] if m['id'] == B.DURA_SAC), buf)[0])
     carve = np.zeros(g.shape, bool)
     barrier = np.zeros(g.shape, bool)
     ventricular = np.zeros(g.shape, bool)
     plexus = np.zeros(g.shape, bool)
+    fissure = np.zeros(g.shape, bool)      # the middle cerebral artery in the fissure and the sulci
+    cortical = np.zeros(g.shape, bool)     # every artery that has cortex about it
     lo_w, hi_w = g.lo, g.lo + np.array(g.shape) * g.h
     ncarve = 0
     for m in meta['parts']:
@@ -821,6 +898,12 @@ def main():
             got = solid(v, f, g)
             if got:
                 paint(target, got[0], got[1], True)
+                if kind == 'artery' and group in courses.GROUPS:
+                    paint(cortical, got[0], got[1], True)
+                    if group == 'Middle cerebral artery':
+                        at = np.argwhere(got[1])
+                        at = at[vault.query(g.lo + (at + got[0] + 0.5) * g.h)[0] > CONVEX] + got[0]
+                        fissure[tuple(at.T)] = True
                 if re.search('choroid plexus', nm, re.I):
                     paint(plexus, got[0], got[1], True)
                 if VENTRICULAR.search(nm):
@@ -855,6 +938,7 @@ def main():
         q = np.rint(a + (b - a) * t).astype(np.int64)
         carve[q[:, 0], q[:, 1], q[:, 2]] = True
     del depth
+    carve |= ndi.binary_dilation(fissure, iterations=CARVE_MARGIN)
     vent_labels = [i + 1 for i, c in enumerate(cls) if c == 'V']
     carve &= ~np.isin(L, vent_labels)          # a vessel in a ventricle stays in it, not in a tunnel
     taken = (carve & (L > 0)).sum()
@@ -901,6 +985,8 @@ def main():
         parts.append(dict(id=i, name=n, cls=c))
         names.append(n)
         cls.append(c)
+    lined(L, names, cls, g, carve & ndi.binary_dilation(cortical, iterations=CARVE_MARGIN + 1), fissure)
+    build_stem.shaped(stem, L, names, cls, g, carve | barrier)      # what has closed about it since
     L = by_scans(L, names, cls, g, plexus)
     L = tidy(L, len(parts))
     print('fitted to the scans (%.0fs)' % (time.time() - t0))

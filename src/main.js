@@ -1203,9 +1203,10 @@ function sphereNearDist(part) {
 // ---- venous sinuses seen from outside the dura
 //
 // The dura's outer face runs over them, and shows each as a band; over the cavernous sinuses it is a
-// leaf of dura of their own, seen from the brain's side. Pointing at the band is pointing at the sinus in it.
+// leaf of dura of their own, seen from the brain's side, and over the intercavernous sinuses the diaphragma
+// sellae. Pointing at the band is pointing at the sinus in it.
 
-const BANDED = /superior sagittal sinus|sinus confluence|transverse sinus|sigmoid sinus|occipital sinus|marginal sinus|^(right|left) cavernous sinus/i;
+const BANDED = /superior sagittal sinus|sinus confluence|transverse sinus|sigmoid sinus|occipital sinus|marginal sinus|^(right|left) cavernous sinus|intercavernous sinus/i;
 const BAND_REACH = 9; // mm from the dura's outer face to the sinus, at most
 let bandStale = false;
 let bands = null;     // for each part of the dura that shows some: { part, own: [sinus part or null per vertex], vertex: the sinus's nearest, key }
