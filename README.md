@@ -19,15 +19,11 @@ described further down. `#train` and `#compete` in the address go straight to ei
 On phones and tablets, which have far less memory, the page draws at no more than 1.5 device
 pixels to the CSS pixel, without shadows, and the shaders that draw cut walls take fewer steps
 (`LOW_POWER` in `src/carve.js`). `?quality=low` or `?quality=high` in the address overrides the
-guess. A phone's graphics chip needs memory for every triangle it is sent, seen or not, and some
-(the PowerVR in recent Pixels) lose the graphics context at about two million a frame. So a phone
-draws lighter meshes, 1.0 of the 3.5 million triangles, none further than 0.2 mm from the whole
-surface and thin tubes closer still (`data/atlas-lite.bin`, made by `tools/build_lite.py`;
-`?lite=0` or `?lite=1` overrides); clicking, the tools, the grids and Compete scoring still work
-from the whole meshes. On top of that it leaves out what cannot be seen: everything inside the
-skull while the dura is whole (0.15 million triangles are drawn with the skull closed, 0.23 with
-a flap out), once the dura is cut whatever inside lies outside the cut's outline on the screen
-(0.3 to 0.5 million, by angle), and the deep brain while the cortex is whole (`unseen` in `src/main.js`; checked pixel
+guess. Shadows are off because a Pixel 10's PowerVR chip loses the graphics within seconds of
+drawing them (measured on the phone). For speed, a phone leaves out what cannot be seen: everything
+inside the skull while the dura is whole (0.7 of 3 million triangles are drawn with the skull
+closed, about 1 million with a flap out), once the dura is cut whatever inside lies outside the cut's
+outline on the screen (1.2 to 2 million, by angle), and the deep brain while the cortex is whole (`unseen` in `src/main.js`; checked pixel
 for pixel against drawing everything, from 54 directions in each state). The pia, which shows only where brain has been
 taken, is left out until then on every device. Each voxel volume is sent to the graphics card only
 once something has been cut into it, and what a stroke changes is sent once a frame, not with each
@@ -36,8 +32,7 @@ is sent whole: measured on the phone, its driver loses the graphics within about
 part of a 3D texture, and never did when the whole was sent (`sendCells`). If the browser takes the graphics context away, the page asks
 for it back and redraws what was there, from then on at one pixel per CSS pixel on a phone
 (elsewhere, after a second loss and without shadows); the notice says what the page was doing,
-and the next visit keeps it. A phone that lost its graphics here in the last three days starts at
-one pixel per CSS pixel and without antialiasing (`SAFER`; `?quality=high` overrides). If the browser gives the page no 3D graphics at all, which Chrome
+and the next visit keeps it. If the browser gives the page no 3D graphics at all, which Chrome
 does to a site after its graphics have crashed there, the page says so and shows that record.
 
 ## Controls
@@ -386,7 +381,7 @@ in `src/config.js`, each browser keeps its own.
     compete/agents.md    the manual an agent is given
     server/              the score service and how to set it up
     vendor/              three.js 0.160 (MIT)
-    data/                atlas.bin + atlas.json + orbits.json + atlas-lite.*, generated
+    data/                atlas.bin + atlas.json + orbits.json, generated
     source-meshes/       BodyParts3D .obj files the data is built from (not in the repository)
     tools/build_data.py  rebuilds the atlas in data/ from source-meshes/
     tools/facial.py, tools/labyrinth.py  the internal acoustic canal, CN VII and VIII, and the
@@ -406,9 +401,6 @@ in `src/config.js`, each browser keeps its own.
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
-    tools/build_lite.py  makes the lighter meshes phones draw, data/atlas-lite.*, with meshoptimizer
-                         (tools/simplify.cpp says how to build it); run it after anything that
-                         changes data/atlas.bin, or phones fall back to the whole meshes
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
 

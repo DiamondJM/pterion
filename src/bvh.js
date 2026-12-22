@@ -8,12 +8,6 @@
 
 const LEAF = 6; // triangles per leaf
 
-/**
- * A mesh's whole index. On a phone a mesh may be drawn from a lighter index (main.js, lite meshes);
- * the whole one, kept in userData, is what the tools, the grids and picking work from.
- */
-export const fullIndex = (g) => g.userData.fullIndex || g.index;
-
 export class MeshBVH {
   /** @param {Float32Array} pos xyz per vertex  @param {Uint16Array|Uint32Array} idx three per triangle */
   constructor(pos, idx) {

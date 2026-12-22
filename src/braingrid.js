@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { VOXEL, sendCells } from './carve.js';
-import { MeshBVH, fullIndex } from './bvh.js';
+import { MeshBVH } from './bvh.js';
 
 // Which cells of the grid are brain, and which part of it, for the aspirator and the burr.
 //
@@ -89,7 +89,7 @@ export class BrainGrid {
     for (let b = 0; b < this.parts.length; b++) {
       const p = this.parts[b], g = p.mesh.geometry, bb = g.boundingBox;
       if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
-      if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, fullIndex(g).array);
+      if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
       const ts = this.inside(p, ox, cy, cz);
       for (let k = 0; k < ts.length; k += 2) {
         const f0 = (ox + ts[k] - v.min.x) / VOXEL - 0.5, f1 = (ox + ts[k + 1] - v.min.x) / VOXEL - 0.5;
