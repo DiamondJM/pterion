@@ -20,15 +20,17 @@ On phones and tablets, which have far less memory, the page draws at no more tha
 pixels to the CSS pixel, without shadows, and the shaders that draw cut walls take fewer steps
 (`LOW_POWER` in `src/carve.js`). `?quality=low` or `?quality=high` in the address overrides the
 guess. A phone's graphics chip needs memory for every triangle it is sent, seen or not, so there
-the page leaves out what cannot be seen: everything inside the skull while it is whole (0.7 of
-3 million triangles are drawn), everything under the dura while that is whole, and the deep brain
-while the cortex is whole (`unseen` in `src/main.js`; checked pixel for pixel against drawing
-everything, from 54 directions in each state). The pia, which shows only where brain has been
+the page leaves out what cannot be seen: everything inside the skull while the dura is whole
+(0.7 of 3 million triangles are drawn with the skull closed, 0.87 million with a flap out), once
+the dura is cut whatever inside lies outside the cut's outline on the screen (1.2 to 2 million,
+by angle), and the deep brain while the cortex is whole (`unseen` in `src/main.js`; checked pixel
+for pixel against drawing everything, from 54 directions in each state). The pia, which shows only where brain has been
 taken, is left out until then on every device. Each voxel volume is sent to the graphics card only
 once something has been cut into it. If the browser takes the graphics context away, the page asks
 for it back and redraws what was there, from then on at one pixel per CSS pixel on a phone
 (elsewhere, after a second loss and without shadows); the notice says what the page was doing,
-and the next visit keeps it. If the browser gives the page no 3D graphics at all, which Chrome
+and the next visit keeps it. A phone that lost its graphics here in the last three days starts at
+one pixel per CSS pixel and without antialiasing (`SAFER`; `?quality=high` overrides). If the browser gives the page no 3D graphics at all, which Chrome
 does to a site after its graphics have crashed there, the page says so and shows that record.
 
 ## Controls

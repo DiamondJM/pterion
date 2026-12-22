@@ -24,18 +24,24 @@ const clamp = THREE.MathUtils.clamp;
 
 // ---------------------------------------------------------------- renderer
 
-// On a phone the canvas is drawn at no more than 1.5 device pixels to the CSS pixel: at 2 or 3 the
-// buffers alone take tens of megabytes of a graphics memory the volumes in carve.js already crowd.
-let FULL_DPR = Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.5 : 2);
-
 // What the page was doing when the graphics were last lost, kept for the next visit (see gpuLost).
 const GPU_LOST = 'pterion-gpu-lost';
 const lastLoss = () => { try { return JSON.parse(localStorage.getItem(GPU_LOST)); } catch { return null; } };
-const lossLine = (l) => l && `${new Date(l.at).toLocaleString()}: lost ${l.t} s after loading, while ${l.doing}; ${l.tris} triangles a frame at ${l.dpr}x; ${l.gpu}.`;
+const lossLine = (l) => l && `${new Date(l.at).toLocaleString()}: lost ${l.t} s after loading, while ${l.doing}; `
+  + `${l.tris} triangles${l.calls ? ` in ${l.calls} draws` : ''} a frame at ${l.dpr}x${l.aa === false ? ', no antialiasing' : ''}`
+  + `${l.ago !== undefined ? `, last frame ${l.ago} ms before` : ''}${l.live ? `; cut volumes on the GPU: ${l.live}` : ''}`
+  + `${l.safer ? '; lighter mode' : ''}; ${l.gpu}.`;
+// A phone whose graphics were lost here in the last three days starts lighter: one pixel to the CSS
+// pixel and no antialiasing (?quality=high goes back to the usual). Otherwise a phone draws at no more
+// than 1.5 device pixels to the CSS pixel: at 2 or 3 the buffers alone take tens of megabytes of a
+// graphics memory the volumes in carve.js already crowd.
+const earlierLoss = lastLoss();
+const SAFER = LOW_POWER && !!earlierLoss && Date.now() - earlierLoss.at < 3 * 864e5 && !/[?&]quality=high\b/.test(location.search);
+let FULL_DPR = SAFER ? 1 : Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.5 : 2);
 
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: !SAFER, alpha: true, stencil: true });
 } catch (err) {
   // The browser gives no 3D graphics to the page: most often because they crashed here before
   // and Chrome has turned them off for the site until it is restarted.
@@ -87,14 +93,16 @@ scene.environment = makeEnvironment();
 let contextLosses = 0, restoreWait = 0;
 const gpuNote = $('#gpu-note');
 const loadedAt = performance.now();
-let turnedAt = -1e9, framesDrawn = 0;
+let turnedAt = -1e9, framesDrawn = 0, drawnAt = 0;
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
   contextLosses++;
   const now = performance.now(), hidden = document.visibilityState === 'hidden';
   const loss = {
     at: Date.now(), t: Math.round((now - loadedAt) / 1000), gpu: GPU, dpr: renderer.getPixelRatio(),
-    tris: renderer.info.render.triangles.toLocaleString('en'), frames: framesDrawn,
+    tris: renderer.info.render.triangles.toLocaleString('en'), calls: renderer.info.render.calls, frames: framesDrawn,
+    ago: Math.round(now - drawnAt), aa: !SAFER, safer: SAFER,
+    live: [['bone', carve], ['dura', torn], ['brain', resect], ['pia', pial]].filter(([, v]) => v?.live).map(([k]) => k).join(', ') || 'none',
     doing: hidden ? 'in the background'
       : `${now - turnedAt < 1500 ? 'turning the head' : 'still'} (${loaded ? `tool ${state.tool}${carve?.active ? ', bone cut' : ''}${torn?.active ? ', dura open' : ''}` : 'still loading'})`,
   };
@@ -4808,7 +4816,25 @@ function sealSetup(box) {
     if ((p.kind === 'brain' && p.matKey !== 'grey' || p.kind === 'ventricle') && !through) sealBrain.push(p);
   }
 }
-const NONE = [], offLists = [];
+//
+// Once the dura is cut, what lies under it can be seen only through the cuts. So anything inside
+// whose outline on the screen misses the outline of the cut dura is left out as well. That test
+// is the boxes' corners projected, so it errs on the side of drawing.
+const NONE = [], offLists = [], behindBone = [], vCorner = new THREE.Vector3(), openBox = new THREE.Box3();
+/** The screen rectangle (normalized device coordinates) a box covers, or null if it reaches behind the camera. */
+function screenRect(box, cam, out) {
+  out[0] = out[1] = Infinity; out[2] = out[3] = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    vCorner.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+    vCorner.applyMatrix4(cam.matrixWorldInverse);
+    if (vCorner.z > -cam.near) return null;
+    vCorner.applyMatrix4(cam.projectionMatrix);
+    out[0] = Math.min(out[0], vCorner.x); out[1] = Math.min(out[1], vCorner.y);
+    out[2] = Math.max(out[2], vCorner.x); out[3] = Math.max(out[3], vCorner.y);
+  }
+  return out;
+}
+const openRect = [0, 0, 0, 0], partRect = [0, 0, 0, 0];
 function unseen(cam) {
   let level = 0;
   offLists.length = 0;
@@ -4816,12 +4842,28 @@ function unseen(cam) {
   if (!resect.active) offLists.push(pias);
   if (skullBox && !state.section.on && state.boneOpacity >= 1 && !skullBox.containsPoint(cam.position)
     && cam.position.y - controls.target.y > -0.3 * cam.position.distanceTo(controls.target)) {
-    if (!carve.active && wholeBone.every((p) => p.shown)) level = 3;
-    else if (!torn.active && wholeDura.every((p) => p.shown)) level = 2;
-    else if (!resect.active && wholeCortex.every((p) => p.shown)) level = 1;
+    if (wholeBone.every((p) => p.shown) && wholeDura.every((p) => p.shown)) {
+      level = carve.active || torn.active ? 2 : 3;
+      // Inside the skull and out of sight of the cut dura (or, while it is whole, all of it).
+      behindBone.length = 0;
+      openBox.makeEmpty();
+      if (torn.active) openBox.copy(torn.bounds);
+      const open = openBox.isEmpty() ? null : screenRect(openBox.expandByScalar(3), cam, openRect);
+      if (openBox.isEmpty() || open) {
+        for (const p of sealSkull) {
+          if (!p.mesh.visible) continue;
+          const r = open && screenRect(p.mesh.geometry.boundingBox, cam, partRect);
+          if (!open || (r && (r[2] < open[0] || r[0] > open[2] || r[3] < open[1] || r[1] > open[3]))) behindBone.push(p);
+        }
+        offLists.push(behindBone);
+      }
+    }
+    if (!resect.active && wholeCortex.every((p) => p.shown)) {
+      offLists.push(sealBrain);
+      if (!level) level = 1;
+    }
   }
   if (level !== sealedAs) { sealedAs = level; invalidateShadows(); }
-  offLists.push([NONE, sealBrain, sealDura, sealSkull][level]);
   return offLists;
 }
 const drawScene = renderer.render.bind(renderer), sealed = [];
@@ -4855,6 +4897,7 @@ function frame(now) {
     renderHighlightMask();
     renderer.render(scene, camera);
     framesDrawn++;
+    drawnAt = performance.now();
     updateOrient();
     drawArrows();
   }
