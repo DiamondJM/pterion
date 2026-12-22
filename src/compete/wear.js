@@ -92,11 +92,17 @@ const mix = (p, q, f) => p.map((v, k) => v + (q[k] - v) * f);
 const apart = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 
 export class Wear {
-  /** `step` is one of read()'s in film.js; the volumes are as they stood before it. */
-  constructor(step, carve, torn) {
+  /**
+   * `step` is one of read()'s in film.js; the volumes are as they stood before it. The tool takes bone, or dura (the
+   * knife), or brain with the pia on it (the aspirator); what else the stroke changed comes at its end.
+   */
+  constructor(step, { carve, torn, resect, pial }) {
     this.step = step;
     this.bone = new Patch(carve, step.cut);
     this.dura = new Patch(torn, step.dura);
+    this.soft = step.tool === 'aspirator' ? [new Patch(resect, step.brain), new Patch(pial, step.pia)] : [];
+    this.under = step.tool === 'knife' ? [this.dura] : step.tool === 'aspirator' ? this.soft : [this.bone]; // what the tool goes over
+    this.all = [this.bone, this.dura, ...this.soft];
     this.rewind();
   }
 
@@ -107,10 +113,10 @@ export class Wear {
     this.at = null;   // where the tool is: { a, b }
   }
 
-  /** Go to time t within the stroke. True if bone or dura changed. */
+  /** Go to time t within the stroke. True if anything changed. */
   to(t, renderer) {
     const { path, open } = this.step.how, { r } = this.step;
-    if (t < this.t) { this.bone.restore(); this.dura.restore(); this.rewind(); }
+    if (t < this.t) { for (const p of this.all) p.restore(); this.rewind(); }
     this.t = t;
     while (this.k < path.length && path[this.k].t <= t) this.cut(path[this.k++], r);
     const last = path[this.k - 1], next = path[this.k];
@@ -119,20 +125,20 @@ export class Wear {
       this.cut({ a: mix(last.a, next.a, f), b: next.b && mix(last.b, next.b, f), on: true }, r);
     }
     while (this.opened < open.length && open[this.opened].t <= t) { const h = open[this.opened++]; this.dura.take(h.a, h.b, h.r); }
-    const bone = this.bone.upload(renderer), dura = this.dura.upload(renderer);
-    return bone || dura;
+    return this.all.map((p) => p.upload(renderer)).some(Boolean);
   }
 
   /** Cut from where the tool is to p, or only at p if it was put down there. */
   cut(p, r) {
     const was = p.on ? this.at : null;
+    const take = (a, b) => { for (const u of this.under) u.take(a, b, r); };
     if (!p.b) {
-      this.bone.take(was ? was.a : p.a, p.a, r);
+      take(was ? was.a : p.a, p.a);
     } else if (!was) {
-      this.bone.take(p.a, p.b, r);
+      take(p.a, p.b);
     } else {
       const n = Math.min(50, Math.max(1, Math.ceil(Math.max(apart(was.a, p.a), apart(was.b, p.b)) / FILL)));
-      for (let k = 1; k <= n; k++) this.bone.take(mix(was.a, p.a, k / n), mix(was.b, p.b, k / n), r);
+      for (let k = 1; k <= n; k++) take(mix(was.a, p.a, k / n), mix(was.b, p.b, k / n));
     }
     this.at = { a: p.a, b: p.b };
   }

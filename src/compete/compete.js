@@ -21,8 +21,11 @@ const ABOUT = {
   'pterional': 'A right frontotemporal craniotomy: one flap, in front of and below the pterion rather than centred on it, with the sphenoid ridge drilled flat and the orbit left closed.',
   'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and an osteotomy of the orbital bar: a McCarty keyhole, the lateral wall cut down to the inferior orbital fissure, the malar eminence and the arch root cut, and the roof and rim cut to the foramen. The bone has to come away in pieces.',
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
+  'temporal-lobectomy': 'A right temporal craniotomy, the dura opened, and the front 4 to 5 cm of the temporal lobe taken out with the hippocampus, the parahippocampal gyrus, the uncus and the lower third of the amygdala. The temporal pole earns more if it comes out in one large piece.',
 };
-const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral' };
+const TITLES = { 'pterional': 'Pterional', 'orbitozygomatic': 'Orbitozygomatic', 'far-lateral': 'Far lateral', 'temporal-lobectomy': 'Temporal lobectomy' };
+/** What an operation is called in a sentence. */
+const called = (id) => (id === 'temporal-lobectomy' ? TITLES[id] : `${TITLES[id]} approach`);
 // Framed 2x-Retina WebGL preview angles for the lobby's specimen window (aspect 2:1).
 const PREVIEW_VIEWS = {
   'pterional': { az: 78, el: 10, target: [-18, -6, 16], dist: 420 },
@@ -30,6 +33,8 @@ const PREVIEW_VIEWS = {
   'far-lateral': { az: 150, el: -22, target: [-12, -22, -20], dist: 390 },
 };
 const SURFACE = ['group:Cortical veins', 'group:Middle cerebral artery'];
+// No picture in the lobby until there is a run to make one from (tools/build_openings.py).
+const UNPICTURED = new Set(['temporal-lobectomy']);
 const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
 let chosen = OPERATIONS[0];   // the operation picked in the lobby
@@ -41,7 +46,7 @@ const operations = {};
 /** The bone a real run of this operation left, for the lobby's picture (tools/build_openings.py), or null. */
 const opening = (id) => fetch(`data/compete/${id}-opening.bin`, { cache: 'no-cache' })
   .then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : null)).catch(() => null);
-const operation = (id) => operations[id] || (operations[id] = Promise.all([loadOperation(id), opening(id)])
+const operation = (id) => operations[id] || (operations[id] = Promise.all([loadOperation(id), UNPICTURED.has(id) ? null : opening(id)])
   .then(([op, cut]) => Object.assign(op, { opening: cut }))
   .catch((err) => { delete operations[id]; throw err; }));
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -119,7 +124,7 @@ window.addEventListener('beforeunload', (e) => { if (active()) e.preventDefault(
 // as in a run. A structure counts as it does in the operation that treats it most seriously,
 // and the left side as the right.
 
-const SEVERITY = ['critical+', 'critical', 'major+', 'major', 'orbital', 'minor+', 'minor'];
+const SEVERITY = ['critical+', 'critical', 'deep', 'major+', 'major', 'orbital', 'minor+', 'minor'];
 const NO_CAPS = { dura: Infinity, brain: Infinity, vessels: Infinity, orbit: Infinity };
 const mirror = (n) => n.replace(/\b(Left|left|Right|right)\b/g, (w) => ({ Left: 'Right', left: 'right', Right: 'Left', right: 'left' })[w]);
 let trainer = null;
@@ -200,7 +205,8 @@ async function lobby() {
   try {
     const op = await operation(id);
     if (id !== chosen) return;
-    const goals = [...op.zones.map((z) => [z.title, z.points]), ...(op.flap.points ? [['Bone flap in one piece', op.flap.points]] : [])];
+    const goals = [...op.zones.map((z) => [z.title, z.points]), ...(op.flap.points ? [['Bone flap in one piece', op.flap.points]] : []),
+      ...(op.dura ? [['Dura opened', op.dura.points]] : []), ...(op.piece ? [['Temporal pole in one piece', op.piece.points]] : [])];
     $('#op-goals').replaceChildren(...goals.map(([t, p]) => el('li', '', t, el('span', '', `${p} points`))));
   } catch (err) {
     $('#op-goals').replaceChildren(el('li', '', `This operation could not be loaded (${err.message}). Try reloading the page.`));
@@ -319,7 +325,7 @@ function opPreviewBox(carve, op) {
     }
     return x0 > x1 ? null : { x0, y0, z0, x1, y1, z1 };
   }
-  for (const zone of op.zones) {
+  for (const zone of op.zones.filter((z) => !z.of)) {
     const cells = zone.at;
     for (let k = 0; k < cells.length; k++) {
       const i = cells[k];
@@ -360,7 +366,7 @@ function cutApproach(carve, renderer, op) {
   atlas.grid.showSolid(renderer, b);
   const label = op.label, solid = carve.solid.image.data, d = carve.data;
   const nx = carve.nx, ny = carve.ny, sl = nx * ny;
-  for (const zone of op.zones) {
+  for (const zone of op.zones.filter((z) => !z.of)) {
     const cells = zone.at;
     for (let k = 0; k < cells.length; k++) d[cells[k]] = 255;
   }
@@ -434,7 +440,7 @@ function prewarmOps() {
   prewarmingCuts = true;
   (async () => {
     for (const other of OPERATIONS) {
-      if (cutCache.has(other)) continue;
+      if (cutCache.has(other) || UNPICTURED.has(other)) continue;
       await previewSettled;
       await idleYield(150);
       if (document.body.dataset.screen !== 'compete' || active()) break;
@@ -461,6 +467,8 @@ async function showApproachPreview(id) {
   if (!out) return;
   const mine = ++previewToken;
   stopPreviewLoop();
+  $('#approach-stage').hidden = UNPICTURED.has(id);
+  if (UNPICTURED.has(id)) return;
   previewSettled = new Promise((r) => { resolvePreviewSettled = r; });
   try {
     const [op] = await Promise.all([operation(id), atlas.ready]);
@@ -737,7 +745,7 @@ $('#enter-form').addEventListener('submit', async (e) => {
 $('#dry-run').addEventListener('click', (e) => launchHuman(e.currentTarget, { dryRun: true }));
 
 const manualAt = () => new URL('compete/agents.md', location.href.split(/[?#]/)[0]).href;
-const task = (name, key, nick) => `a right ${TITLES[chosen].toLowerCase()} approach (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key)${nick ? ` and the nickname ${JSON.stringify(nick)} (give it as nickname)` : ''}`;
+const task = (name, key, nick) => `a right ${called(chosen).toLowerCase()} (surgery: ${JSON.stringify(chosen)}), as the agent of ${JSON.stringify(name)}, with my agent key ${JSON.stringify(key)} (give it to pterion.start as key)${nick ? ` and the nickname ${JSON.stringify(nick)} (give it as nickname)` : ''}`;
 const promptText = (name, key, nick) => `Read ${manualAt()} and follow it to perform ${task(name, key, nick)} in Pterion's competition.`;
 
 async function copyText(text, btn, idleText) {
@@ -805,7 +813,7 @@ let dialogState = { prompt: '', manual: '', name: '' };
 async function refreshAgentDialog(name, key, nick) {
   const prompt = promptText(name, key, nick);
   dialogState = { prompt, manual: '', name };
-  $('#agent-target-op').textContent = `Right ${TITLES[chosen]} approach`;
+  $('#agent-target-op').textContent = `Right ${called(chosen)}`;
   $('#agent-target-slug').textContent = chosen;
   $('#agent-target-user').textContent = `${key && nick ? `${nick}, ` : ''}agent of ${name}`;
   $('#agent-prompt-text').textContent = prompt;
@@ -858,7 +866,8 @@ function stage(op, ...titleNodes) {
   cancelPreview();
   player.close();
   document.body.classList.remove('watching');
-  atlas.beginCompete(op.show);
+  atlas.beginCompete(op.show, op.soft);
+  document.body.classList.toggle('soft-tissue', !!op.soft); // the knife and the aspirator are among the tools (style.css)
   look(op.view);
   lent = true;
   show('app');
@@ -924,7 +933,7 @@ export async function start({ surgery, player, username, model = null, dryRun = 
   atlas.hooks.contact = (drag) => { run.drag = drag; watch(); };
   atlas.hooks.tool = (tool, r, a, b, on) => { if (!run.moves.now) glance(true); run.moves.tool(ms(), tool, r, a, b, on); watch(); };
   atlas.hooks.dura = (from, to, r) => run.moves.dura(ms(), from, to, r);
-  atlas.hooks.stroke = (op_, holes, brain, closed) => { record(op_, holes, brain, closed); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid); weigh(); } };
+  atlas.hooks.stroke = (op_, holes, brain, closed, pia) => { record(op_, holes, brain, closed, pia); run.drag = null; if (active()) { run.stray = strayBone(op, atlas.carve, atlas.grid, atlas); weigh(); const e = strokes().pop(); if (op.piece && brain && e?.brainPiece) note(`Came away in one piece, ${(e.brainPiece / 1000).toFixed(1)} cm³`); } };
   tick();
   note(dryRun ? 'Dry run — hand in any time to see your local score.' : `You can hand in once progress reaches ${HAND_IN}.`);
   clearInterval(run.timer);
@@ -941,11 +950,11 @@ function glance(sure) {
 }
 atlas.controls.addEventListener('change', () => glance()); // a page in the background has few timers, but this comes with every move
 
-/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, the brain it took, the vessels it closed, and how the tool moved. */
-function record(cut, holes, brain, closed) {
+/** Keep a stroke for the replay (see film.js): the bone it took, the dura it opened, the brain and the pia it took, the vessels it closed, and how the tool moved. */
+function record(cut, holes, brain, closed, pia) {
   run.film.push({
     t: Math.round(seconds() * 10) / 10, n: strokes().length, cut: encode(atlas.carve, cut), ...(holes ? { dura: encode(atlas.torn, holes) } : {}),
-    ...(brain ? { brain: encode(atlas.resect, brain) } : {}), ...(closed ? { closed } : {}),
+    ...(brain ? { brain: encode(atlas.resect, brain) } : {}), ...(pia && run.op.soft ? { pia: encode(atlas.pial, pia) } : {}), ...(closed ? { closed } : {}),
     ...run.moves.end(ms()),
   });
 }
@@ -973,12 +982,12 @@ function watch() {
 /** A stroke still under way, as damage() takes it. */
 const live = (drag) => ({
   tool: drag.tool, removed: {}, torn: drag.torn, ...(drag.tool === 'burr' ? { size: atlas.state.burrRadius * 2 } : {}),
-  contacts: [...drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown })),
+  contacts: [...drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown, ...(h.mm3 ? { mm3: h.mm3 } : {}) })),
   ...(drag.closed?.length ? { coagulated: drag.closed.map(atlas.closedAs) } : {}),
   ...(drag.divided ? { divided: [...drag.divided.names] } : {}),
 });
 
-const known = (h) => (h.heading === 'stray' || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
+const known = (h) => (h.heading === 'stray' || h.heading === 'stray-brain' || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
 
 /** Work out both bars as they stand now, show them, and end the run if there has been a critical event. */
 function weigh() {
@@ -986,7 +995,7 @@ function weigh() {
   if (run.drag) all.push(live(run.drag));
   const harm = run.harm = damage(run.op, all);
   const left = Math.min(run.left, unharmed(harm, run.stray)); // the health but for the time
-  const health = healthAt(left, seconds()), bar = $('#hud-health');
+  const health = healthAt(left, seconds(), run.op), bar = $('#hud-health');
   const items = [...harm.items, ...run.stray.items];
   if (left < run.left - 0.2) {
     bar.classList.remove('hit'); void bar.offsetWidth; bar.classList.add('hit');
@@ -1000,7 +1009,7 @@ function weigh() {
   run.left = left;
   if (!harm.critical) run.lastSafety = health;
   run.health = harm.critical ? 0 : health;
-  run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes()).progress;
+  run.progress = harm.critical ? 0 : progressOf(run.op, atlas.carve, strokes(), atlas.resect).progress;
   gauges(run.health, run.progress);
   $('#hud-finish').disabled = !run.dryRun && !ready();
   // A critical event, or safety run out: the run is over, with zero.
@@ -1097,7 +1106,7 @@ export function end(outcome) {
     const all = strokes();
     // The last moments of a stroke can do more harm than was weighed while it was on.
     if (outcome === 'completed' && damage(r.op, all).critical) outcome = 'critical';
-    const at = { carve: atlas.carve, grid: atlas.grid, strokes: all, seconds: (r.ended - r.t0) / 1000 };
+    const at = { carve: atlas.carve, grid: atlas.grid, resect: atlas.resect, brainGrid: atlas.brainGrid, strokes: all, seconds: (r.ended - r.t0) / 1000 };
     let result = evaluate(r.op, { ...at, outcome });
     if (outcome === 'completed' && result.health <= 0) result = evaluate(r.op, { ...at, outcome: outcome = 'critical' }); // nothing was left of safety
     r.result = result;
@@ -1142,10 +1151,10 @@ function verdict(v) {
   const kicker = $('#verdict-kicker');
   if (kicker) {
     kicker.textContent = v.outcome === 'critical' ? (v.critical ? 'CRITICAL EVENT' : 'SAFETY RAN OUT')
-      : run.dryRun ? 'DRY RUN · LOCAL VERDICT' : 'APPROACH VERDICT';
+      : run.dryRun ? 'DRY RUN · LOCAL VERDICT' : run.op.soft ? 'VERDICT' : 'APPROACH VERDICT';
   }
   $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — ${v.critical ? 'critical event' : 'safety ran out'}`
-    : `${run.op.title} approach`;
+    : called(run.op.id);
   $('#verdict-text').textContent = v.outcome === 'critical'
     ? (v.critical ? `${v.critical.name} was ${v.critical.how}${v.critical.depth ? `, ${v.critical.depth.toFixed(1)} mm deep` : ''}. The run ends here, with a score of zero.`
       : 'Safety reached 0. The run ends here, with a score of zero.')

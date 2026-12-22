@@ -44,12 +44,15 @@
 //    two zones of the pterional and orbitozygomatic each gain one cell, under 0.01 of a point (2026-12-21)
 //    Still the same numbers: the air sinuses are hollowed out of the skull (tools/build_sinuses.py). Of the orbitozygomatic's
 //    zones, 72 cells of some 15,000 by the frontal sinus are now air and still have to be opened (2026-12-21)
-export const RULES = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9 };
+// 1 (temporal-lobectomy): the first operation inside the brain. The opening earns 5 of the 50; the rest is for what the
+//    aspirator takes, or cuts free. Only here: dura is opened for nothing, time takes 2 a minute, brain outside the temporal
+//    lobe is stray, and the deep nuclei have grades of their own (2026-12-22)
+export const RULES = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9, 'temporal-lobectomy': 1 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
-export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };
+export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
 export const listed = (r) => r.rules >= BOARD_FROM[r.surgery] && r.rules <= RULES[r.surgery];
-export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral'];
+export const OPERATIONS = ['pterional', 'orbitozygomatic', 'far-lateral', 'temporal-lobectomy'];
 
 export const HEALTH = 50;     // what the health bar starts at: a point of harm takes one off it
 export const PROGRESS = 50;   // what the progress bar can reach: the points of an operation's zones and its flap
@@ -59,8 +62,12 @@ const DURA_HOLE = 2, DURA_PER_CM2 = 2; // for opening the dura at all, and for h
 const CRITICAL_BURR = 1;      // mm of burr in the carotid, vertebral or basilar artery that ends the run
 const CRITICAL_FOOT = 0.5;    // the same for the craniotome's footplate, which is 1 mm thick either way
 const STRAY_FREE = 1.5, STRAY_PER_CM3 = 2, STRAY_CAP = 20;
+// Inside the brain (operations marked `soft`), by the volume the aspirator took or cut loose:
+const GRAVE_MM3 = 10;         // of a part graded critical (putamen, globus pallidus) that ends the run
+const DEEP_TOUCH = 5, DEEP_PER_CM3 = 20, DEEP_CAP = 15; // for a part graded deep (claustrum, caudate): at all, by how much, at most
+const BRAIN_FREE = 0.5, BRAIN_PER_CM3 = 3, BRAIN_CAP = 20; // for brain outside the operation's field
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
-const TIME_PER_MIN = 5;       // health, from the first second, until there is none left
+const TIME_PER_MIN = 5;       // health (an operation may have its own: `drain`), from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
 const OPEN = 0.9;             // share of a line of sight's bone that has to be gone for it to count as open
 const LIFTED = 254;           // a cell of bone that came away in a piece (LIFTED in carve.js)
@@ -122,7 +129,7 @@ const GREAT_SINUS = /superior sagittal sinus|sinus confluence|transverse sinus|s
 // that has only taken the last of the bone off it is already up to half its radius in. So this is where the dura
 // would give (duraStands in main.js), and never past the middle of the ball, which is as deep as is measured.
 const sinusStands = (r) => Math.min(Math.max(1.5, 0.5 * r + 0.5), r);
-const SINUS_BURR = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9 }; // the rules since which it does
+const SINUS_BURR = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9, 'temporal-lobectomy': 1 }; // the rules since which it does
 const LESSER_SINUS = /inferior sagittal sinus|occipital sinus|marginal sinus|petrosal sinus/i;
 const FRONT_THIRD = 2 / 3;   // of the way along the superior sagittal sinus, from the confluence forward
 const SSS_FRONT = 8;         // for closing it there
@@ -175,6 +182,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   const dura = { deep: 0, sum: 0, strokes: 0 };
   const seen = new Map(); // structure -> how it was reached
   const closed = new Map(); // vessel -> what each closing of it costs
+  const took3 = new Map(); // graded part of the brain -> mm3 aspirated
   const cut = new Set(); // sphenoparietal sinuses the knife went through
   const events = []; // critical events: one for each structure and stroke
   const event = (e, name, how, depth = 0) => {
@@ -189,7 +197,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       closed.get(c.name).each.push(closing(grade, c));
     }
     const burr = e.tool === 'burr';
-    // Training only: the aspirator is meant for brain and the knife for dura, so neither is charged
+    // The aspirator is meant for brain and the knife for dura, so neither is charged
     // for those; the vessels they reach count as for the burr.
     const soft = e.tool === 'aspirator' || e.tool === 'knife', knife = e.tool === 'knife';
     if (knife) for (const n of new Set([...(e.divided || []), ...e.contacts.map((c) => c.name)])) if (/sphenoparietal sinus/i.test(n)) cut.add(n);
@@ -207,7 +215,14 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       if (c.kind === 'brain' || c.kind === 'ventricle') {
         if (soft) {
           // Brain is what the aspirator is for, but not the brainstem.
-          if (e.tool === 'aspirator' && ELOQUENT.test(`${c.group} ${c.name}`)) event(e, c.name, 'aspirated');
+          if (e.tool !== 'aspirator') continue;
+          if (ELOQUENT.test(`${c.group} ${c.name}`)) event(e, c.name, 'aspirated');
+          const grade = op.structures[c.name];
+          if (c.kind === 'brain' && (grade === 'critical' || grade === 'deep')) {
+            const mm3 = (took3.get(c.name) || 0) + (Number(c.mm3) || 0);
+            took3.set(c.name, mm3);
+            if (grade === 'critical' && mm3 >= GRAVE_MM3) event(e, c.name, 'aspirated');
+          }
           continue;
         }
         how = ELOQUENT.test(`${c.group} ${c.name}`) ? 'stem' : 'brain';
@@ -223,13 +238,13 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
         if (burr && GREAT_SINUS.test(c.name) && rules >= (SINUS_BURR[op.id] || 0) && Math.round(c.depth * 10) / 10 >= sinusStands((e.size || 6) / 2)) {
           event(e, c.name, 'opened', c.depth);
         }
-        if (e.tool === 'aspirator' && c.kind === 'nerve' && CRANIAL_NERVE.test(c.name)) how = 'nerve';
+        if (e.tool === 'aspirator' && c.kind === 'nerve' && how !== 'critical' && CRANIAL_NERVE.test(c.name)) how = 'nerve';
         if (how === 'free') continue;
         // The footplate runs between bone and dura: of the vessels it meets only those outside the dura.
         if (!burr && !soft && !s.endsWith('+') && how !== 'orbital') continue;
         if (how === 'critical') {
           if (c.depth >= (burr ? CRITICAL_BURR : CRITICAL_FOOT)) {
-            event(e, c.name, 'opened', c.depth);
+            if (c.kind === 'nerve') event(e, c.name, soft ? 'aspirated' : 'injured'); else event(e, c.name, 'opened', c.depth);
           }
           how = 'major';
         }
@@ -250,7 +265,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
     items.push({ heading, name, depth: deep, points });
   };
   const cm2 = strokes.reduce((a, e) => a + (Number(e.torn) || 0), 0) / 100;
-  if (rules >= 3) charge('dura', cm2 > 0 ? DURA_HOLE + DURA_PER_CM2 * cm2 : 0, `Dura opened, ${cm2 < 0.1 ? 'under 0.1' : cm2.toFixed(1)} cm²`);
+  if (op.dura) { /* to be opened: it earns instead (progressOf) */ } else if (rules >= 3) charge('dura', cm2 > 0 ? DURA_HOLE + DURA_PER_CM2 * cm2 : 0, `Dura opened, ${cm2 < 0.1 ? 'under 0.1' : cm2.toFixed(1)} cm²`);
   else charge('dura', 1.5 * Math.max(0, dura.deep - 1) + 0.3 * Math.max(0, dura.sum - dura.strokes), 'Dura', dura.deep);
   for (const h of seen.values()) {
     if (h.how === 'brain' || h.how === 'stem') {
@@ -266,6 +281,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       charge('vessels', (h.cusa ? 1.5 : 0) + 1.5 * Math.max(0, h.deep - GRAZE) + 0.5 * Math.max(0, h.past - 1), h.name, h.deep);
     }
   }
+  for (const [name, mm3] of took3) if (mm3 >= 0.5) charge('brain', Math.min(DEEP_CAP, DEEP_TOUCH * Math.min(1, mm3 / 8) + DEEP_PER_CM3 * mm3 / 1000), name);
   for (const n of cut) charge('vessels', SPHENOPARIETAL.cut, `${n}, cut`);
   // The dearest place a vessel was closed counts in full, and closing it again a quarter.
   for (const [name, { heading, each }] of closed) {
@@ -285,34 +301,46 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   return { lost, items, critical, events };
 }
 
-/**
- * Bone that should have been left: taken outside the operation's field, or from a part of it that
- * has to stay (an orbital wall, the front of the condyle). `carve` and `grid` are the viewer's.
- */
-export function strayBone(op, carve, grid) {
-  const lost = {}, items = [];
+/** Count, by label, the cells of `vol` that are gone and belong to something: `owns(i, row)` says whether cell i does. */
+function tally(op, vol, owns) {
   const count = {};
-  let stray = 0;
-  if (carve.active && !carve.bounds.isEmpty()) {
-    grid.fill();
-    const { min, max } = carve.bounds, b = carve.indexBox(min.x, min.y, min.z, max.x, max.y, max.z);
-    const { nx, ny, data } = carve, own = grid.owner, label = op.label;
-    for (let z = b.z0; z <= b.z1; z++) {
-      for (let y = b.y0; y <= b.y1; y++) {
-        let i = b.x0 + y * nx + z * nx * ny;
-        for (let x = b.x0; x <= b.x1; x++, i++) {
-          if (data[i] <= 127 || own[i] === 0) continue;
-          if (label[i] === 0) stray++;
-          else if (label[i] >= 100) count[label[i]] = (count[label[i]] || 0) + 1;
-        }
+  if (!vol || !vol.active || vol.bounds.isEmpty()) return count;
+  const { min, max } = vol.bounds, b = vol.indexBox(min.x, min.y, min.z, max.x, max.y, max.z), { nx, ny, data } = vol, label = op.label;
+  for (let z = b.z0; z <= b.z1; z++) {
+    for (let y = b.y0; y <= b.y1; y++) {
+      const row = y + z * ny;
+      let i = b.x0 + row * nx;
+      for (let x = b.x0; x <= b.x1; x++, i++) {
+        if (data[i] <= 127 || (label[i] > 0 && label[i] < 100) || !owns(i, row)) continue;
+        count[label[i]] = (count[label[i]] || 0) + 1;
       }
     }
   }
-  const v = op.grid.voxel, cm3 = stray * v ** 3 / 1000;
+  return count;
+}
+
+/**
+ * Bone that should have been left: taken outside the operation's field, or from a part of it that
+ * has to stay (an orbital wall, the front of the condyle). `carve` and `grid` are the viewer's. In an operation inside
+ * the brain the same goes for brain: `soft` is { resect, brainGrid }.
+ */
+export function strayBone(op, carve, grid, soft = null) {
+  const lost = {}, items = [];
+  if (carve.active && !carve.bounds.isEmpty()) grid.fill();
+  const bone = tally(op, carve, (i) => grid.owner[i] !== 0);
+  const v = op.grid.voxel, cm3 = (bone[0] || 0) * v ** 3 / 1000;
   lost.stray = Math.min(STRAY_CAP, STRAY_PER_CM3 * Math.max(0, cm3 - STRAY_FREE));
   if (lost.stray >= 0.05) items.push({ heading: 'stray', name: `Bone taken outside the field, ${cm3.toFixed(1)} cm³`, points: lost.stray });
+  let brain = {};
+  if (op.soft && soft && soft.resect.active) {
+    const g = soft.brainGrid;
+    brain = tally(op, soft.resect, (i, row) => { if (!g.filled[row]) g.column(row); return g.owner[i] !== 0; });
+    const out = (brain[0] || 0) * v ** 3 / 1000;
+    lost.brain = Math.min(BRAIN_CAP, BRAIN_PER_CM3 * Math.max(0, out - BRAIN_FREE));
+    if (lost.brain >= 0.05) items.push({ heading: 'stray-brain', name: `Brain taken outside the temporal lobe, ${out.toFixed(1)} cm³`, points: lost.brain });
+  }
   for (const g of op.guards) {
-    const n = count[g.label] || 0;
+    const n = (g.of === 'brain' ? brain : bone)[g.label] || 0;
     const points = Math.min(g.cap, g.per_mm2 ? n * v * v * g.per_mm2 : n * v ** 3 / 1000 * g.per_cm3);
     if (points >= 0.05) { lost[g.id] = points; items.push({ heading: g.id, name: g.title, points }); }
   }
@@ -323,7 +351,7 @@ const sum = (o) => Object.values(o).reduce((a, v) => a + v, 0);
 /** The health that harm alone has left. */
 export const unharmed = (...harms) => Math.max(0, HEALTH - harms.reduce((a, h) => a + sum(h.lost), 0));
 /** The health bar: what harm has left, less what `seconds` of time have drained. */
-export const healthAt = (left, seconds) => Math.max(0, left - TIME_PER_MIN * seconds / 60);
+export const healthAt = (left, seconds, op = null) => Math.max(0, left - (op?.drain ?? TIME_PER_MIN) * seconds / 60);
 
 // ---------------------------------------------------------------- the operation
 
@@ -333,10 +361,10 @@ export const healthAt = (left, seconds) => Math.max(0, left - TIME_PER_MIN * sec
  * pieces count, bone ground away instead of lifted does not. A line of sight there is lifted when
  * half its cells are.
  */
-function opened(op, carve) {
-  const d = carve.data;
+function opened(op, carve, resect) {
   const share = (z, lifted, drilled, of) => (z.lift ? lifted + Math.min(drilled, lifted) : lifted + drilled) / of;
   return op.zones.map((z) => {
+    const d = z.of === 'brain' ? resect.data : carve.data;
     if (!z.view) {
       let lifted = 0, drilled = 0;
       for (const i of z.at) if (d[i] === LIFTED) lifted++; else if (d[i] > 127) drilled++;
@@ -360,9 +388,12 @@ function opened(op, carve) {
 
 const round = (v, n = 1) => Math.round(v * 10 ** n) / 10 ** n;
 
-/** The progress bar, and what it is made of. May be asked while a stroke is under way. */
-export function progressOf(op, carve, strokes) {
-  const share = opened(op, carve);
+/**
+ * The progress bar, and what it is made of. May be asked while a stroke is under way. `resect` is the brain taken, for an
+ * operation inside it.
+ */
+export function progressOf(op, carve, strokes, resect = null) {
+  const share = opened(op, carve, resect);
   const zones = op.zones.map((z, k) => ({
     id: z.id, title: z.title, about: z.about, points: z.points, opened: round(share[k], 3),
     earned: z.points * Math.min(1, share[k] / z.full),
@@ -372,22 +403,32 @@ export function progressOf(op, carve, strokes) {
   // One flap is the aim: the largest piece counts, and only as far as it is this operation's flap.
   const cm3 = Math.max(0, ...strokes.map((e) => e.freed || 0)) / 1000;
   const flap = op.flap.points * Math.min(1, cm3 / op.flap.full_cm3) * Math.min(1, 2 * fromZones / zonePoints);
-  return { progress: fromZones + flap, zones, flap: { cm3, earned: flap, points: op.flap.points } };
+  // Inside the brain: the dura opened, and the largest piece that came away whole, as far as it is of the temporal lobe.
+  const add = (id, title, points, k) => { zones.push({ id, title, points, opened: round(k, 3), earned: points * Math.min(1, k) }); return points * Math.min(1, k); };
+  let more = 0;
+  if (op.dura) more += add('dura', 'Dura opened', op.dura.points, strokes.reduce((a, e) => a + (Number(e.torn) || 0) + (Number(e.reflected) || 0), 0) / 100 / op.dura.full_cm2);
+  if (op.piece) {
+    const largest = Math.max(0, ...strokes.map((e) => Number(e.brainPiece) || 0)) / 1000;
+    let whole = 0;
+    if (largest) for (const i of op.zones.find((z) => z.id === 'lateral').at) if (resect.data[i] === LIFTED) whole++;
+    more += add('piece', 'Temporal pole in one piece', op.piece.points, Math.min(largest, whole * op.grid.voxel ** 3 / 1000) / op.piece.full_cm3);
+  }
+  return { progress: fromZones + flap + more, zones, flap: { cm3, earned: flap, points: op.flap.points } };
 }
 
 /** Score a run. `outcome` is 'completed' or 'critical'; a critical run scores zero. */
-export function evaluate(op, { carve, grid, strokes, seconds, outcome, rules = RULES[op.id] }) {
+export function evaluate(op, { carve, grid, resect = null, brainGrid = null, strokes, seconds, outcome, rules = RULES[op.id] }) {
   if (carve.nx !== op.grid.size[0] || carve.ny !== op.grid.size[1] || carve.nz !== op.grid.size[2]) {
     throw new Error('The scoring data was made for another version of the atlas: run tools/build_compete.py');
   }
-  const { progress, zones, flap } = progressOf(op, carve, strokes);
-  const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid);
+  const { progress, zones, flap } = progressOf(op, carve, strokes, resect);
+  const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid, { resect, brainGrid });
   const left = unharmed(harm, stray);
   // Both rounded first, so that the two numbers on the screen add up to the third.
-  const alive = outcome === 'completed', health = alive ? round(healthAt(left, seconds)) : 0, done = alive ? round(progress) : 0;
+  const alive = outcome === 'completed', health = alive ? round(healthAt(left, seconds, op)) : 0, done = alive ? round(progress) : 0;
   return {
     rules: RULES[op.id], surgery: op.id, outcome, score: round(health + done), health, progress: done, seconds: Math.round(seconds),
-    time_lost: round(left - healthAt(left, seconds)),
+    time_lost: round(left - healthAt(left, seconds, op)),
     flap: { cm3: round(flap.cm3), earned: round(flap.earned), points: flap.points },
     zones: zones.map((z) => ({ ...z, earned: round(z.earned) })),
     harm: [...harm.items, ...stray.items].sort((a, b) => b.points - a.points)

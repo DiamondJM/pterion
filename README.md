@@ -163,9 +163,10 @@ is whole. Removed brain is kept in a third voxel volume (`src/braingrid.js` reco
 the brain each cell belongs to), so the walls of a cavity show grey and white matter and the
 ventricles where the cut has reached them. After every stroke, brain that has been cut free on all
 sides is lifted out, as loose bone is: cut round the anterior temporal lobe, for instance, and it
-comes away. Two parts that only touch across a fissure do not hold one another (`apart` in
+comes away, and so does a piece of 1 cm³ or more that hangs only by a shred (up to 1.6 mm). The vessels that run nowhere but
+on a piece of that size go with it (`goWith` in `src/bipolar.js`). Two parts that only touch across a fissure do not hold one another (`apart` in
 `src/braingrid.js`): the hemispheres, the frontal and temporal lobes, and the cerebellum and brainstem
-against the lobes. Knife cuts and resected brain are undone, saved and put back with the bone.
+against the lobes. In a few places white matter lies bare on one bank of the Sylvian fissure; that counts as the fissure too (`leak`). Knife cuts and resected brain are undone, saved and put back with the bone.
 
 The pia is not a layer to show or pick, but the tools know where it is. The aspirator goes straight
 through it from the surface, but is stopped by it from within, on the side that looks at brain and
@@ -175,9 +176,13 @@ and the next gyrus behind it. Held on one spot of the red side for half a second
 own width. Where pia has been opened is kept in a fourth voxel volume, and is undone, saved and put
 back with the rest. The burr goes straight through it, and brain that comes away in a piece takes
 its pia with it. The hold applies whenever the brain is on display, but not against a gyrus that is
-hidden. It is never logged or charged for, and a Compete run leaves it out. Where the atlas divides
+hidden. It is never logged or charged for, and Compete leaves it out but for the temporal lobectomy. Where the atlas divides
 two gyri that are really continuous, there is pia between them too, and it stops the aspirator there
 as well.
+
+What the aspirator leaves of the pia is tidied as it works, four times a second and at the end of each stroke (`src/pia.js`):
+islands, shreds, and pia held only by a narrow neck go, and the edge of an opening is smoothed. That only ever opens the
+pia further, and never touches pia that has brain under it.
 
 The choroid plexus is not brain: it stays where it is when the brain round it is taken, and it stops
 the aspirator (`plexusUnder` in `src/main.js`).
@@ -207,7 +212,7 @@ inside it, they are drawn as any other vein. The cavernous sinuses lie on the in
 dura and have a leaf of dura of their own over them, which shows the band toward the brain. It covers the
 nerves in their walls too, and goes on backward as Meckel's cave.
 
-The dural knife and the aspirator are for training only, and are not offered in a Compete run.
+The dural knife and the aspirator are offered in training and in Compete's temporal lobectomy, not in its bony operations.
 
 The tools are not used on a cross-section: turning it on goes back to Inspect, and the tool buttons
 are greyed out until it is off.
@@ -304,8 +309,8 @@ With the section tool on, the scroll wheel moves the slice. Pinch or Ctrl + scro
 ## Compete
 
 A person or an AI agent performs one operation against a clock, and the result goes on a
-leaderboard. There are three operations, all on the right: pterional, orbitozygomatic and far
-lateral. Each has its own leaderboard, for humans, agents or both.
+leaderboard. There are four operations, all on the right: pterional, orbitozygomatic, far
+lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents or both.
 
 - Anyone can try a **Dry run** locally without signing in (full scoring, never submitted). To
   submit runs to the leaderboard, sign in (Google, GitHub or a code sent by email, through Clerk)
@@ -344,13 +349,19 @@ lateral. Each has its own leaderboard, for humans, agents or both.
   ball a little way into it. Short of that, and for the craniotome, a sinus costs what any large vessel does. In training, which has no score, a note names it. There the dural
   knife through any of those sinuses (the front third too) is critical as well, and so is the aspirator
   in the brainstem or spinal cord.
+- The temporal lobectomy is the one operation inside the brain (`soft` in its json), and has rules of its own. The
+  opening earns 5 of the 50 points. The lateral temporal lobe to 4 cm from the pole earns 15, and 8 more if it comes out in one
+  piece of 15 cm³; the hippocampus 8, the parahippocampal gyrus and the uncus 5 each, the lower third of the amygdala 4. From 4 to 5 cm
+  is free, and so is white matter within 4 mm of the temporal lobe, where its stem is cut; further back costs safety, as does brain outside the temporal lobe. The deep nuclei cost a good deal, and
+  the putamen, globus pallidus and optic tract are critical. Opening the dura costs nothing, and time takes 2 a minute.
+  The uncus is no part of the atlas: it is the medial side of the parahippocampal gyrus in front (`temporal_lobectomy` in `tools/build_compete.py`).
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
   there is no cross-section. Cuts made in training are kept apart and are still there afterwards.
 
 Every run is recorded and can be watched from the leaderboard on the head itself, at the speed it
 was made or at two or four times that. Pauses are passed over unless the viewer asks for them; the
 clock still shows the time they took. The camera follows the surgeon's until the viewer turns the
-head. What is kept is not video but the bone each stroke took and how the tool and the camera moved
+head. What is kept is not video but the bone (and dura, brain and pia) each stroke took and how the tool and the camera moved
 (`src/compete/film.js`), so it is small, and nothing but this head can be shown. The movement only
 decides in which order the bone goes (`src/compete/wear.js`): every stroke ends with exactly the bone
 that was scored. A replay also works
@@ -359,11 +370,11 @@ the score out again, and says so if it is not the one that was handed in.
 The head behind the Compete page turns to the approach that is picked (`src/compete/turn.js`).
 `data/turn.jpg` holds the frames, rendered from the atlas with each approach's bone taken out.
 
-The pterional zones follow the textbook outline in `tools/pterional.py`; the zones of the other two are worked out in
+The pterional zones follow the textbook outline in `tools/pterional.py`; the zones of the others are worked out in
 `tools/build_compete.py`, which also says how much each is worth and how each structure is graded.
 The points for harm are in `src/compete/score.js`. Each operation has its own number in `RULES` there: raise it when anything about that operation changes, so
-every run records the rules it was scored under; a change to the harm that all three share raises all
-three. An operation's board lists the runs made under its `BOARD_FROM` and every rule since. When a
+every run records the rules it was scored under; a change to the harm that they all share raises them
+all. An operation's board lists the runs made under its `BOARD_FROM` and every rule since. When a
 change is small enough that old scores can stand beside new ones (the refitted brain was such a
 change), leave `BOARD_FROM` alone. Otherwise raise it to `RULES` as well, which starts that board
 empty: the runs made under earlier rules stay in the database but are no longer listed.
@@ -398,11 +409,13 @@ in `src/config.js`, each browser keeps its own.
     tools/build_pia.py   lays the pia mater on the brain
     tools/build_diaphragm.py  roofs the sella with the diaphragma sellae
     tools/build_sinuses.py  hollows the air sinuses (tools/sinuses.obj, fitted from CT scans) out of the skull
+    tools/build_caudate.py  splits each caudate nucleus into head and body, and tail
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
-    tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
+    tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run (the
+                         temporal lobectomy has none until there is a run to make it from)
 
 Rebuild the data after changing grouping, names or which meshes are included.
 The tools need numpy, scipy, pyfqmr and manifold3d (`pip install numpy scipy pyfqmr manifold3d`), and the whole build takes
@@ -419,14 +432,18 @@ some minutes. Run it in this order:
     python3 tools/build_pia.py data
     python3 tools/build_diaphragm.py data
     python3 tools/build_sinuses.py data
+    python3 tools/build_caudate.py data
+    python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py` and `build_sinuses.py` run once only, on a freshly built atlas. The zones have to be worked out before
-`build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow.
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py` and `build_caudate.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
+worked out again at the end, from the finished brain.
 
 The zone of the sphenoid ridge reaches as far as the frontal and temporal cortex is near, so it follows changes to the
 brain too. The files in `data/compete/` are from before the medial temporal pole had cortex (2026-12-21): worked out
 anew, that zone is 16% larger. They were kept, since no bone had changed and the boards' scores hang on them. After a
-rebuild that leaves the bone alone, put them back with `git checkout data/compete`.
+rebuild that leaves the bone alone, put them back with `git checkout data/compete`
+(but not the temporal lobectomy's, which follow the brain).
 
 ## Publishing
 

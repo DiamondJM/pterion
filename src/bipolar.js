@@ -26,6 +26,8 @@ const TO_SINUS = /vein \(of Labbe\)/i;
 const EITHER = /superficial middle cerebral vein/i;
 const BRAINSTEM = [0, -15, 0]; // the end of a nerve's trunk nearest here is where it starts
 const INNER = /Circle of Willis|Internal carotid|cerebral|Vertebrobasilar|Ophthalmic|Dural|Cortical/;
+// The arteries at the base of the brain: they never go with a piece of brain that comes away (goWith).
+const AT_BASE = /internal carotid|basilar artery|vertebral artery|communicating artery|\((A1|M1|P1|P2)\)/i;
 const ON_DURA = /mening|superior tympanic artery|clivus branch|tentorial|sphenoparietal sinus/i;
 const RESTS = 3;      // mm from the middle of a vessel to the dura it rests on, at most
 const REACH = 14;     // mm: the widest a tube is taken to be
@@ -142,6 +144,27 @@ export class Coagulation {
       const s = tree.nodes[id], v = tree.vessels[s.vessel];
       marks.push([this.parts[s.vessel].id, v.vert[s.points[0] - v.first], 'cut']);
       ids.push(...tree.coagulate(id, true));
+    }
+    if (!ids.length) return null;
+    this.marks.push(...marks);
+    return { marks, ids, parts: this.trim(ids) };
+  }
+
+  /**
+   * Something the vessels lie on goes: `on(at)` says whether a point is on it. A vessel goes with it from where
+   * everything distal is on it too; one that runs on to somewhere else stays. As cutWith.
+   */
+  goWith(on) {
+    const tree = this.ready(), { nodes, gone, vessels } = tree, all = new Uint8Array(nodes.length), marks = [], ids = [];
+    const runs = (s) => this.parts[s.vessel].kind !== 'nerve' && !vessels[s.vessel].either && !vessels[s.vessel].sinus && !ON_DURA.test(this.parts[s.vessel].name) && !/ophthalmic/i.test(this.parts[s.vessel].name) && !AT_BASE.test(this.parts[s.vessel].name);
+    const order = nodes.slice().sort((a, b) => b.d - a.d);
+    for (const s of order) all[s.id] = runs(s) && (gone[s.id] || on(s.c)) && s.kids.every((k) => all[k]) ? 1 : 0;
+    for (const s of order.reverse()) {
+      if (!all[s.id] || gone[s.id] || (s.parent >= 0 && all[s.parent] && !gone[s.parent])) continue;
+      const v = vessels[s.vessel], went = tree.coagulate(s.id, true);
+      if (!went.length) continue;
+      marks.push([this.parts[s.vessel].id, v.vert[s.points[0] - v.first], 'cut']);
+      ids.push(...went);
     }
     if (!ids.length) return null;
     this.marks.push(...marks);

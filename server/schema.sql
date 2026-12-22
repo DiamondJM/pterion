@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS runs (
   id        TEXT PRIMARY KEY,
   at        TEXT NOT NULL,            /* when it was handed in, ISO 8601, UTC */
   rules     INTEGER NOT NULL,         /* RULES in src/compete/score.js when it was scored */
-  surgery   TEXT NOT NULL,            /* pterional, orbitozygomatic, far-lateral */
+  surgery   TEXT NOT NULL,            /* pterional, orbitozygomatic, far-lateral, temporal-lobectomy */
   player    TEXT NOT NULL,            /* human or agent */
   username  TEXT NOT NULL,            /* the account's name when submitted (boards read users.username). For an agent, its person's */
   model     TEXT,                     /* the agent's model, as in 'Claude Opus 5.5'; null for a human */

@@ -39,6 +39,9 @@ function apart(p, q) {
   return other.group === 'Cerebellum' || other.group === 'Brainstem';
 }
 
+/** 1 for the gyri over the Sylvian fissure, 2 for those under it, 3 for white matter, else 0 (see `leak`). */
+const bank = (p) => (p.group === 'Frontal lobe' || /postcentral gyrus/i.test(p.name) ? 1 : p.group === 'Temporal lobe' ? 2 : /cerebral white matter/i.test(p.name) ? 3 : 0);
+
 const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
 /** How pale each tissue's cut face is (see brainWallUniforms in carve.js). */
 const TONE = { nucleus: 0, grey: 0.4, limbic: 0.55, white: 1 };
@@ -54,6 +57,7 @@ export class BrainGrid {
     this.n1 = this.parts.length + 1;
     this.apart = new Uint8Array(this.n1 * this.n1); // by owner of one cell * n1 + owner of the next
     this.parts.forEach((p, i) => this.parts.forEach((q, j) => { if (apart(p, q)) this.apart[(i + 1) * this.n1 + j + 1] = 1; }));
+    this.bank = new Uint8Array([0, ...this.parts.map(bank)]);
     this.owner = new Uint8Array(n);                // 0 = not brain, else index into parts + 1
     this.filled = new Uint8Array(ny * nz);         // columns worked out so far
     this.mark = new Uint8Array(n);
@@ -215,17 +219,34 @@ export class BrainGrid {
   }
 
   /**
-   * Pieces of brain the operation in progress has cut loose from the rest, as in BoneGrid: each is
-   * { cells, box, volume }. Nothing bridges a gap here: brain is joined to brain only where it touches,
-   * and not where two parts touch across a fissure (see `apart`).
+   * In a few places the cortex of one bank of the Sylvian fissure is missing, and its white matter lies bare against the
+   * gyrus of the other bank. That is the fissure too: whether white matter `i` and gyrus `j` touch so, which shows
+   * by a gyrus of the first bank within 4 mm of the white matter.
    */
-  freePieces(op) {
+  leak(i, j) {
+    const b = this.bank, own = this.owner, nx = this.vol.nx, sl = nx * this.vol.ny;
+    let g = b[own[j]];
+    if (b[own[i]] !== 3) { const k = i; i = j; j = k; g = b[own[j]]; }
+    if (b[own[i]] !== 3 || (g !== 1 && g !== 2)) return false;
+    for (const s of [1, -1, nx, -nx, sl, -sl]) for (let k = 1; k <= 5; k++) if (b[own[i + k * s]] === 3 - g) return true;
+    return false;
+  }
+
+  /**
+   * Pieces of brain the operation in progress has cut loose from the rest, as in BoneGrid: each is
+   * { cells, box, volume, parts }, `parts` being how many cells of which part of the brain are in it. Nothing bridges a gap here: brain is joined to brain only where it touches,
+   * and not where two parts touch across a fissure (see `apart`).
+   * With `least` (mm3) it is the pieces that hang by a shred: brain within a cell of what has been taken does not
+   * count as holding, so a neck up to two cells across (1.6 mm) gives. Only pieces that large are looked for.
+   */
+  freePieces(op, least = 0) {
     if (!op || !op.box) return [];
     const v = this.vol, d = v.data, own = this.owner, mark = this.mark, queue = this.queue, filled = this.filled;
     const parted = this.apart, n1 = this.n1;
     const nx = v.nx, sl = nx * v.ny;
     const STEP = [1, -1, nx, -nx, sl, -sl];
-    const isBrain = (j) => { const key = (j / nx) | 0; if (!filled[key]) this.column(key); return own[j] !== 0; };
+    const thin = (j) => d[j + 1] > CUT || d[j - 1] > CUT || d[j + nx] > CUT || d[j - nx] > CUT || d[j + sl] > CUT || d[j - sl] > CUT;
+    const isBrain = (j) => { const key = (j / nx) | 0; if (!filled[key]) this.column(key); return own[j] !== 0 && !(least && thin(j)); };
 
     const seeds = [];
     const b = op.box;
@@ -238,6 +259,9 @@ export class BrainGrid {
           for (let s = 0; s < 6; s++) {
             const j = i + STEP[s];
             if (mark[j] === 0 && d[j] <= CUT && isBrain(j)) { mark[j] = SEED; seeds.push(j); }
+            else if (least && d[j] <= CUT) {
+              for (let q = 0; q < 6; q++) { const j2 = j + STEP[q]; if (mark[j2] === 0 && d[j2] <= CUT && isBrain(j2)) { mark[j2] = SEED; seeds.push(j2); } }
+            }
           }
         }
       }
@@ -255,7 +279,7 @@ export class BrainGrid {
         const i = queue[head++], from = own[i] * n1;
         for (let s = 0; s < 6; s++) {
           const j = i + STEP[s];
-          if (d[j] > CUT || !isBrain(j) || parted[from + own[j]]) continue;
+          if (d[j] > CUT || !isBrain(j) || parted[from + own[j]] || (own[i] !== own[j] && this.leak(i, j))) continue;
           const m = mark[j];
           if (m === id) continue;
           if (m === SEED) left--;
@@ -273,6 +297,17 @@ export class BrainGrid {
       if (free.length && free.length === pieces.length) {
         const biggest = free.reduce((a, p) => (p.cells.length > a.cells.length ? p : a));
         free = free.filter((p) => p !== biggest);
+      }
+    }
+    if (least) {
+      free = free.filter((p) => p.cells.length * VOXEL ** 3 >= least);
+      // The outer cell of brain left out above goes with the piece.
+      for (const p of free) {
+        const more = [];
+        for (const i of p.cells) for (let s = 0; s < 6; s++) { const j = i + STEP[s]; if (mark[j] === 0 && d[j] <= CUT && own[j] && !parted[own[i] * n1 + own[j]] && !(own[i] !== own[j] && this.leak(i, j))) { mark[j] = p.id; more.push(j); } }
+        const all = new Int32Array(p.cells.length + more.length);
+        all.set(p.cells); all.set(more, p.cells.length);
+        p.cells = all;
       }
     }
     const out = free.map((p) => this.withMargin(p));
@@ -313,6 +348,9 @@ export class BrainGrid {
         }
       }
     }
-    return { cells, box: { x0, y0, z0, x1, y1, z1 }, volume: Math.round(piece.cells.length * VOXEL ** 3) };
+    const counts = new Uint32Array(this.parts.length + 1), parts = new Map();
+    for (const i of piece.cells) counts[own[i]]++;
+    for (let k = 1; k < counts.length; k++) if (counts[k]) parts.set(this.parts[k - 1], counts[k]);
+    return { cells, parts, box: { x0, y0, z0, x1, y1, z1 }, volume: Math.round(piece.cells.length * VOXEL ** 3) };
   }
 }

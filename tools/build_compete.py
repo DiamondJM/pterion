@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Work out what each operation in Compete asks for, as data/compete/<id>.json and <id>.bin.
 
-Usage:  python3 tools/build_compete.py          (after tools/build_vessels.py, before tools/build_layers.py)
+Usage:  python3 tools/build_compete.py [operation ...]     (after tools/build_vessels.py, before tools/build_layers.py;
+                                                           the temporal lobectomy again after tools/build_caudate.py)
 
 The browser scores a run by looking at which cells of the bone grid are gone. This script says
 what each cell is worth. For every operation it labels the cells of the grid (0.8 mm, the same
@@ -15,6 +16,9 @@ grid src/carve.js cuts in):
 and writes the labels run-length coded: little-endian uint32, run << 8 | label, cells in the
 order x fastest, then y, then z. The json has the zones with their points, and for every vessel
 and nerve how bad it is to reach it in that operation.
+
+The temporal lobectomy is worked out the same way, but most of its cells are brain: a zone or guard with
+"of": "brain" is judged by what the aspirator took (see temporal_lobectomy).
 
 The pterion, the orbit and the sphenoid ridge come from tools/anatomy.py, the textbook outline
 of a pterional opening from tools/pterional.py. The landmarks of the far lateral approach are
@@ -281,6 +285,69 @@ def far_lateral(H):
                 retract=[], zones=zones, masks=[squama, rim, third, lamina], allowed=allowed, guards=guards)
 
 
+POLE = 42.0            # mm, viewer Z: the front of the temporal pole
+TEMPORAL = ('superior temporal gyrus', 'middle temporal gyrus', 'inferior temporal gyrus', 'fusiform gyrus')
+# What ends the run, and what costs a good deal, when the aspirator is in it. The rest of the brain outside the field is stray.
+GRAVE = ('globus pallidus', 'putamen')
+DEEP = ('claustrum', 'caudate nucleus', 'nucleus accumbens', 'internal capsule', 'thalamus', 'hypothalam', 'geniculate', 'preoptic nucleus',
+        'mammillary', 'tuber cinereum', 'periventricular nucleus', 'suprachiasmatic', 'supraoptic', 'habenula', 'stria medullaris')
+
+
+def temporal_lobectomy(H):
+    """A right anterior temporal lobectomy with the mesial structures, as the user laid it out (2026-12-22).
+
+    The opening earns little. The lateral temporal lobe is to go back to 4 cm from the pole, best in one piece, and so are
+    the hippocampus, the uncus and the parahippocampal gyrus, with the lower third of the amygdala. From 4 to 5 cm is
+    free; further back costs safety, and so does brain outside the temporal lobe. The atlas has one part for all the white
+    matter of a hemisphere: a cell of it is the temporal lobe's if it lies nearer to that lobe's grey matter than to the
+    insula, the other lobes or the deep nuclei; the next 4 mm of it is free. The uncus is no part of its own either: it is the medial side
+    of the parahippocampal gyrus, in front.
+    """
+    from scipy.ndimage import distance_transform_edt as far
+    x, y, z, V = H.x, H.y, H.z, H.side
+    right = [p for p in H.atlas.parts if p['kind'] == 'brain' and not p['name'].lower().startswith('left') and ' left ' not in p['name'].lower()]
+    part = lambda *keys: np.logical_or.reduce([H.mesh(p['name']) for p in right if any(k in p['name'].lower() for k in keys)])
+    gyri, white = part(*TEMPORAL), part('cerebral white matter')
+    hippo, para, amyg = part('hippocampus proper'), part('parahippocampal gyrus'), part('amygdala')
+    gyri &= ~(hippo | para | amyg)
+    deep = part(*GRAVE, *DEEP)
+    others = deep | part('insula', 'frontal gyrus', 'orbital gyrus', 'straight gyrus', 'central gyrus', 'supramarginal', 'angular gyrus', 'cingulate')
+    mine = gyri | hippo | para | amyg
+    white &= ~(mine | others) & (far(~mine) < far(~others))
+    lateral, mesial = gyri | white, hippo | para
+    # The stem is cut through white matter that lies as near the insula: what is within 4 mm of the temporal lobe is free.
+    stem = part('cerebral white matter') & ~mine & ~others & ~white & (far(~(mine | white)) * GRID['voxel'] <= 4)
+    four, five = z > POLE - 40, z > POLE - 50
+    low = amyg & (y < np.quantile(y[amyg], 1 / 3))
+    uncus = para & four & (x > -22)
+    # The bone: the temporal squama and the greater wing in front of it, below the Sylvian line, down to the middle fossa floor.
+    P = H.L['pterion']
+    dz, dy = V['dz'], V['dy']
+    field = (dz > -46) & (dz < 4) & (dy > -30) & (dy < -2 + np.clip(-0.3 * (dz + 12), 0, 8))
+    bone = field[:, :, None] & V['wall'] & H.bone('Right temporal bone', 'Sphenoid bone', 'Right parietal bone')
+    near = dilate(field[:, :, None], 12)     # a centimetre round it
+    print('  pterion', P.round(1), ' amygdala, lower third below y %.1f' % y[low].max())
+    zones = [
+        zone('craniotomy', 'Temporal craniotomy', 3, 0.70, SIDE, 'the temporal squama and the greater sphenoid wing below the pterion'),
+        zone('lateral', 'Temporal lobe to 4 cm', 15, 0.80, None, 'superior, middle and inferior temporal and fusiform gyri with their white matter, back to 4 cm from the pole'),
+        zone('hippocampus', 'Hippocampus', 8, 0.80, None, 'back to 4 cm from the temporal pole'),
+        zone('parahippocampal', 'Parahippocampal gyrus', 5, 0.80, None, 'back to 4 cm from the temporal pole'),
+        zone('uncus', 'Uncus', 5, 0.75, None, 'the medial side of the parahippocampal gyrus, in front'),
+        zone('amygdala', 'Lower third of the amygdala', 4, 0.75, None, 'the rest of it may stay'),
+    ]
+    for q in zones[1:]:
+        q['of'] = 'brain'
+    masks = [bone, lateral & four, hippo & four, para & four & ~uncus, uncus, low]
+    guards = [dict(id='lateral_back', title='Temporal lobe taken past 5 cm', of='brain', per_cm3=1, cap=15, mask=lateral & ~five),
+              dict(id='mesial_back', title='Hippocampus or parahippocampal gyrus taken past 5 cm', of='brain', per_cm3=4, cap=12, mask=mesial & ~five)]
+    skull = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone') & near & (x < -12)
+    allowed = skull | (H.owner == 0) & (((lateral | mesial | stem) & five) | amyg | deep | part('fornix', 'anterior commissure'))
+    return dict(title='Temporal lobectomy', side='right', soft=True, drain=2, flap=dict(points=0, full_cm3=6.0),
+                dura=dict(points=2, full_cm2=8.0), piece=dict(points=8, full_cm3=15.0),
+                view=dict(az=88, el=6, target=[-30, 2, 12], dist=430), show=[], retract=['Sphenoid bone'],
+                zones=zones, masks=masks, allowed=allowed, guards=guards)
+
+
 # ---------------------------------------------------------------- vessels and nerves
 
 CRITICAL = ('internal carotid artery, ', 'vertebral artery, ', 'trunk of basilar artery')
@@ -320,14 +387,35 @@ def structures(H, op):
                 if op == 'orbitozygomatic' and any(k in low for k in ('zygomatic', 'lacrimal', 'palpebral', 'infra-orbital', 'supra-orbital', 'supratrochlear')):
                     c = 'free'
             out[name] = c
+    if op == 'temporal-lobectomy':
+        soft_structures(H, out)
     return out
 
 
-def main():
+def soft_structures(H, out):
+    """For an operation inside the brain: the arteries of the temporal pole are taken with it, and parts of the brain are graded too."""
+    for p in H.atlas.parts:
+        if p['kind'] == 'artery' and p['name'] in ('Right anterior temporal artery', 'Right polar temporal artery'):
+            out[p['name']] = 'free'
+        elif p['kind'] == 'brain':
+            for name in filter(None, (p['name'], p.get('mirrorName'))):
+                low = name.lower()
+                if any(k in low for k in GRAVE):
+                    out[name] = 'critical'
+                elif any(k in low for k in DEEP):
+                    out[name] = 'deep'
+    for side in ('Left', 'Right'):
+        assert side + ' optic tract' in out
+        out[side + ' optic tract'] = 'critical'
+
+
+def main(only=()):
     H = Head()
     os.makedirs(OUT, exist_ok=True)
     result = {}
-    for id, make in (('pterional', pterional), ('orbitozygomatic', orbitozygomatic), ('far-lateral', far_lateral)):
+    for id, make in (('pterional', pterional), ('orbitozygomatic', orbitozygomatic), ('far-lateral', far_lateral), ('temporal-lobectomy', temporal_lobectomy)):
+        if only and id not in only:
+            continue
         print(id)
         op = make(H)
         label = np.zeros(H.G.shape, np.uint8)
@@ -338,8 +426,9 @@ def main():
         for k, g in enumerate(op['guards']):
             g['label'] = k + 100
             label[g.pop('mask')] = k + 100
-        label[(H.owner == 0) & ~H.c1] = 0
-        assert op['flap']['points'] + sum(q['points'] for q in op['zones']) == 50, 'the progress bar goes to 50'
+        if not op.get('soft'):
+            label[(H.owner == 0) & ~H.c1] = 0
+        assert sum(op.get(k, {}).get('points', 0) for k in ('flap', 'dura', 'piece')) + sum(q['points'] for q in op['zones']) == 50, 'the progress bar goes to 50'
         for q in op['zones'] + op['guards']:
             n = int((label == q['label']).sum())
             q['cells'] = n
@@ -357,4 +446,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main(sys.argv[1:])

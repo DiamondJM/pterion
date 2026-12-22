@@ -6,6 +6,7 @@ import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, 
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
+import { tidyPia, widened, cellsIn } from './pia.js';
 import { log } from './log.js';
 import { flapRegions, rasterize } from './flaps.js';
 import { Coagulation } from './bipolar.js';
@@ -187,6 +188,7 @@ const state = {
   tool: 'pointer', // 'pointer' | 'craniotome' | 'burr' | 'knife' | 'aspirator' | 'bipolar'
   burrRadius: 3,
   cusaRadius: 1.5, // the aspirator's tip, mm
+  soft: false,     // and it is one on the brain (see bony)
   compete: false,  // a scored run is on: no undo of bone, no cross-section, every bone on show, cuts not saved
   locked: false,   // the bone tools are switched off (a run has ended)
   advanced: false, // craniotome starts at a hole, a cut or a bone edge and cuts a line; the flap lifts out once cut free
@@ -905,8 +907,10 @@ async function load() {
 // ---------------------------------------------------------------- visibility, selection
 
 const LAYER_OF = { bone: 'bone', artery: 'vessels', vein: 'vessels', brain: 'brain', ventricle: 'ventricles', dura: 'dura', nerve: 'nerves' };
+/** A scored run on the bone alone: no pia to speak of, and neither the knife nor the aspirator. */
+const bony = () => state.compete && !state.soft;
 function layerOn(p) {
-  if (p.kind === 'pia') return state.layers.brain && !state.compete; // not a structure a run is scored on
+  if (p.kind === 'pia') return state.layers.brain && !bony();
   return state.layers[LAYER_OF[p.kind]];
 }
 
@@ -964,7 +968,7 @@ function refreshVisibility() {
   pickables.length = 0;
   for (const p of parts) p.shown = (p.on || p.kind === 'pia') && layerOn(p) && !p.gone;
   for (const p of parts) if (p.shown && p.kind !== 'pia') pickables.push(p.mesh); // the pia is known to the tools alone
-  pialWhole.value = state.compete ? 0 : 1;
+  pialWhole.value = bony() ? 0 : 1;
   syncClipCulling();
   barriers = parts.filter((p) => p.shown && p.solid && p.capKey !== 'bone' && p.kind !== 'pia');
   barrierShown = barriers.some((p) => p.kind === 'dura' || p.kind === 'brain');
@@ -1147,6 +1151,7 @@ async function loadCuts() {
     if (knifeLines.length) knifeReflect();
     if (closed) coag.apply(closed);
     duraTakes();
+    if (pial.active && tidyIn(pial.boundsBox(), 3)) saveCuts(); // loose pia from before it was tidied
   } catch (err) { console.warn('Saved cuts could not be read', err); }
 }
 
@@ -2396,7 +2401,7 @@ function toolRunAt(clientX, clientY) {
 }
 
 function setTool(tool) {
-  if (state.locked || state.section.on || (state.compete && (tool === 'knife' || tool === 'aspirator'))) tool = 'pointer';
+  if (state.locked || state.section.on || (bony() && (tool === 'knife' || tool === 'aspirator'))) tool = 'pointer';
   if (tool !== 'pointer' && arrowMode) setArrowMode(false); // a bone tool and the arrow pen take the same drag
   state.tool = tool;
   setHovered(null);
@@ -2706,12 +2711,14 @@ function liftLoose() {
 function finishStroke(drag) {
   duraGives(drag, true);
   const freed = liftLoose();
-  drag.brainFreed = drag.tookBrain ? liftLooseBrain() : 0;
+  drag.brainFreed = drag.tookBrain ? liftLooseBrain(drag) : 0;
+  if (tidyStroke()) syncResect();
   const op = carve.end(), holes = torn.end(), taken = resect.end(), film = pial.end();
   drag.brainOp = taken;
   pushCarveUndo(op, logStroke(drag, op, freed), holes, taken, null, drag.divided, film);
   syncCarve();
-  if (hooks.stroke) hooks.stroke(op, holes, taken, drag.severed?.marks);
+  const marks = [...(drag.severed?.marks || []), ...(drag.carried || [])];
+  if (hooks.stroke) hooks.stroke(op, holes, taken, marks.length ? marks : undefined, film);
   return freed;
 }
 
@@ -2723,9 +2730,10 @@ function endStroke() {
 /**
  * Set the head up for a scored run: all bone back, the starting set of structures and `show`
  * (see `asked`) on display, advanced craniotome, an empty log. Cuts saved from
- * training are left in the browser's storage; a reload brings them back.
+ * training are left in the browser's storage; a reload brings them back. `soft`: the operation goes on into the
+ * brain, so the dural knife and the aspirator may be used, and the pia is there.
  */
-function beginCompete(show = []) {
+function beginCompete(show = [], soft = false) {
   clearArrows(true); // teaching arrows belong to Train
   state.compete = state.locked = false;
   state.isolated = null;
@@ -2739,6 +2747,7 @@ function beginCompete(show = []) {
   state.clickRemoves = $('#click-removes').checked = false;
   setAdvanced(true);
   state.compete = true;
+  state.soft = !!soft;
   for (const p of parts) p.on = startsOn(p) || asked(show, p);
   for (const k of Object.keys(state.layers)) state.layers[k] = true;
   state.undo.length = 0;
@@ -2763,7 +2772,8 @@ function beginCompete(show = []) {
 function openPreview({ show = [], hide = [], cut }, w, h) {
   const kept = {
     on: parts.map((p) => p.on), layers: { ...state.layers }, section: state.section.on, opacity: $('#bone-opacity').value,
-    selected: state.selected, compete: state.compete, cut: carve.snapshot(), closed: coag.marks.slice(), events: log.events.slice(),
+    selected: state.selected, compete: state.compete, soft: state.soft, cut: carve.snapshot(), closed: coag.marks.slice(),
+    softCut: [torn, resect, pial].map((v) => [v, v.snapshot()]), events: log.events.slice(),
     pos: camera.position.clone(), up: camera.up.clone(), target: controls.target.clone(), ratio: renderer.getPixelRatio(),
     panX: panOffset.x, panY: panOffset.y,
   };
@@ -2771,6 +2781,7 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
   let closed = false, sized = false;
   previewing = true;
   state.compete = true; // nothing done here is to be saved
+  state.soft = false;
   coag.clear();
   function setScene({ show: s = [], hide: hd = [], cut: fn }) {
     if (closed) return;
@@ -2780,7 +2791,8 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
       p.shown = p.on && layerOn(p) && !p.gone;
       p.mesh.visible = p.shown;
     }
-    carve.clear(renderer);
+    for (const v of [carve, torn, resect, pial]) v.clear(renderer);
+    coag.clear();
     if (fn) fn(carve);
     syncCarve();
     if (!sized) {
@@ -2797,18 +2809,19 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
     if (closed) return;
     closed = true;
     previewing = false;
+    coag.clear();
     renderer.setPixelRatio(kept.ratio);
     parts.forEach((p, i) => { p.on = kept.on[i]; });
     coag.apply(kept.closed);
     Object.assign(state.layers, kept.layers);
     refreshVisibility();
-    carve.clear(renderer);
-    if (kept.cut) carve.restore(renderer, kept.cut);
+    for (const [v, was] of [[carve, kept.cut], ...kept.softCut]) { v.clear(renderer); if (was) v.restore(renderer, was); }
     opacity(kept.opacity);
     syncCarve();
     state.compete = false;
     if (kept.section) setSection(true);
     state.compete = kept.compete;
+    state.soft = kept.soft;
     setSelected(kept.selected);
     controls.target.copy(kept.target);
     camera.position.copy(kept.pos);
@@ -3028,6 +3041,8 @@ function touch(drag, c, r, dir, footplate = false) {
       dist = p.bvh.nearest(c.x, c.y, c.z, r, isDura ? whole : reached);
       if (dist >= r) continue;
     }
+    // Nor does the aspirator get at a nerve through pia that is whole on the side it works on.
+    if (drag.tool === 'aspirator' && p.kind === 'nerve' && piaBetween(piaParts(), vHole.copy(dir).multiplyScalar(r - CUSA_BITE).add(c), ...p.bvh.at)) continue;
     if (isDura && r - dist > duraStands(r)) duraStrained(drag, p, c, r);
     let hit = drag.contacts.get(p);
     if (!hit) drag.contacts.set(p, hit = { depth: 0, samples: 0, shown: false });
@@ -3119,7 +3134,7 @@ function logStroke(drag, op, freed = 0) {
   // A stroke that took nothing and touched nothing is not worth a line.
   if (!freed && !drag.blocked && !drag.contacts.size && !drag.closed?.length && !Object.keys(removed).length && !Object.keys(brain).length) return null;
   const contacts = [...drag.contacts]
-    .map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: Math.round(h.depth * 10) / 10, samples: h.samples, shown: h.shown }))
+    .map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: Math.round(h.depth * 10) / 10, samples: h.samples, shown: h.shown, ...(h.mm3 ? { mm3: Math.round(h.mm3 * 10) / 10 } : {}) }))
     .sort((a, b) => b.depth - a.depth);
   const e = { tool: drag.tool, advanced: state.advanced, ms: Math.round(performance.now() - drag.began) };
   if (drag.tool === 'burr') e.size = state.burrRadius * 2;
@@ -3127,6 +3142,7 @@ function logStroke(drag, op, freed = 0) {
   e.removed = removed;
   if (Object.keys(brain).length) e.brain = brain; // mm3 of brain taken, by part
   if (drag.brainFreed) e.brainFreed = drag.brainFreed;
+  if (drag.brainPiece >= PIECE_MIN) e.brainPiece = drag.brainPiece; // mm3 of the largest piece that came away whole
   e.contacts = contacts;
   if (drag.closed?.length) e.coagulated = drag.closed.map(closedAs);
   if (drag.divided?.names.size) e.divided = [...drag.divided.names]; // gone with the dura they ran on
@@ -3640,14 +3656,13 @@ function takeBrain(drag, c, r, dir) {
   const barred = drag.tool === 'aspirator' ? piaBars(c, r, dir) : null;
   const counts = brainGrid.inBall(c, r, barred);
   resect.sphere(renderer, c, r, barred);
-  if (!state.compete && (drag.tool === 'burr' || !piaParts().length)) pial.sphere(renderer, c, r);
+  if (!bony() && (drag.tool === 'burr' || !piaParts().length)) pial.sphere(renderer, c, r);
   drag.tookBrain = true;
   if (drag.tool === 'aspirator') {
-    // Brain is what it is for; only the brainstem is noted.
+    // Brain is what it is for; only the brainstem and what lies deep in the hemisphere are noted.
     for (const [p, n] of counts) {
-      if (!isStem(p) || n < 2) continue;
-      const hit = drag.contacts.get(p) || { depth: 0, samples: 0, shown: false };
-      drag.contacts.set(p, { depth: Math.max(hit.depth, capHeight(n * VOXEL ** 3, r)), samples: hit.samples + 1, shown: hit.shown || p.shown });
+      if (!isDeep(p) && (!isStem(p) || n < 2)) continue;
+      noteBrain(drag, p, n, capHeight(n * VOXEL ** 3, r));
     }
     if (hooks.contact && drag.contacts.size) hooks.contact(drag);
   }
@@ -3666,6 +3681,13 @@ function takeBrain(drag, c, r, dir) {
 }
 
 const isStem = (p) => p.group === 'Brainstem' || p.group === 'Spinal cord';
+/** The deep nuclei and the internal capsule. */
+const isDeep = (p) => p.kind === 'brain' && !isStem(p) && (p.matKey === 'nucleus' || /internal capsule/i.test(p.name));
+/** Note `n` cells of a part of the brain against the aspirator's stroke. */
+function noteBrain(drag, p, n, depth) {
+  const hit = drag.contacts.get(p) || { depth: 0, samples: 0, shown: false, mm3: 0 };
+  drag.contacts.set(p, { depth: Math.max(hit.depth, depth), samples: hit.samples + 1, shown: hit.shown || p.shown, mm3: (hit.mm3 || 0) + n * VOXEL ** 3 });
+}
 
 /** How deep a ball of radius r has to sink into a flat surface to hold this volume (a spherical cap), mm. */
 function capHeight(vol, r) {
@@ -3678,16 +3700,64 @@ function capHeight(vol, r) {
   return (lo + hi) / 2;
 }
 
-/** Take away brain the stroke in progress has cut loose from the rest. Returns its volume, mm3. */
-function liftLooseBrain() {
+const PIECE_MIN = 1000; // mm3: brain that comes away in a piece at least this large is marked as such (LIFTED in carve.js)
+/**
+ * Take away brain the stroke in progress has cut loose from the rest. What comes away in a piece takes its pia with it,
+ * and the vessels that run nowhere but on it. Returns its volume, mm3.
+ */
+function liftLooseBrain(drag) {
   if (!resect.op || !resect.op.box) return 0;
   let freed = 0;
-  for (const piece of brainGrid.freePieces(resect.op)) {
-    resect.removeCells(renderer, piece.cells, piece.box);
-    if (!state.compete) pial.removeCells(renderer, piece.cells, piece.box); // what comes away in a piece takes its pia with it
+  const lift = (piece) => {
+    const whole = piece.volume >= PIECE_MIN;
+    if (drag.tool === 'aspirator') for (const [p, n] of piece.parts) if (isDeep(p) || isStem(p)) noteBrain(drag, p, n, 1);
+    resect.removeCells(renderer, piece.cells, piece.box, whole);
+    if (!bony()) pial.removeCells(renderer, piece.cells, piece.box);
+    if (whole) carryOff(drag, piece);
+    drag.brainPiece = Math.max(drag.brainPiece || 0, piece.volume);
     freed += piece.volume;
-  }
+  };
+  for (const piece of brainGrid.freePieces(resect.op)) lift(piece);
+  for (const piece of brainGrid.freePieces(resect.op, PIECE_MIN)) lift(piece); // and what hangs by a shred
   return freed;
+}
+
+/** The vessels that lie on a piece of brain that came away, with all that is distal to them, go with it. */
+function carryOff(drag, piece) {
+  const { x0, y0, z0, x1, y1, z1 } = piece.box, w = x1 - x0 + 1, h = y1 - y0 + 1, on = new Uint8Array(w * h * (z1 - z0 + 1));
+  const { nx, ny, min } = resect, sl = nx * ny;
+  for (const i of piece.cells) on[(i % nx) - x0 + ((((i / nx) | 0) % ny) - y0) * w + (((i / sl) | 0) - z0) * w * h] = 1;
+  const at = (x, y, z) => {
+    const i = Math.floor((x - min.x) / VOXEL) - x0, j = Math.floor((y - min.y) / VOXEL) - y0, k = Math.floor((z - min.z) / VOXEL) - z0;
+    return i >= 0 && j >= 0 && k >= 0 && i < w && j < h && k <= z1 - z0 && on[i + j * w + k * w * h];
+  };
+  const did = coag.goWith(([x, y, z]) => at(x, y, z) || at(x - 1, y, z) || at(x + 1, y, z) || at(x, y - 1, z) || at(x, y + 1, z) || at(x, y, z - 1) || at(x, y, z + 1));
+  if (!did) return;
+  drag.divided ||= { marks: [], ids: [], names: new Set() };
+  drag.divided.marks.push(...did.marks);
+  for (const id of did.ids) drag.divided.ids.push(id);
+  (drag.carried ||= []).push(...did.marks);
+  vesselsWent(did.parts);
+}
+
+// ---- loose pia, tidied as it comes about (pia.js)
+
+const TIDY_EVERY = 250; // ms, during a stroke
+const TIDY_PAD = 9;     // mm looked at round what has changed
+function tidyIn(box, pad = TIDY_PAD) {
+  return box && !bony() && pial.active && piaParts().length ? tidyPia(renderer, brainGrid, pial, widened(cellsIn(pad), box), isGyrus) : 0;
+}
+/** Round everything the stroke in progress has changed. */
+const tidyStroke = () => tidyIn(widened(0, pial.op?.box, resect.op?.box));
+/** Round where the aspirator has been since the last time, if it is time again. */
+function tidySoon(drag, c, r, now) {
+  const m = resect.min, at = (v, o) => Math.floor((v - o) / VOXEL), n = cellsIn(r);
+  const x = at(c.x, m.x), y = at(c.y, m.y), z = at(c.z, m.z);
+  drag.stale = widened(0, drag.stale, { x0: x - n, y0: y - n, z0: z - n, x1: x + n, y1: y + n, z1: z + n });
+  if (now - (drag.tidied || drag.began) < TIDY_EVERY) return;
+  tidyIn(drag.stale);
+  drag.stale = null;
+  drag.tidied = performance.now(); // from when it is done, so that it never takes up most of the time
 }
 
 const vCusa = new THREE.Vector3();
@@ -3798,7 +3868,7 @@ function piaOn(part, tri, q) {
 
 /** Whether a point on this triangle of the brain, whose brain has been taken, is still there as pia (injectResect draws it so). */
 function skinAt(part, tri, q) {
-  if (!part.skin || state.compete || pial.removedAt(q)) return false;
+  if (!part.skin || bony() || pial.removedAt(q)) return false;
   const idx = part.mesh.geometry.index.array, s = part.skin;
   return s[idx[3 * tri]] + s[idx[3 * tri + 1]] + s[idx[3 * tri + 2]] > 3 * 191;
 }
@@ -3901,6 +3971,7 @@ function pressPia(drag, hit, r, now) {
   if (now - was.since < PIA_MS) return;
   drag.pia = null;
   pial.sphere(renderer, hit.point, r);
+  tidySoon(drag, hit.point, r, now);
   syncResect();
 }
 
@@ -3927,6 +3998,8 @@ function cusaAt(clientX, clientY) {
       drag.depth = skin.t;
       drag.at = [clientX, clientY];
       drag.last = null;
+      if (hooks.tool) hooks.tool('aspirator', r, skin.point, null, false);
+      tidySoon(drag, skin.point, r, now);
       syncResect();
       return;
     }
@@ -3936,6 +4009,7 @@ function cusaAt(clientX, clientY) {
   drag.depth = hit.t;
   drag.at = [clientX, clientY];
   const c = hit.c, dir = hit.dir, last = drag.last;
+  if (hooks.tool) hooks.tool('aspirator', r, c, null, !!last && last.distanceTo(c) < 4 * r);
   if (last) {
     const gap = last.distanceTo(c);
     // Nor does it take what lies on the way if there is pia between here and there.
@@ -3955,6 +4029,7 @@ function cusaAt(clientX, clientY) {
   takeBrain(drag, c, r, dir);
   touch(drag, c, r, dir);
   drag.last = c;
+  tidySoon(drag, c, r, now);
   syncResect();
 }
 
@@ -4120,6 +4195,7 @@ function knifeAt(clientX, clientY) {
   drag.off = 0;
   drag.depth = hit.t;
   const last = drag.last, joined = !!last && last.mid.distanceTo(hit.mid) < KNIFE_GAP;
+  if (hooks.tool) hooks.tool('knife', SLIT, hit.a, hit.b, joined);
   if (!joined) drag.lines.push({ pts: [], n: [0, 0, 0] });
   const cur = drag.lines[drag.lines.length - 1];
   if (joined) {
@@ -4296,6 +4372,7 @@ function finishKnife(drag) {
     event = log.add('stroke', { tool: 'knife', ms: Math.round(performance.now() - drag.began), removed: {}, contacts, length: Math.round(length), reflected: Math.round(opened), ...(drag.divided ? { divided: [...drag.divided.names] } : {}) });
   }
   if (holes || mine.length) pushCarveUndo(null, event, holes, null, mine.length ? mine : null, drag.divided);
+  if (hooks.stroke) hooks.stroke(null, holes, null, undefined, null);
   hlDirty = true;
   if (state.section.on) syncClipCulling();
   invalidateShadows();

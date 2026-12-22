@@ -31,7 +31,7 @@
 // the Clerk instance's Frontend API, such as https://clerk.pterion.online (several may be given,
 // separated by commas, to let a development instance in too).
 
-const SURGERIES = ['pterional', 'orbitozygomatic', 'far-lateral'];
+const SURGERIES = ['pterional', 'orbitozygomatic', 'far-lateral', 'temporal-lobectomy'];
 const PLAYERS = ['human', 'agent'];
 const OUTCOMES = ['completed', 'critical'];
 const ORIGINS = ['https://pterion.online', 'https://www.pterion.online'];

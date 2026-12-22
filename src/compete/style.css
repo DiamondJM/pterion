@@ -105,7 +105,7 @@ body:not(.watching) #player { display: none; }
 .lobby-head h1 { margin: 0; font: 500 clamp(28px, 3.6vw, 38px)/1.05 var(--display); letter-spacing: -0.025em; }
 .lobby-deck { margin: 8px 0 0; color: var(--ink-secondary); font-size: 14px; line-height: 1.55; }
 
-#ops, #me-ops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#ops, #me-ops { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 #ops button, #me-ops button {
   padding: 13px 16px; text-align: left; font: 500 18px/1.2 var(--display);
   border-radius: var(--radius); color: var(--ink-secondary);
@@ -122,6 +122,8 @@ body:not(.watching) #player { display: none; }
   border-top: 2px solid var(--rule-strong); border-radius: var(--radius); overflow: hidden;
 }
 .approach-card { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); min-height: 460px; margin-top: 14px; }
+.approach-card:has(.approach-stage[hidden]) { grid-template-columns: minmax(0, 1fr); min-height: 0; } /* an operation with no picture yet */
+.approach-stage[hidden] { display: none; }
 .approach-stage {
   position: relative; overflow: hidden; border-right: 1px solid var(--rule);
   background: radial-gradient(ellipse at 50% 48%, var(--stage-radial) 0%, var(--stage-bg) 74%);
@@ -394,6 +396,7 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 
 /* ---------- Compete Responsive Breakpoints ---------- */
 @media (max-width: 860px) {
+  #ops, #me-ops { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .approach-card, #lobby .columns { grid-template-columns: minmax(0, 1fr); }
   .approach-card { min-height: 0; }
   .approach-stage { aspect-ratio: 2 / 1; border-right: 0; border-bottom: 1px solid var(--rule); }
