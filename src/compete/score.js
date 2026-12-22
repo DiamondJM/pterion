@@ -42,6 +42,8 @@
 //    recording says which were cut, so earlier runs play and score as they did (2026-12-21)
 //    Still the same numbers: the brain is fitted to MRI scans (tools/build_deep.py, build_brain.py). Its outside stays, so
 //    two zones of the pterional and orbitozygomatic each gain one cell, under 0.01 of a point (2026-12-21)
+//    Still the same numbers: the air sinuses are hollowed out of the skull (tools/build_sinuses.py). Of the orbitozygomatic's
+//    zones, 72 cells of some 15,000 by the frontal sinus are now air and still have to be opened (2026-12-21)
 export const RULES = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6 };

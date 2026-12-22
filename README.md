@@ -377,6 +377,7 @@ in `src/config.js`, each browser keeps its own.
                          and covers the cavernous sinuses and Meckel's caves
     tools/build_pia.py   lays the pia mater on the brain
     tools/build_diaphragm.py  roofs the sella with the diaphragma sellae
+    tools/build_sinuses.py  hollows the air sinuses (tools/sinuses.obj, fitted from CT scans) out of the skull
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
@@ -384,7 +385,7 @@ in `src/config.js`, each browser keeps its own.
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run
 
 Rebuild the data after changing grouping, names or which meshes are included.
-The tools need numpy, scipy and pyfqmr (`pip install numpy scipy pyfqmr`), and the whole build takes
+The tools need numpy, scipy, pyfqmr and manifold3d (`pip install numpy scipy pyfqmr manifold3d`), and the whole build takes
 some minutes. Run it in this order:
 
     python3 tools/build_data.py source-meshes data
@@ -397,8 +398,9 @@ some minutes. Run it in this order:
     python3 tools/build_layers.py data
     python3 tools/build_pia.py data
     python3 tools/build_diaphragm.py data
+    python3 tools/build_sinuses.py data
 
-`build_deep.py`, `build_stem.py`, `build_layers.py` and `build_diaphragm.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py` and `build_sinuses.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow.
 
 The zone of the sphenoid ridge reaches as far as the frontal and temporal cortex is near, so it follows changes to the
@@ -426,6 +428,10 @@ Anatomical Landmarks", specimen 1 (https://doi.org/10.5281/zenodo.8277159), for 
 the OpenEar library, specimen ZETA (Sieber et al., Sci Data 2019;6:41,
 https://doi.org/10.5281/zenodo.1473724), for where it sits and for the course of the facial
 nerve beside it.
+
+The air sinuses (`tools/sinuses.obj`) are made from two CC BY 4.0 datasets of CT scans: MUG500+ (Li et al., Data in
+Brief 2021;39:107524, https://doi.org/10.6084/m9.figshare.9616319), skulls A0033 and A0034, and NasalSeg (Zhang et al.,
+Scientific Data 2024;11:1329, https://doi.org/10.5281/zenodo.13893419), scan P126.
 
 Things to know about the data:
 
@@ -531,6 +537,20 @@ Things to know about the data:
   order given by Lieber and Fernandez-Miranda (J Neurol Surg B 2020;81:319-332): the oculomotor nerve below the
   anterior clinoid process and just lateral to the optic strut, where it divides, and the trochlear nerve above, crossing
   over the optic nerve to the superior oblique. `build_layers.py` runs it.
+- The dataset's skull is solid where its air sinuses should be, but for a small hollow in front in each maxilla.
+  `build_sinuses.py` hollows out the frontal, sphenoid and maxillary sinuses and the ethmoid cells, each in the shape it
+  has on a CT scan of another person, whose skull was laid on this one and bent to fit it.
+  They hold, in ml, with the medians of 154 patients in brackets (right and left added up; Dhakal et al., J Nepal
+  Med Assoc 2024;63:33-36): frontal 5.3 together (median 5.3), sphenoid 8.8 together (8.4), maxillary 10.3 right and
+  9.8 left (medians 13.8 and 14.6; a quarter of people have less than about 10 to 11). Every sinus stays under a
+  wall of bone, so the skull's outer surface, canals and foramina are as they were, but for the maxillary sinuses,
+  which run into the hollow that was there. The nerves and vessels in the bone keep about 0.6 mm of it to the air;
+  the middle superior alveolar nerve, which crossed the solid maxilla, is led in the sinus's side wall, where it
+  lies in the body. Not from a scan: the walls are thicker than life (the lamina papyracea and the ethmoid septa
+  would be too thin for the bone tools' 0.8 mm grid), which leaves the ethmoid cells small (5.3 ml in all, 9 cells
+  on the right and 7 on the left), and the sinuses are closed, without their ostia, but for the maxillary. There is
+  no mucosa. `python3 tools/build_sinuses.py make data mug500 nasalseg` makes the shapes again, from an atlas that
+  has not had this step (numpy, scipy, scikit-image, SimpleITK, manifold3d).
 - The dataset has no diaphragma sellae: its pituitary lay open to the cistern. `build_diaphragm.py` stretches a sheet
   of dura 0.5 mm thick from the tuberculum sellae to the dorsum sellae and between the roofs of the cavernous sinuses.
   Its rim is where this skull has those places, some 12 mm from front to back and 23 across (in 100 cadavers 11.7

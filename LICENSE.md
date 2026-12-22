@@ -29,6 +29,18 @@ made from it in `data/`) comes from two datasets licensed under
 The labelled volume was resampled to 0.2 mm, made into surfaces, smoothed and thinned, then
 turned, moved and mirrored to fit this skull (`tools/labyrinth.py`).
 
+The air sinuses (`tools/sinuses.obj`, and the hollows made with it in the frontal, sphenoid and ethmoid bones and the maxillae
+in `data/`) come from two datasets of CT scans licensed under
+[Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- the sphenoid, maxillary and frontal sinuses, from the MUG500+ Repository, skulls A0033 and A0034 (Li et al., Data in
+  Brief 2021;39:107524), [doi:10.6084/m9.figshare.9616319](https://doi.org/10.6084/m9.figshare.9616319);
+- the ethmoid cells, from the NasalSeg dataset, scan P126 (Zhang et al., Scientific Data 2024;11:1329),
+  [doi:10.5281/zenodo.13893419](https://doi.org/10.5281/zenodo.13893419).
+
+The scans were moved, turned, scaled and bent to fit this skull, and the air in them was made into surfaces, smoothed and
+held inside its bones (`tools/build_sinuses.py`).
+
 The positions and sizes of the deep structures of the brain, the shape of the brainstem, the thickness of the cortex and the white matter of the
 cerebellum (`tools/scan_fit.npz`, `tools/stem_fit.npz`, and the parts fitted with it in `data/`) were worked out from T1-weighted MRI scans of
 ten people and their FreeSurfer segmentations, from OpenNeuro, released under
