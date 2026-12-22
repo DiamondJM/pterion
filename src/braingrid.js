@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VOXEL } from './carve.js';
+import { VOXEL, sendCells } from './carve.js';
 import { MeshBVH, fullIndex } from './bvh.js';
 
 // Which cells of the grid are brain, and which part of it, for the aspirator and the burr.
@@ -154,23 +154,17 @@ export class BrainGrid {
       }
     }
     if (dx1 < 0) return;
-    const tex = this.texture, props = renderer.properties.get(tex);
-    if (!props.__webglTexture || tex.version !== props.__version) { renderer.initTexture(tex); return; }
-    const gl = renderer.getContext(), w = dx1 - dx0 + 1, h = dy1 - dy0 + 1, d = dz1 - dz0 + 1;
-    const sub = new Uint8Array(2 * w * h * d);
-    let o = 0;
-    for (let z = dz0; z <= dz1; z++) {
-      for (let y = dy0; y <= dy1; y++, o += 2 * w) {
-        const i = dx0 + y * nx + z * sl;
-        sub.set(to.subarray(2 * i, 2 * (i + w)), o);
+    sendCells(renderer, this.texture, { x0: dx0, y0: dy0, z0: dz0, x1: dx1, y1: dy1, z1: dz1 }, () => {
+      const w = dx1 - dx0 + 1, sub = new Uint8Array(2 * w * (dy1 - dy0 + 1) * (dz1 - dz0 + 1));
+      let o = 0;
+      for (let z = dz0; z <= dz1; z++) {
+        for (let y = dy0; y <= dy1; y++, o += 2 * w) {
+          const i = dx0 + y * nx + z * sl;
+          sub.set(to.subarray(2 * i, 2 * (i + w)), o);
+        }
       }
-    }
-    renderer.state.bindTexture(gl.TEXTURE_3D, props.__webglTexture);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texSubImage3D(gl.TEXTURE_3D, 0, dx0, dy0, dz0, w, h, d, gl.RG, gl.UNSIGNED_BYTE, sub);
-    renderer.state.unbindTexture();
+      return sub;
+    });
   }
 
   /**

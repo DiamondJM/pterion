@@ -107,16 +107,58 @@ export function emptyVolume(format = THREE.RedFormat) {
 }
 
 // A stroke changes a volume many times between two frames: the dural knife, a few hundred times a
-// second. Each change sent to the graphics card on its own can make a phone's driver copy the whole
-// volume (14 MB) while a frame still in flight reads the old one, and a Pixel's PowerVR lost its
-// graphics that way. So changes are gathered into one box per volume and sent once, just before
-// the next frame is drawn (flushVolumes, called from main.js). The tools read the arrays here,
-// never the textures, so nothing waits on that.
+// second. The changes are gathered into one box per volume and sent once, just before the next
+// frame is drawn (flushVolumes, called from main.js). The tools read the arrays here, never the
+// textures, so nothing waits on that.
 const volumes = new Set();
+
+// The PowerVR driver of a Pixel 10 loses the graphics after some hundreds of changes to part of a 3D
+// texture. Measured on a Pixel 10 Pro (Android 17, Chrome 159), one change and one draw a frame:
+// a small box was lost after 155 to 398 changes in each of three runs, gl.finish() before each or
+// not, and whole slices after 343; the whole volume sent every time was never lost, in 1,857
+// changes over three runs. So there a volume that has changed is sent whole, once a frame.
+let sendWhole = null;
+function needsWhole(gl) {
+  if (sendWhole === null) {
+    if (gl.isContextLost()) return false; // it cannot say what it is just now
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    sendWhole = /PowerVR|Imagination/i.test(String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+  }
+  return sendWhole;
+}
+const wholeWaiting = new Map(); // texture -> renderer
+/** Write cells of a 3D texture that is already on the graphics card, one or two bytes to a cell. */
+function writeCells(renderer, tex, x, y, z, w, h, d, cells) {
+  const gl = renderer.getContext();
+  renderer.state.bindTexture(gl.TEXTURE_3D, renderer.properties.get(tex).__webglTexture);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texSubImage3D(gl.TEXTURE_3D, 0, x, y, z, w, h, d, tex.format === THREE.RGFormat ? gl.RG : gl.RED, gl.UNSIGNED_BYTE, cells);
+  renderer.state.unbindTexture();
+}
+const onCard = (renderer, tex) => { const p = renderer.properties.get(tex); return !!p.__webglTexture && tex.version === p.__version; };
+/**
+ * Send a box of a 3D texture's cells (inclusive), which `cells()` copies out of its array, or, where
+ * the driver cannot take part of a texture, the whole of it before the next frame.
+ */
+export function sendCells(renderer, tex, b, cells) {
+  if (!onCard(renderer, tex)) { renderer.initTexture(tex); return; }
+  if (needsWhole(renderer.getContext())) { wholeWaiting.set(tex, renderer); return; }
+  writeCells(renderer, tex, b.x0, b.y0, b.z0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, b.z1 - b.z0 + 1, cells());
+}
 /** When volume changes were last sent to the graphics card, for a report of a lost context. */
 export const uploadTimes = [];
 /** Send what every volume has gathered since the last frame. */
-export function flushVolumes() { for (const v of volumes) v.flush(); }
+export function flushVolumes() {
+  for (const v of volumes) v.flush();
+  for (const [tex, renderer] of wholeWaiting) {
+    const { data, width, height, depth } = tex.image;
+    if (onCard(renderer, tex)) writeCells(renderer, tex, 0, 0, 0, width, height, depth, data);
+    else renderer.initTexture(tex);
+  }
+  wholeWaiting.clear();
+}
 
 export class CarveVolume {
   /**
@@ -353,23 +395,7 @@ export class CarveVolume {
   }
 
   /** Send a changed box of cells to a 3D texture without re-uploading the whole volume. */
-  uploadTex(renderer, tex, src, b) {
-    const gl = renderer.getContext();
-    const props = renderer.properties.get(tex);
-    if (!props.__webglTexture || tex.version !== props.__version) {
-      renderer.initTexture(tex);
-      return;
-    }
-    const handle = props.__webglTexture;
-    const sub = this.copyBox(b, src);
-    renderer.state.bindTexture(gl.TEXTURE_3D, handle);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texSubImage3D(gl.TEXTURE_3D, 0, b.x0, b.y0, b.z0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, b.z1 - b.z0 + 1,
-      gl.RED, gl.UNSIGNED_BYTE, sub);
-    renderer.state.unbindTexture();
-  }
+  uploadTex(renderer, tex, src, b) { sendCells(renderer, tex, b, () => this.copyBox(b, src)); }
 
   /** Send a changed box of carved cells to the GPU without re-uploading the whole volume. */
   upload(renderer, b) {
