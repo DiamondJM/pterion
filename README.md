@@ -178,7 +178,8 @@ and the next gyrus behind it. Held on one spot of the red side for half a second
 `src/main.js`; a vessel takes a second, `LEAN_MS`), the tip goes through, making an opening of its
 own width. Where pia has been opened is kept in a fourth voxel volume, and is undone, saved and put
 back with the rest. The burr goes straight through it, and brain that comes away in a piece of 1 cm³ or more takes
-its pia with it. Smaller crumbs come off the pia they lie on, which stays (`bornePia` in `src/pia.js`). Going into one gyrus
+its pia with it. Smaller crumbs come off the pia they lie on, which stays (`bornePia` in `src/pia.js`). After every stroke that takes brain,
+any crumb still hanging in the cavity goes as well (`scraps` in `src/braingrid.js`). Going into one gyrus
 from its surface leaves the pia of the next one whole. The hold applies whenever the brain is on display, but not against a gyrus that is
 hidden. It is never logged or charged for, and Compete leaves it out but for the temporal lobectomy. Where the atlas divides
 two gyri that are really continuous, there is pia between them too, and it stops the aspirator there
@@ -189,7 +190,8 @@ scraps it has cut off. That goes at most 1.6 mm past what the tool opened, never
 and never opens pia of itself: brain can be taken from under it for as long as you like, and it stands until the tip is held on it.
 
 The choroid plexus is not brain: it stays where it is when the brain round it is taken, and it stops
-the aspirator (`plexusUnder` in `src/main.js`).
+the aspirator (`plexusUnder` in `src/main.js`). In the temporal horn it ends 5 cm behind the temporal pole, about where a
+lobectomy stops (`tools/build_plexus.py`), and the anterior choroidal artery and inferior choroid vein pass the choroidal fissure there (`tools/build_choroidal.py`).
 
 A vessel stops the aspirator: no brain is taken through it until it has been coagulated. The aspirator
 is gentle on it. Only held on one spot of a vessel does it tear it, after 1 second whatever its width
@@ -304,7 +306,7 @@ tissue has its own fill: white matter pale, cortex pink, deep nuclei and brainst
 CSF spaces blue, choroid plexus red, dura violet, nerves yellow. The small hypothalamic nuclei
 are off by default. The pia is part of the cortex to look at: the brain's outer surface is drawn a
 little whiter where there is pia on it, and where the brain under whole pia has been taken that same
-surface stays (`injectResect` in `src/carve.js`). Its underside, seen from within, is pale red (`injectPia`).
+surface stays (`injectResect` in `src/carve.js`). The inner side of it, seen from within, is pale red (`injectUnderside`).
 Pointing at either names the gyrus it is on. Nerves and vessels are too thin for the black outline, so they are tinted
 when selected but not outlined.
 
@@ -422,12 +424,15 @@ in `src/config.js`, each browser keeps its own.
     tools/build_under.py  brings the brain and its vessels back under the dura at the sphenoid ridge and
                          above the petrous bone, where they came through it
     tools/build_surface.py  brings the last of the surface vessels out of the cortex, and makes them round
+    tools/build_plexus.py  ends the choroid plexus of the temporal horns 5 cm behind the temporal pole
+    tools/build_choroidal.py  leads the anterior choroidal artery and the inferior choroid vein through the
+                         choroidal fissure, after open 7-tesla angiograms
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
     tools/build_compete.py  works out data/compete/, the zones each operation is scored on
     tools/build_openings.py  the lobby's picture of each operation: the bone at the end of a real run (the
-                         temporal lobectomy has none until there is a run to make it from)
+                         temporal lobectomy's was made by hand from a session in Training, see there)
 
 Rebuild the data after changing grouping, names or which meshes are included.
 The tools need numpy, scipy, pyfqmr and manifold3d (`pip install numpy scipy pyfqmr manifold3d`), and the whole build takes
@@ -447,9 +452,11 @@ some minutes. Run it in this order:
     python3 tools/build_caudate.py data
     python3 tools/build_under.py data
     python3 tools/build_surface.py data
+    python3 tools/build_plexus.py data
+    python3 tools/build_choroidal.py data
     python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py` and `build_surface.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py` and `build_choroidal.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
 worked out again at the end, from the finished brain.
 
@@ -483,6 +490,10 @@ nerve beside it.
 The air sinuses (`tools/sinuses.obj`) are made from two CC BY 4.0 datasets of CT scans: MUG500+ (Li et al., Data in
 Brief 2021;39:107524, https://doi.org/10.6084/m9.figshare.9616319), skulls A0033 and A0034, and NasalSeg (Zhang et al.,
 Scientific Data 2024;11:1329, https://doi.org/10.5281/zenodo.13893419), scan P126.
+
+The courses of the anterior choroidal artery and the inferior choroid vein were drawn after the 7-tesla angiograms and
+vein scans of three people in StudyForrest (OpenNeuro ds000113, https://openneuro.org/datasets/ds000113). None of their
+data is in here.
 
 Things to know about the data:
 

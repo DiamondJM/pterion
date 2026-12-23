@@ -10,7 +10,7 @@
 
 import { OPERATIONS, RULES, WIDE, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, disaster, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
-import { encode, apply, Recorder } from './film.js';
+import { encode, decode, apply, Recorder } from './film.js';
 import * as player from './watch.js';
 import * as account from './account.js';
 import * as mePage from './me.js';
@@ -31,10 +31,11 @@ const PREVIEW_VIEWS = {
   'pterional': { az: 78, el: 10, target: [-18, -6, 16], dist: 420 },
   'orbitozygomatic': { az: 56, el: 10, target: [-18, -6, 20], dist: 420 },
   'far-lateral': { az: 150, el: -22, target: [-12, -22, -20], dist: 390 },
+  'temporal-lobectomy': { az: 64, el: 14, target: [-18, -6, 18], dist: 420 },
 };
 const SURFACE = ['group:Cortical veins', 'group:Middle cerebral artery'];
-// No picture in the lobby until there is a run to make one from (tools/build_openings.py).
-const UNPICTURED = new Set(['temporal-lobectomy']);
+// Pictures of more than bone: also the dura, the brain and the pia that were opened or taken, and the vessels that were closed.
+const DEEP_PICTURE = new Set(['temporal-lobectomy']);
 const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
 let chosen = OPERATIONS[0];   // the operation picked in the lobby
@@ -43,10 +44,18 @@ let run = null;               // the run in progress, or the last one
 let mine = null;              // id of the run just handed in, to point it out on the leaderboard
 
 const operations = {};
-/** The bone a real run of this operation left, for the lobby's picture (tools/build_openings.py), or null. */
-const opening = (id) => fetch(`data/compete/${id}-opening.bin`, { cache: 'no-cache' })
-  .then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : null)).catch(() => null);
-const operation = (id) => operations[id] || (operations[id] = Promise.all([loadOperation(id), UNPICTURED.has(id) ? null : opening(id)])
+/**
+ * What a real run of this operation left, for the lobby's picture (tools/build_openings.py), or null: { bone }, and for
+ * DEEP_PICTURE also { dura, brain, pia, closed, gone }, `gone` naming the structures that were taken off the display.
+ */
+const opening = (id) => fetch(`data/compete/${id}-opening.${DEEP_PICTURE.has(id) ? 'json' : 'bin'}`, { cache: 'no-cache' })
+  .then(async (r) => {
+    if (!r.ok) return null;
+    if (!DEEP_PICTURE.has(id)) return { bone: new Uint8Array(await r.arrayBuffer()) };
+    const s = await r.json();
+    return { bone: decode(s.cut), dura: decode(s.dura), brain: decode(s.brain), pia: decode(s.pia), closed: s.closed, gone: s.gone };
+  }).catch(() => null);
+const operation = (id) => operations[id] || (operations[id] = Promise.all([loadOperation(id), opening(id)])
   .then(([op, cut]) => Object.assign(op, { opening: cut }))
   .catch((err) => { delete operations[id]; throw err; }));
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -314,7 +323,7 @@ function opPreviewBox(carve, op) {
   const nx = carve.nx, ny = carve.ny, nz = carve.nz, sl = nx * ny;
   let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
   if (op.opening) {
-    const s = op.opening;
+    const s = op.opening.bone;
     for (let at = 0; at < s.length;) {
       const i = s[at] + s[at + 1] * 256 + s[at + 2] * 65536 + s[at + 3] * 16777216, n = s[at + 4];
       at += 5 + n;
@@ -352,7 +361,16 @@ function opPreviewBox(carve, op) {
 function cutApproach(carve, renderer, op) {
   // The picture is the end of a real run, its flap cut with the craniotome. Taking out the zones
   // below is only for when that could not be loaded: their edges look ground away.
-  if (op.opening) { apply(carve, renderer, [op.opening]); return; }
+  const was = op.opening;
+  if (was) {
+    apply(carve, renderer, [was.bone]);
+    if (!was.brain) return;
+    apply(atlas.torn, renderer, [was.dura]);
+    apply(atlas.resect, renderer, [was.brain]);
+    apply(atlas.pial, renderer, [was.pia]);
+    atlas.coag.apply(was.closed);
+    return;
+  }
   const cached = cutCache.get(op.id);
   if (cached) {
     atlas.grid.showSolid(renderer, cached.box);
@@ -419,7 +437,9 @@ function cutApproach(carve, renderer, op) {
 
 const sceneOf = (op) => ({
   show: [...op.show, ...SURFACE],
-  hide: ['dura'],
+  hide: op.opening?.brain ? [] : ['dura'],
+  without: op.opening?.gone,
+  soft: !!op.opening?.brain,
   cut: (carve) => cutApproach(carve, atlas.renderer, op),
 });
 
@@ -440,7 +460,7 @@ function prewarmOps() {
   prewarmingCuts = true;
   (async () => {
     for (const other of OPERATIONS) {
-      if (cutCache.has(other) || UNPICTURED.has(other)) continue;
+      if (cutCache.has(other)) continue;
       await previewSettled;
       await idleYield(150);
       if (document.body.dataset.screen !== 'compete' || active()) break;
@@ -467,8 +487,6 @@ async function showApproachPreview(id) {
   if (!out) return;
   const mine = ++previewToken;
   stopPreviewLoop();
-  $('#approach-stage').hidden = UNPICTURED.has(id);
-  if (UNPICTURED.has(id)) return;
   previewSettled = new Promise((r) => { resolvePreviewSettled = r; });
   try {
     const [op] = await Promise.all([operation(id), atlas.ready]);

@@ -12,6 +12,13 @@ the form a recording keeps one stroke (see encode in src/compete/film.js), so th
 on the head with film.js's apply. The cut is smoothed a little first (SMOOTH), so that the bites
 of the burr and single cells left standing do not show as a ragged edge; the shape stays the
 surgeon's.
+
+The temporal lobectomy's is not made here. data/compete/temporal-lobectomy-opening.json is the end of a session of
+DiamondJM's in Training (2026-12-23), which is on no server, so that file is the only copy. It holds bone, dura, brain and
+pia (`cut`, `dura`, `brain`, `pia`, each as encode() writes it, in base64), the vessels that were closed, and the names of
+those taken off the display. It was cleaned by hand: edges smoothed, crumbs and one shred of brain taken away, a burr hole into
+the orbit filled, the opening into the temporal horn closed with a wall of brain, which DiamondJM then trimmed, and the pia
+of the base taken away.
 """
 
 import base64, gzip, json, sys, urllib.request

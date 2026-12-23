@@ -15,6 +15,8 @@ const CUT = 64;
 /** A piece this many cells or more (about 360 cm3) is the brain, not a piece cut out of it. */
 const LIMIT = 700000;
 const SEED = 255, HALO = 254, MAX_PIECES = 200;
+/** A piece of drawn brain with this many cells or more (about 1 cm3) is not a scrap (see scraps). */
+const SCRAP_LIMIT = 2000;
 // The lobes of the two hemispheres. Where these parts meet one another, or the cerebellum or the
 // brainstem, across a fissure they only touch (see `apart`).
 const LOBES = new Set(['Frontal lobe', 'Parietal lobe', 'Temporal lobe', 'Occipital lobe', 'Limbic lobe and insula']);
@@ -317,8 +319,52 @@ export class BrainGrid {
     return out;
   }
 
-  /** A loose piece's cells plus the cells within two of them that are not brain staying behind. */
-  withMargin(piece) {
+  /**
+   * Scraps left hanging in the cavity: all of them, not only those beside the latest stroke, as in BoneGrid. freePieces misses two
+   * sorts. Taking out a large piece leaves shreds of the neck it hung by. And brain is drawn down to 127 but counts as taken from CUT
+   * up, so the aspirator leaves cells that are still drawn and yet hold nothing. Any small piece of drawn brain beside what was taken
+   * that is joined to no more brain goes. Returns one piece, as freePieces does, or null.
+   */
+  scraps() {
+    const v = this.vol, d = v.data, own = this.owner, mark = this.mark, queue = this.queue, filled = this.filled;
+    const b = v.active && v.boundsBox();
+    if (!b) return null;
+    const nx = v.nx, sl = nx * v.ny, STEP = [1, -1, nx, -nx, sl, -sl];
+    const isBrain = (j) => { const key = (j / nx) | 0; if (!filled[key]) this.column(key); return own[j] !== 0; };
+    const x0 = Math.max(2, b.x0), y0 = Math.max(2, b.y0), z0 = Math.max(2, b.z0);
+    const x1 = Math.min(nx - 3, b.x1), y1 = Math.min(v.ny - 3, b.y1), z1 = Math.min(v.nz - 3, b.z1);
+    const cells = [], seen = [];
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0, i = x0 + y * nx + z * sl; x <= x1; x++, i++) {
+          if (d[i] > 127 || mark[i] !== 0 || !STEP.some((s) => d[i + s] > 127) || !isBrain(i)) continue;
+          // mark: 1 = in the piece being walked, 2 = known to be held, 3 = going
+          let head = 0, tail = 0, held = false;
+          mark[i] = 1; queue[tail++] = i;
+          walk: while (head < tail) {
+            const a = queue[head++];
+            for (const s of STEP) {
+              const j = a + s;
+              if (d[j] > 127 || mark[j] === 1 || !isBrain(j)) continue;
+              if (own[a] !== own[j] && (this.apart[own[a] * this.n1 + own[j]] || this.leak(a, j))) continue;
+              if (mark[j] === 2 || tail >= SCRAP_LIMIT) { held = true; break walk; }
+              mark[j] = 1; queue[tail++] = j;
+            }
+          }
+          for (let q = 0; q < tail; q++) { mark[queue[q]] = held ? 2 : 3; seen.push(queue[q]); if (!held) cells.push(queue[q]); }
+        }
+      }
+    }
+    for (const i of seen) mark[i] = 0;
+    if (!cells.length) return null;
+    for (const i of cells) mark[i] = 3;
+    const out = this.withMargin({ cells }, 127); // not the half-taken face of the wall beside them
+    for (const i of out.cells) mark[i] = 0;
+    return out;
+  }
+
+  /** A loose piece's cells plus the cells within two of them that are not brain staying behind: brain is taken from `cut` up. */
+  withMargin(piece, cut = CUT) {
     const v = this.vol, d = v.data, own = this.owner, mark = this.mark;
     const { nx, ny, nz } = v, sl = nx * ny;
     const cells = Array.from(piece.cells);
@@ -341,7 +387,7 @@ export class BrainGrid {
             if (zz < z0) z0 = zz; if (zz > z1) z1 = zz;
             const j = xx + yy * nx + zz * sl;
             if (mark[j] !== 0) continue;
-            if (own[j] !== 0 && d[j] <= CUT) continue; // brain that stays
+            if (own[j] !== 0 && d[j] <= cut) continue; // brain that stays
             mark[j] = HALO;
             cells.push(j);
           }

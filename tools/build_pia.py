@@ -17,8 +17,8 @@ thinned, then given a thickness, THICK, so that it has two sides for the tools t
 the brain, in a fold it lies half on either side. `tint`, a byte to each point, is 255 on a face that looks at brain
 and 0 on one that looks out at the cisterns.
 
-It is not a layer to look at. The viewer draws only the faces that look at brain, pale red, where that brain has been
-taken. From outside the pia is the surface of the cortex itself: `tint` on each part of the brain is 255 at a point
+It is not drawn: it is there for the tools to meet. What is seen of the pia, from outside and, where the brain on it has
+been taken, from within, is the surface of the cortex itself: `tint` on each part of the brain is 255 at a point
 with pia on it and open space outside, 128 where the pia is in a fold, and 0 where there is none.
 """
 import json

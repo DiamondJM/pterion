@@ -916,13 +916,25 @@ export const pialUniforms = {
 };
 export const pialWhole = { value: 1 };
 
+const SEAM = 1.2; // mm the underside of the pia is drawn past the edge of what was taken
 const GONE_PARS = /* glsl */`
 varying vec3 vResectPos;
 uniform highp sampler3D uResectTex, uPialTex;
 uniform vec3 uResectMin, uResectInv, uPialMin, uPialInv;
 uniform float uResectOn, uPialOn, uPialWhole;
 bool takenAt(vec3 p) { return uResectOn > 0.5 && texture(uResectTex, (p - uResectMin) * uResectInv).r > 0.5; }
-bool piaAt(vec3 p) { return uPialWhole > 0.5 && !(uPialOn > 0.5 && texture(uPialTex, (p - uPialMin) * uPialInv).r > 0.5); }`;
+bool piaAt(vec3 p) { return uPialWhole > 0.5 && !(uPialOn > 0.5 && texture(uPialTex, (p - uPialMin) * uPialInv).r > 0.5); }
+// Whether brain has been taken from under the pia here, or right beside here (SEAM). The cut face of the brain is worked
+// out on the grid, and stops a little short of the brain's surface: the pia runs on behind it, or one could see out between them.
+// n points into the brain.
+bool baredAt(vec3 p, vec3 n) {
+  p += n * 0.6;
+  if (takenAt(p)) return true;
+  if (uResectOn < 0.5) return false;
+  vec3 a = normalize(abs(n.x) < 0.6 ? cross(n, vec3(1.0, 0.0, 0.0)) : cross(n, vec3(0.0, 1.0, 0.0))) * ${SEAM.toFixed(2)}, b = cross(n, a);
+  return takenAt(p + n * 0.7) || takenAt(p + a) || takenAt(p - a) || takenAt(p + b) || takenAt(p - b)
+    || takenAt(p + 0.7 * (a + b)) || takenAt(p - 0.7 * (a + b)) || takenAt(p + 0.7 * (a - b)) || takenAt(p - 0.7 * (a - b));
+}`;
 
 function injectGone(shader) {
   Object.assign(shader.uniforms, resectUniforms, pialUniforms, { uPialWhole: pialWhole });
@@ -952,18 +964,21 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.90, 0.87), 0.3 * smoothste
 }
 
 /**
- * The underside of the pia: the faces that look at brain (`inner`), drawn only where that brain has been taken and
- * the pia has not been opened. Its other side is the surface of the cortex (injectResect).
+ * The pia seen from within: the inner side of the brain's surface, where the brain on it has been taken, or just beside that, and
+ * the pia has not been opened. For a material that draws back faces, on the brain's own mesh. The sheet of pia in the atlas is for the
+ * tools alone: it is a thinned copy in pieces, and one could see out through the cracks between them.
  */
-export function injectPia(shader) {
+export function injectUnderside(shader) {
   injectGone(shader);
+  Object.assign(shader.uniforms, { uRBoxMin: brainWallUniforms.uRBoxMin, uRBoxMax: brainWallUniforms.uRBoxMax });
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute float inner;\nvarying float vInner;\nvarying vec3 vPiaNormal;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInner = inner;\nvPiaNormal = normal;');
+    .replace('#include <common>', '#include <common>\nattribute float pia;\nvarying float vPia;\nvarying vec3 vSkinNormal;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPia = pia;\nvSkinNormal = normal;');
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying float vInner;\nvarying vec3 vPiaNormal;')
+    .replace('#include <common>', '#include <common>\nuniform vec3 uRBoxMin, uRBoxMax;\nvarying float vPia;\nvarying vec3 vSkinNormal;')
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-if (vInner < 0.5 || !piaAt(vResectPos) || !takenAt(vResectPos + normalize(vPiaNormal) * 0.6)) discard;`);
+if (vPia < 0.25 || any(lessThan(vResectPos, uRBoxMin)) || any(greaterThan(vResectPos, uRBoxMax))
+  || !piaAt(vResectPos) || !baredAt(vResectPos, -normalize(vSkinNormal))) discard;`);
 }
 
 /**
@@ -976,6 +991,10 @@ export const brainWallUniforms = {
   uRBoxMin: { value: new THREE.Vector3() },
   uRBoxMax: { value: new THREE.Vector3() },
 };
+
+// Share of a cell that is brain from which the cut face is drawn. Less than half, or the face would stop short of the brain's
+// surface and leave a crack to see through along it.
+const BRAIN_EDGE = 0.3;
 
 /**
  * The walls of a cavity in the brain, drawn by one box over everything taken. From the box's far
@@ -1046,7 +1065,7 @@ export function brainWallMaterial(maskOn) {
           if (!kept(q)) { tissue = false; continue; }
           bool cut = cutAt(q) > 0.5;
           if (tissue && cut) wall = t;          // brain behind, taken in front: a wall facing the eye
-          tissue = !cut && brainAt(q).r > 0.5;
+          tissue = !cut && brainAt(q).r > ${BRAIN_EDGE.toFixed(2)};
         }
         if (wall < 0.0) discard;
         float lo = wall - stepLen, hi = wall;
@@ -1056,10 +1075,10 @@ export function brainWallMaterial(maskOn) {
         }
         vec3 p = vWorld + dir * (0.5 * (lo + hi));
         vec2 behind = brainAt(p - dir * 0.4);
-        if (behind.r < 0.4 || !kept(p)) discard;
+        if (behind.r < ${(BRAIN_EDGE - 0.1).toFixed(2)} || !kept(p)) discard;
         // The grid is only so fine: at the brain's own surface the wall may come out just in front of it. Set back
-        // there, it leaves that surface (the pia, if it is whole) in view.
-        float skin = brainAt(p + dir * 0.8).r < 0.5 ? 0.5 : 0.0;
+        // there, it leaves that surface (the pia, if it is whole) in view. The same from within, where next to nothing is left on it.
+        float skin = brainAt(p + dir * 0.8).r < 0.5 ? 0.9 : brainAt(p - dir * 0.9).r < 0.35 ? 0.6 : 0.0;
         vec4 c = projectionMatrix * viewMatrix * vec4(p - dir * skin, 1.0);
         gl_FragDepth = 0.5 * c.z / c.w + 0.5;
         if (uMaskOn > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }

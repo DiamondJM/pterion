@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole, injectPia } from './carve.js';
+import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, injectUnderside, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole } from './carve.js';
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
@@ -274,8 +274,8 @@ const TISSUE = {
   nucleus: { color: 0xb5857f, rough: 0.55, cut: 0x7d5556, order: -6 },
   csf: { color: 0x4aa8dc, rough: 0.25, cut: 0x1c5670, order: -5, hollow: true, glass: 0.45 },
   plexus: { color: 0xcf5f6a, rough: 0.5, cut: 0xc9505c, order: -4 },
-  // The pia is not a layer of its own to look at: from outside it is the surface of the cortex (injectResect). This
-  // is its underside, seen where the brain on it has been taken.
+  // The pia is not a layer of its own to look at: it is the surface of the cortex, from outside (injectResect) and from within (injectUnderside).
+  // This is what its underside looks like, seen where the brain on it has been taken.
   pia: { color: 0xd07a72, rough: 0.38, cut: 0xd07a72, order: -3, hollow: true },
   dura: { color: 0xb7b4c4, rough: 0.7, cut: 0x6c6790, order: -2 },
   nerve: { color: 0xf0cf4a, rough: 0.45, cut: 0xf5d23c, order: -1 },
@@ -396,9 +396,10 @@ for (const key of ['bone', 'tooth']) {
 // Through an opening the far face of the dura shows from behind, so both sides are drawn.
 for (const m of Object.values(mats.dura)) { m.onBeforeCompile = duraShader; m.side = THREE.DoubleSide; }
 for (const key of RESECTABLE) for (const m of Object.values(mats[key])) m.onBeforeCompile = resectShader;
-for (const m of Object.values(mats.pia)) {
-  m.onBeforeCompile = function piaShader(shader) { injectPia(shader); injectMask(shader, this.userData.maskId || 0); };
-}
+// The pia from within: the inner side of the brain's surface, drawn for the parts next to what has been taken (syncUndersides).
+const underside = mats.pia.base.clone();
+underside.side = THREE.BackSide;
+underside.onBeforeCompile = (shader) => { injectUnderside(shader); injectMask(shader, 0); };
 // Shadows have to respect removed bone too, or a craniotomy would let no light in. The same for dura.
 const duraDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 duraDepthMat.onBeforeCompile = (shader) => injectTorn(shader);
@@ -815,6 +816,15 @@ function addPart(meta, id, name, positions, indices, tint = null) {
   });
   if (capKey === 'dura') mesh.customDepthMaterial = duraDepthMat;
   if (RESECTABLE.has(capKey)) mesh.customDepthMaterial = brainDepthMat;
+  let under = null;
+  if (skin) {
+    under = new THREE.Mesh(geometry, underside);
+    under.renderOrder = 10;
+    under.receiveShadow = true;
+    under.raycast = () => {};
+    under.visible = false;
+    mesh.add(under);
+  }
   let carveMeshes = [];
   if (capKey === 'bone') {
     mesh.customDepthMaterial = boneDepthMat;
@@ -830,7 +840,7 @@ function addPart(meta, id, name, positions, indices, tint = null) {
   const solid = !THREADLIKE.has(matKey);
   if (!solid) for (const m of [mesh, ...stencil]) m.layers.set(VESSEL_LAYER);
   const part = {
-    id, name, kind: meta.kind, group: meta.group, matKey, capKey, mesh, stencil, carveMeshes,
+    id, name, kind: meta.kind, group: meta.group, matKey, capKey, mesh, stencil, carveMeshes, under,
     solid, vessel: meta.kind === 'artery' || meta.kind === 'vein',
     size: SIZED_KINDS.includes(meta.kind) ? meta.kind + (meta.major ? 'Large' : meta.zone === 'skull' ? 'Small' : 'Extra') : null,
     large: !!meta.major, zone: meta.zone || null, gone: false, tint, skin,
@@ -2829,10 +2839,11 @@ function beginCompete(show = [], soft = false) {
 
 /**
  * Open a temporary off-screen WebGL preview session at `w × h` with custom visibility and cuts,
- * saving all Train state and restoring it cleanly when `close()` is called.
+ * saving all Train state and restoring it cleanly when `close()` is called. A scene: `show` as for a run, `hide` layers,
+ * `without` these structures by name, `soft` if brain has been taken in it (see beginCompete), `cut(carve)` to make the cuts.
  * Calling `draw(place, destCtx)` renders one Retina frame without re-baking shadows.
  */
-function openPreview({ show = [], hide = [], cut }, w, h) {
+function openPreview(first, w, h) {
   const kept = {
     on: parts.map((p) => p.on), layers: { ...state.layers }, section: state.section.on, opacity: $('#bone-opacity').value,
     selected: state.selected, compete: state.compete, soft: state.soft, cut: carve.snapshot(), closed: coag.marks.slice(),
@@ -2846,11 +2857,12 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
   state.compete = true; // nothing done here is to be saved
   state.soft = false;
   coag.clear();
-  function setScene({ show: s = [], hide: hd = [], cut: fn }) {
+  function setScene({ show: s = [], hide: hd = [], without = [], soft = false, cut: fn }) {
     if (closed) return;
+    state.soft = soft;
     for (const k of Object.keys(state.layers)) state.layers[k] = !hd.includes(k);
     for (const p of parts) {
-      p.on = startsOn(p) || asked(s, p);
+      p.on = (startsOn(p) || asked(s, p)) && !without.includes(p.name);
       p.shown = p.on && layerOn(p) && !p.gone;
       p.mesh.visible = p.shown;
     }
@@ -2906,7 +2918,7 @@ function openPreview({ show = [], hide = [], cut }, w, h) {
       boneKey = '__preview__';
       grid.setBones(parts.filter((p) => p.capKey === 'bone'));
     }
-    setScene({ show, hide, cut });
+    setScene(first);
   } catch (err) {
     close();
     throw err;
@@ -3774,8 +3786,7 @@ const PIECE_MIN = 1000; // mm3: brain that comes away in a piece at least this l
 function liftLooseBrain(drag) {
   if (!resect.op || !resect.op.box) return 0;
   let freed = 0;
-  const lift = (piece) => {
-    const whole = piece.volume >= PIECE_MIN;
+  const lift = (piece, whole = piece.volume >= PIECE_MIN) => {
     if (drag.tool === 'aspirator') for (const [p, n] of piece.parts) if (isDeep(p) || isStem(p)) noteBrain(drag, p, n, 1);
     resect.removeCells(renderer, piece.cells, piece.box, whole);
     // Crumbs come off the pia they lie on, and it stays: to go through it, the tip has to be held on it.
@@ -3785,11 +3796,16 @@ function liftLooseBrain(drag) {
       piaOpened(drag, { cells: film, box: piece.box });
     }
     if (whole) carryOff(drag, piece);
-    drag.brainPiece = Math.max(drag.brainPiece || 0, piece.volume);
-    freed += piece.volume;
+    return piece.volume;
   };
-  for (const piece of brainGrid.freePieces(resect.op)) lift(piece);
-  for (const piece of brainGrid.freePieces(resect.op, PIECE_MIN)) lift(piece); // and what hangs by a shred
+  const come = (piece) => {
+    drag.brainPiece = Math.max(drag.brainPiece || 0, piece.volume);
+    freed += lift(piece);
+  };
+  for (const piece of brainGrid.freePieces(resect.op)) come(piece);
+  for (const piece of brainGrid.freePieces(resect.op, PIECE_MIN)) come(piece); // and what hangs by a shred
+  const scraps = brainGrid.scraps(); // many crumbs together, never a piece, however much they come to
+  if (scraps) freed += lift(scraps, false);
   return freed;
 }
 
@@ -4945,8 +4961,8 @@ function renderHighlightMask() {
 // brain is whole, nothing deep in it (the white matter, nuclei and ventricles). Whole means every
 // bone (dura, cortex) that the atlas opens with is on show and uncut, opaque, with no
 // cross-section. Not from below, where the foramen magnum looks in; the brainstem, which passes
-// through it, is always drawn. On every device the pia is left out until brain is taken: until
-// then none of it is drawn (injectPia).
+// through it, is always drawn. On every device the sheet of pia is left out: the tools need it, but
+// what is seen of the pia is the surface of the cortex (injectResect, injectUnderside).
 const sealSkull = [], sealDura = [], sealBrain = [], wholeBone = [], wholeDura = [], wholeCortex = [], pias = [];
 let skullBox = null, sealedAs = -1, noSeal = false; // noSeal: draw everything, to compare
 function sealSetup(box) {
@@ -4996,7 +5012,7 @@ function unseen(cam) {
   let level = 0;
   offLists.length = 0;
   if (!loaded || noSeal) return offLists;
-  if (!resect.active) offLists.push(pias);
+  offLists.push(pias);
   if (skullBox && !state.section.on && state.boneOpacity >= 1 && !skullBox.containsPoint(cam.position)
     && cam.position.y - controls.target.y > -0.3 * cam.position.distanceTo(controls.target)) {
     if (wholeBone.every((p) => p.shown) && wholeDura.every((p) => p.shown)) {
@@ -5023,10 +5039,18 @@ function unseen(cam) {
   if (level !== sealedAs) { sealedAs = level; invalidateShadows(); }
   return offLists;
 }
+/** Show the inner side of the brain's surface on the parts that something has been taken from, or from beside. */
+const takenBox = new THREE.Box3();
+function syncUndersides() {
+  const any = !!resect && resect.active && !resect.bounds.isEmpty() && !bony();
+  if (any) takenBox.copy(resect.bounds).expandByScalar(2);
+  for (const p of parts) if (p.under) p.under.visible = any && takenBox.intersectsBox(p.mesh.geometry.boundingBox);
+}
 const drawScene = renderer.render.bind(renderer), sealed = [];
 renderer.render = (s, cam) => {
   flushVolumes();
   if (s === scene) {
+    syncUndersides();
     for (const list of unseen(cam)) for (const p of list) if (p.mesh.visible) { p.mesh.visible = false; sealed.push(p.mesh); }
   }
   try { drawScene(s, cam); } finally {

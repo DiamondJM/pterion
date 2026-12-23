@@ -122,8 +122,6 @@ body:not(.watching) #player { display: none; }
   border-top: 2px solid var(--rule-strong); border-radius: var(--radius); overflow: hidden;
 }
 .approach-card { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); min-height: 460px; margin-top: 14px; }
-.approach-card:has(.approach-stage[hidden]) { grid-template-columns: minmax(0, 1fr); min-height: 0; } /* an operation with no picture yet */
-.approach-stage[hidden] { display: none; }
 .approach-stage {
   position: relative; overflow: hidden; border-right: 1px solid var(--rule);
   background: radial-gradient(ellipse at 50% 48%, var(--stage-radial) 0%, var(--stage-bg) 74%);
