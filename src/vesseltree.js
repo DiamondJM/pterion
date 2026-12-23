@@ -33,6 +33,7 @@ export class VesselTree {
    * `toSinus`: drains into its sinus and no other way, so it is not joined to a vein that flows either way.
    * `layer`: what it lies in, where that keeps it apart from vessels of another layer: no join between the two.
    * `sinus`, `feeds`: a dural venous sinus, and a vein of the brain, which drains into one.
+   * `side`: 'left' or 'right'. A vein of the brain is not joined to one of the other side, close as they lie at the midline.
    */
   constructor(vessels) {
     this.vessels = vessels;
@@ -172,6 +173,7 @@ export class VesselTree {
     const { joins, vessels, of } = this, one = vessels[of[a]], two = vessels[of[b]];
     if ((one.toSinus && two.either) || (two.toSinus && one.either)) return;
     if (one.layer && two.layer && one.layer !== two.layer) return;
+    if (one.feeds && two.feeds && one.side && two.side && one.side !== two.side) return;
     for (const [p, q] of [[a, b], [b, a]]) {
       const u = vessels[of[p]], v = vessels[of[q]];
       const cost = 0.01 + gap * JOIN_COST + (gap > JOIN ? WIDE_COST : 0) + RANK_COST * Math.max(0, u.rank - v.rank) + (u.feeds && v.sinus ? UP_COST : 0)

@@ -412,6 +412,7 @@ in `src/config.js`, each browser keeps its own.
     tools/build_caudate.py  splits each caudate nucleus into head and body, and tail
     tools/build_under.py  brings the brain and its vessels back under the dura at the sphenoid ridge and
                          above the petrous bone, where they came through it
+    tools/build_surface.py  brings the last of the surface vessels out of the cortex, and makes them round
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
@@ -436,9 +437,10 @@ some minutes. Run it in this order:
     python3 tools/build_sinuses.py data
     python3 tools/build_caudate.py data
     python3 tools/build_under.py data
+    python3 tools/build_surface.py data
     python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py` and `build_under.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py` and `build_surface.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
 worked out again at the end, from the finished brain.
 
@@ -568,6 +570,11 @@ Things to know about the data:
   `build_layers.py` lifts what goes into the cortex and comes out again onto the surface, by at most 6 mm,
   and where there is no room under the dura it presses a groove in the brain, at most 3 mm deep. Perforating
   arteries, the vessels of the brainstem and arteries that go into the brain and end there are left as they were.
+- That still left short stretches in the cortex, and arteries flat as a ribbon or pinched to a thread, since `courses.py`
+  makes an artery thin where it runs in the brain and those brought out later stayed thin. `build_surface.py` lifts
+  these stretches or leads them another way over the surface, makes the vessels anew as round tubes, and lets thin
+  cortex over them give way, by at most about 2 mm. What is left inside the cortex is a few millimetres at a time, most
+  of it deep in the Sylvian fissure, and the deep middle cerebral veins, which run in the depth of it.
 - The great venous sinuses came through the outside of the dura here and there. `build_layers.py` raises the
   dura's outer face over them and stores how far each point of it lies over a sinus (`tint`), which the viewer
   draws as the band. The sinuses themselves are unchanged.

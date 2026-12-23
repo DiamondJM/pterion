@@ -31,6 +31,8 @@ const AT_BASE = /internal carotid|basilar artery|vertebral artery|communicating 
 const ON_DURA = /mening|superior tympanic artery|clivus branch|tentorial|sphenoparietal sinus/i;
 // The arteries of the brain itself, which are never fed by one that runs in the dura, however near it lies.
 const CEREBRAL = /^(Anterior|Middle|Posterior) cerebral artery$/;
+// Nor does an artery of the cerebellum feed one of the brain, though they lie close under the tentorium.
+const CEREBELLAR = /cerebellar artery/i;
 const RESTS = 3;      // mm from the middle of a vessel to the dura it rests on, at most
 const REACH = 14;     // mm: the widest a tube is taken to be
 const NOTHING = { at: [0, 0, 0], hit: -1, nearest: () => Infinity, anyHit: () => false, crossings: () => [], inBox() {} };
@@ -57,8 +59,8 @@ export class Coagulation {
     this.tree = new VesselTree(this.parts.map((p, k) => ({
       kind: p.kind, group: p.group, system: INNER.test(p.group), rank: p.large && !p.zone ? 0 : FIRM.test(p.name) ? 1 : 2,
       root: p.kind === 'nerve' ? p.large && !p.zone && BRAINSTEM : ROOT.test(p.name), firm: FIRM.test(p.name), circle: CIRCLE.test(p.name), either: EITHER.test(p.name), toSinus: TO_SINUS.test(p.name),
-      sinus: p.group === 'Dural venous sinuses', feeds: p.group === 'Cortical veins' || p.group === 'Deep cerebral veins',
-      layer: p.kind !== 'artery' ? null : ON_DURA.test(p.name) ? 'dura' : CEREBRAL.test(p.group) ? 'brain' : null,
+      sinus: p.group === 'Dural venous sinuses', feeds: p.group === 'Cortical veins' || p.group === 'Deep cerebral veins', side: (/\b(left|right)\b/i.exec(p.name) || [''])[0].toLowerCase(),
+      layer: p.kind !== 'artery' ? null : ON_DURA.test(p.name) ? 'dura' : CEREBRAL.test(p.group) ? 'brain' : CEREBELLAR.test(p.name) ? 'cerebellum' : null,
       pos: this.whole[k].position.array, idx: this.whole[k].index.array, thick: (i) => this.thick(k, i),
     })));
     return this.tree;
