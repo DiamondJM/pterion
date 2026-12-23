@@ -463,10 +463,14 @@ def tidy(L, nlab, min_voxels=64):
         sm = small[lab]
         if not sm.any():
             continue
-        ring = ndi.binary_dilation(sm) & ~m
-        vals = sub[ring]
-        fill = np.bincount(vals).argmax() if len(vals) else 0
-        sub[sm] = fill
+        # Each speck by what is round it: taken together, one far from the rest went to a part nowhere near it.
+        for j, at in enumerate(ndi.find_objects(lab)):
+            if not small[j + 1]:
+                continue
+            at = tuple(slice(max(x.start - 1, 0), x.stop + 1) for x in at)
+            speck = lab[at] == j + 1
+            vals = sub[at][ndi.binary_dilation(speck) & ~m[at]]
+            sub[at][speck] = np.bincount(vals).argmax() if len(vals) else 0
         moved += sm.sum()
     print('  tidy: %d stray voxels reassigned' % moved)
     return L
