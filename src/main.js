@@ -6,7 +6,8 @@ import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, 
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
-import { tidyPia } from './pia.js';
+import { tidyPia, bornePia } from './pia.js';
+import { clearDura } from './durascraps.js';
 import { log } from './log.js';
 import { flapRegions, rasterize } from './flaps.js';
 import { Coagulation, ON_DURA } from './bipolar.js';
@@ -392,7 +393,8 @@ for (const key of Object.keys(mats)) {
 for (const key of ['bone', 'tooth']) {
   for (const m of Object.values(mats[key])) m.onBeforeCompile = key === 'bone' ? boneShader : litShader;
 }
-for (const m of Object.values(mats.dura)) m.onBeforeCompile = duraShader;
+// Through an opening the far face of the dura shows from behind, so both sides are drawn.
+for (const m of Object.values(mats.dura)) { m.onBeforeCompile = duraShader; m.side = THREE.DoubleSide; }
 for (const key of RESECTABLE) for (const m of Object.values(mats[key])) m.onBeforeCompile = resectShader;
 for (const m of Object.values(mats.pia)) {
   m.onBeforeCompile = function piaShader(shader) { injectPia(shader); injectMask(shader, this.userData.maskId || 0); };
@@ -3766,8 +3768,8 @@ function capHeight(vol, r) {
 
 const PIECE_MIN = 1000; // mm3: brain that comes away in a piece at least this large is marked as such (LIFTED in carve.js)
 /**
- * Take away brain the stroke in progress has cut loose from the rest. What comes away in a piece takes its pia with it,
- * and the vessels that run nowhere but on it. Returns its volume, mm3.
+ * Take away brain the stroke in progress has cut loose from the rest. What comes away in a large piece takes its pia with it,
+ * and the vessels that run nowhere but on it; a crumb takes only pia that was cut off all round. Returns its volume, mm3.
  */
 function liftLooseBrain(drag) {
   if (!resect.op || !resect.op.box) return 0;
@@ -3776,9 +3778,11 @@ function liftLooseBrain(drag) {
     const whole = piece.volume >= PIECE_MIN;
     if (drag.tool === 'aspirator') for (const [p, n] of piece.parts) if (isDeep(p) || isStem(p)) noteBrain(drag, p, n, 1);
     resect.removeCells(renderer, piece.cells, piece.box, whole);
-    if (!bony()) {
-      pial.removeCells(renderer, piece.cells, piece.box);
-      piaOpened(drag, { cells: piece.cells, box: piece.box });
+    // Crumbs come off the pia they lie on, and it stays: to go through it, the tip has to be held on it.
+    const film = bony() ? [] : whole ? piece.cells : bornePia(brainGrid, pial, piece, isGyrus);
+    if (film.length) {
+      pial.removeCells(renderer, film, piece.box);
+      piaOpened(drag, { cells: film, box: piece.box });
     }
     if (whole) carryOff(drag, piece);
     drag.brainPiece = Math.max(drag.brainPiece || 0, piece.volume);
@@ -4023,7 +4027,11 @@ function piaBetween(list, s, x, y, z) {
 function openPia(drag, point, r, dir) {
   const s = dir.clone().multiplyScalar(PIA_SNUG).add(point);
   const near = piaParts().filter((p) => p.mesh.geometry.boundingSphere.distanceToPoint(s) < r + 2);
+  const own = brainPartAt(s.x, s.y, s.z), into = isGyrus(own) ? own : null;
   pial.sphere(renderer, point, r, (x, y, z) => {
+    // The next gyrus has pia of its own.
+    const other = into && brainPartAt(x, y, z);
+    if (other && other !== into && isGyrus(other)) return true;
     // a cell's width further than the cell, whose edge would else be taken off that pia
     const dx = x - s.x, dy = y - s.y, dz = z - s.z, k = 1 + 1.2 * VOXEL / (Math.hypot(dx, dy, dz) || 1);
     return piaBetween(near, s, s.x + dx * k, s.y + dy * k, s.z + dz * k);
@@ -4190,13 +4198,14 @@ const KNIFE_MEET = 3;  // mm: cuts this near one another are read together
 // that, and specks of the flap's outer face stay drawn.
 const FLAP_MARGIN = 1.6;
 const SHEET_STEP = 6;    // mm: the most a sheet of dura rises or falls from one column to the next
+const FLAP_THICK = 12;   // mm: the most dura a column goes through, where it slopes away steeply
 const FLAP_SPREAD = 1;   // columns of 1 mm each way whose band a column also takes
 let knifeLines = [];   // every cut so far: { pts: [[x, y, z], ...], n: [x, y, z] (the dura's outward normal) }
 
 /**
  * The dura under a point of the screen that the knife can cut: the first that is still whole, on
- * show and not behind bone. { a, b, mid, n }: where the ray enters and leaves it, a little beyond
- * each, its middle, and its outward normal; or null. `last` is the place a stroke has come from: it
+ * show and not behind bone. { a, b, mid, n }: the way straight through it from where the ray meets it, a little
+ * beyond either face, its middle, and its outward normal; or null. `last` is the place a stroke has come from: it
  * does not go through its own slit to what lies behind, or drop off an edge to dura far beyond.
  */
 function duraAt(clientX, clientY, last = null) {
@@ -4212,13 +4221,13 @@ function duraAt(clientX, clientY, last = null) {
     bvh.anyHit(o.x, o.y, o.z, d.x, d.y, d.z, Infinity, (t, k) => { ts.push([t, k]); return false; });
     ts.sort((a, b) => a[0] - b[0]);
     for (let k = 0; k + 1 < ts.length; k += 2) {
-      const t0 = ts[k][0], t1 = Math.min(ts[k + 1][0], t0 + DURA_THICK);
+      const t0 = ts[k][0];
       if (best && t0 >= best.t0) break;
-      const mid = vRun.copy(d).multiplyScalar((t0 + t1) / 2).add(o);
-      if (!notClipped(mid)) continue;
-      const cut = torn.active && torn.sample(mid.x, mid.y, mid.z) > 0.5;
-      if (cut && !(last && mid.distanceTo(last.mid) < KNIFE_GAP)) continue;
-      best = { t0, t1, part: p, triIndex: ts[k][1], cut };
+      const at = vRun.copy(d).multiplyScalar(t0).add(o);
+      if (!notClipped(at)) continue;
+      const cut = torn.active && torn.sample(at.x, at.y, at.z) > 0.5; // what still shows can be cut
+      if (cut && !(last && at.distanceTo(last.mid) < KNIFE_GAP)) continue;
+      best = { t0, part: p, triIndex: ts[k][1], cut };
       break;
     }
   }
@@ -4233,10 +4242,13 @@ function duraAt(clientX, clientY, last = null) {
   }
   const n = triNormalOf(best.part.mesh, best.triIndex);
   if (n.dot(d) > 0) n.negate();
+  // Straight through the dura, however slantwise it is looked at: along the line of sight the far face could be out of reach.
+  const at = new THREE.Vector3().copy(d).multiplyScalar(best.t0).add(o);
+  const deep = bvhOf(best.part).crossings(at.x - 0.02 * n.x, at.y - 0.02 * n.y, at.z - 0.02 * n.z, -n.x, -n.y, -n.z, DURA_THICK).find((t) => t > 0.05) ?? DURA_THICK;
   return {
-    a: new THREE.Vector3().copy(d).multiplyScalar(best.t0 - 0.4).add(o),
-    b: new THREE.Vector3().copy(d).multiplyScalar(best.t1 + 0.4).add(o),
-    mid: new THREE.Vector3().copy(d).multiplyScalar((best.t0 + best.t1) / 2).add(o),
+    a: at.clone().addScaledVector(n, 0.4),
+    b: at.clone().addScaledVector(n, -deep - 0.4),
+    mid: at.clone().addScaledVector(n, -deep / 2),
     n, t: best.t0,
   };
 }
@@ -4366,7 +4378,7 @@ function knifeReflect() {
       for (const p of dura) {
         const ts = bvhOf(p).crossings(from.x, from.y, from.z, down.x, down.y, down.z, lift - hMin + 25);
         for (let c = 0; c + 1 < ts.length; c += 2) {
-          const t = lift - ts[c], b = lift - Math.min(ts[c + 1], ts[c] + DURA_THICK), off = Math.abs((t + b) / 2 - level[k]);
+          const t = lift - ts[c], b = lift - Math.min(ts[c + 1], ts[c] + FLAP_THICK), off = Math.abs((t + b) / 2 - level[k]);
           if (off < best) { best = off; outer = t; inner = b; }
         }
       }
@@ -4428,7 +4440,9 @@ function knifeReflect() {
 function finishKnife(drag) {
   const mine = drag.lines.filter((l) => l.pts.length >= 2);
   knifeLines.push(...mine);
-  const opened = mine.length ? knifeReflect() : 0;
+  let opened = mine.length ? knifeReflect() : 0;
+  // What is cut off all round goes too, whether the knife did it alone or an opening already there helps.
+  if (drag.cut) opened += clearDura(renderer, torn, parts.filter((p) => p.kind === 'dura').map(bvhOf));
   duraTakes(drag);
   const holes = torn.end();
   let length = 0;

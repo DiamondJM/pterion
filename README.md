@@ -143,7 +143,9 @@ go, the cuts made so far are read together: the ends of a C or a U are joined by
 and the flap inside it is reflected and hidden. A straight cut is only a slit. A second cut across
 it makes a cruciate opening: the four triangles between the limbs are reflected. A cut that closes
 on itself removes what it encloses. A flap has to stand at least 3 mm off the line joining its ends
-(`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit. The knife works on dura
+(`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit. The blade goes straight through the dura, however
+slantwise it is seen. After each stroke, dura that is cut off all the way round goes, whether by cuts or by the edges of
+openings already there (`src/durascraps.js`). The knife works on dura
 you can see, with no bone or brain in front of it. A stroke stays on the sheet it began on: it does not go through its own
 slit to dura behind, or off an edge to dura more than 10 mm further away (`KNIFE_DROP`). It cannot reach the brain or the cortical
 vessels under the dura; the tool log records only the sinuses and meningeal vessels it crosses.
@@ -175,8 +177,9 @@ shows red (`fromWithin`), so that a gyrus can be emptied and its pia left standi
 and the next gyrus behind it. Held on one spot of the red side for half a second (`PIA_MS` in
 `src/main.js`; a vessel takes a second, `LEAN_MS`), the tip goes through, making an opening of its
 own width. Where pia has been opened is kept in a fourth voxel volume, and is undone, saved and put
-back with the rest. The burr goes straight through it, and brain that comes away in a piece takes
-its pia with it. The hold applies whenever the brain is on display, but not against a gyrus that is
+back with the rest. The burr goes straight through it, and brain that comes away in a piece of 1 cm³ or more takes
+its pia with it. Smaller crumbs come off the pia they lie on, which stays (`bornePia` in `src/pia.js`). Going into one gyrus
+from its surface leaves the pia of the next one whole. The hold applies whenever the brain is on display, but not against a gyrus that is
 hidden. It is never logged or charged for, and Compete leaves it out but for the temporal lobectomy. Where the atlas divides
 two gyri that are really continuous, there is pia between them too, and it stops the aspirator there
 as well.
@@ -342,7 +345,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   12 for a trunk or the Sylvian veins, but for their side branches over the frontal and temporal lobes (FJ5195, FJ5196), which are small ones. A vein of Labbé counts as a trunk from 6 cm behind the temporal
   pole on, and as a small vessel nearer the pole. A vein of Trolard costs 10 within 2 cm of the superior sagittal
   sinus and counts as a small vessel further out. The front third of the superior sagittal sinus costs 8,
-  and the sphenoparietal sinus 5 near the midline. The meningeal vessels, the sphenoparietal
+  and the sphenoparietal sinus 5 near the midline. The dural knife through a sphenoparietal sinus costs 8, or nothing more once the bipolar has closed it. The meningeal vessels, the sphenoparietal
   sinus on the convexity, and the inferior sagittal, occipital, marginal and petrosal sinuses cost nothing.
 - Small vessels and nerves that an operation does not display are not charged for.
 - A critical event ends the run. The score is zero, and that goes on the leaderboard. These are critical:
@@ -357,7 +360,8 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
 - The temporal lobectomy is the one operation inside the brain (`soft` in its json), and has rules of its own. The
   opening earns 5 of the 50 points. The lateral temporal lobe to 4 cm from the pole earns 15, and 8 more if it comes out in one
   piece of 15 cm³; the hippocampus 8, the parahippocampal gyrus and the uncus 5 each, the lower third of the amygdala 4. From 4 to 5 cm
-  is free, and so is white matter within 4 mm of the temporal lobe, where its stem is cut; further back costs safety, as does brain outside the temporal lobe. The deep nuclei cost a good deal, and
+  is free, and so is white matter within 4 mm of the temporal lobe, where its stem is cut; further back costs safety, as does brain outside the temporal lobe: 3 a cm³ past the first 0.5, but for the cortex
+  of the frontal lobe and for the insula 8 a cm³ past the first 0.1, at most 15 each (`CORTEX` in `src/compete/score.js`). The deep nuclei cost a good deal, and
   the putamen, globus pallidus and optic tract are critical. Opening the dura costs nothing, and time takes 1 a minute.
   The uncus is no part of the atlas: it is the medial side of the parahippocampal gyrus in front (`temporal_lobectomy` in `tools/build_compete.py`).
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and

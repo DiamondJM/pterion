@@ -54,7 +54,10 @@
 // 12 (pterional, orbitozygomatic), 3 (temporal-lobectomy): a full frontotemporal bone flap may be taken in each (WIDE, `wide` in
 //    tools/build_compete.py), and past that the first 10 cm3 are free and the rest 1 a cm3, not 2 from 1.5 cm3 on. It can only
 //    have cost the runs before more, by 20 at most, so they stay (2026-12-22)
-export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 3 };
+// 4 (temporal-lobectomy): the knife through a sphenoparietal sinus that the bipolar has closed first costs nothing more. Cortex of the
+//    frontal lobe and of the insula is charged for by itself, sooner and dearer than other brain outside the temporal lobe. The runs
+//    before took next to none of it, so they stay (2026-12-22)
+export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 4 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -76,6 +79,12 @@ const SINCE_12 = { 'pterional': 12, 'orbitozygomatic': 12, 'temporal-lobectomy':
 const GRAVE_MM3 = 10;         // of a part graded critical (putamen, globus pallidus) that ends the run
 const DEEP_TOUCH = 5, DEEP_PER_CM3 = 20, DEEP_CAP = 15; // for a part graded deep (claustrum, caudate): at all, by how much, at most
 const BRAIN_FREE = 0.5, BRAIN_PER_CM3 = 3, BRAIN_CAP = 20; // for brain outside the operation's field
+const CORTEX = { free: 0.1, per: 8, cap: 15 }; // for the cortex across the Sylvian fissure, each of these: cm3 let off as a graze, points a cm3, points at most
+const ACROSS = [
+  { id: 'frontal', title: 'Frontal lobe cortex taken', is: (p) => p.group === 'Frontal lobe' },
+  { id: 'insula', title: 'Insula taken', is: (p) => /insula$/.test(p.name) },
+];
+const SINCE_4 = { 'temporal-lobectomy': 4 }; // the rules since which that, and a sinus closed before it is cut, count so
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
 const TIME_PER_MIN = 5;       // health (an operation may have its own: `drain`), from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
@@ -203,7 +212,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   const closed = new Map(); // vessel -> what each closing of it costs
   const took3 = new Map(); // graded part of the brain -> mm3 aspirated
   const dural = new Map(); // artery of the dura -> how deep the burr was in it
-  const cut = new Set(); // sphenoparietal sinuses the knife went through
+  const cut = new Set(); // sphenoparietal sinuses the knife went through, not closed before
   const events = []; // critical events: one for each structure and stroke
   const event = (e, name, how, depth = 0) => {
     const was = events.find((v) => v.stroke === e && v.name === name);
@@ -220,7 +229,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
     // The aspirator is meant for brain and the knife for dura, so neither is charged
     // for those; the vessels they reach count as for the burr.
     const soft = e.tool === 'aspirator' || e.tool === 'knife', knife = e.tool === 'knife';
-    if (knife) for (const n of new Set([...(e.divided || []), ...e.contacts.map((c) => c.name)])) if (/sphenoparietal sinus/i.test(n)) cut.add(n);
+    if (knife) for (const n of new Set([...(e.divided || []), ...e.contacts.map((c) => c.name)])) if (/sphenoparietal sinus/i.test(n) && !(closed.has(n) && rules >= (SINCE_4[op.id] || 0))) cut.add(n);
     const took = Object.values(e.removed || {}).reduce((a, v) => a + v, 0);
     const retracted = !took || op.retract.reduce((a, n) => a + (e.removed[n] || 0), 0) >= took / 2;
     for (const c of e.contacts) {
@@ -361,7 +370,18 @@ export function strayBone(op, carve, grid, soft = null, rules = RULES[op.id]) {
   let brain = {};
   if (op.soft && soft && soft.resect.active) {
     const g = soft.brainGrid;
-    brain = tally(op, soft.resect, (i, row) => { if (!g.filled[row]) g.column(row); return g.owner[i] !== 0; });
+    const across = rules >= (SINCE_4[op.id] || Infinity) ? ACROSS : [], cells = across.map(() => 0);
+    const which = across.length ? [-1, ...g.parts.map((p) => across.findIndex((a) => a.is(p)))] : null; // for each part of the brain, plus one
+    brain = tally(op, soft.resect, (i, row) => {
+      if (!g.filled[row]) g.column(row);
+      const k = which ? which[g.owner[i]] : -1;
+      if (k >= 0) cells[k]++;
+      return g.owner[i] !== 0 && k < 0;
+    });
+    across.forEach((a, k) => {
+      const took = cells[k] * v ** 3 / 1000, points = Math.min(CORTEX.cap, CORTEX.per * Math.max(0, took - CORTEX.free));
+      if (points >= 0.05) { lost[a.id] = points; items.push({ heading: `stray-${a.id}`, name: `${a.title}, ${took.toFixed(1)} cm³`, points }); }
+    });
     const out = ((brain[0] || 0) + (brain[WIDE] || 0)) * v ** 3 / 1000;
     lost.brain = Math.min(BRAIN_CAP, BRAIN_PER_CM3 * Math.max(0, out - BRAIN_FREE));
     if (lost.brain >= 0.05) items.push({ heading: 'stray-brain', name: `Brain taken outside the temporal lobe, ${out.toFixed(1)} cm³`, points: lost.brain });

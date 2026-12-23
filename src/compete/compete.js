@@ -987,7 +987,7 @@ const live = (drag) => ({
   ...(drag.divided ? { divided: [...drag.divided.names] } : {}),
 });
 
-const known = (h) => (h.heading === 'stray' || h.heading === 'stray-brain' || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
+const known = (h) => (h.heading.startsWith('stray') || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
 
 /** Work out both bars as they stand now, show them, and end the run if there has been a critical event. */
 function weigh() {

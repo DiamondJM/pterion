@@ -185,6 +185,42 @@ export function tidyPia(renderer, brain, pial, fresh, own) {
   return gone.length;
 }
 
+/**
+ * The pia that a crumb of brain cut loose carries off with it: only film that hangs on nothing else. Where the film runs
+ * on past the crumb it stays, and the crumb comes off it. Returns the cells of it.
+ * @param piece { cells, box }, as from BrainGrid.freePieces; the others as for tidyPia
+ */
+export function bornePia(brain, pial, piece, own) {
+  const { nx, ny } = brain.vol, sl = nx * ny, film = pial.data, owner = brain.owner, { x0, y0, z0, x1, y1, z1 } = piece.box;
+  for (let z = z0 - 2; z <= z1 + 2; z++) for (let y = y0 - 2; y <= y1 + 2; y++) brain.column(y + z * ny);
+  const gyrus = brain.gyri ||= new Uint8Array([0, ...brain.parts.map((p) => (own(p) ? 1 : 0))]);
+  const STEP = [1, -1, nx, -nx, sl, -sl];
+  const isFilm = (i) => {
+    const a = owner[i];
+    if (!a || film[i] > GONE) return false;
+    for (const s of STEP) { const b = owner[i + s]; if (b !== a && (!b || (gyrus[a] && gyrus[b]))) return true; }
+    return false;
+  };
+  const mine = new Set(piece.cells), seen = new Set(), out = [];
+  for (const first of piece.cells) {
+    if (seen.has(first) || !isFilm(first)) continue;
+    const one = [first];
+    let held = false;
+    seen.add(first);
+    for (let k = 0; k < one.length; k++) {
+      for (let c = -1; c <= 1; c++) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+        const j = one[k] + a + b * nx + c * sl;
+        if (seen.has(j) || !isFilm(j)) continue;
+        if (!mine.has(j)) { held = true; continue; }
+        seen.add(j);
+        one.push(j);
+      }
+    }
+    if (!held) out.push(...one);
+  }
+  return out;
+}
+
 /** A box of cells round one or more others, `pad` cells wider. */
 function widened(pad, ...boxes) {
   const some = boxes.filter(Boolean);

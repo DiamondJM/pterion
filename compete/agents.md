@@ -135,14 +135,14 @@ dura in front of it, and it does nothing to anything else. `coagulated` in the r
 and gives its width in mm where you closed it.
 
 **Dural knife** (`temporal-lobectomy` only). Drag on exposed dura to cut it. A cut that curves round folds the dura
-inside it back as a flap, and `dura_reflected_mm2` says how much. Vessels on that dura go with it (`divided_with_dura`).
+inside it back as a flap, and `dura_reflected_mm2` says how much. Dura cut off all the way round goes too. Vessels on that dura go with it (`divided_with_dura`).
 
 **Aspirator** (`temporal-lobectomy` only). Press or drag on brain where the dura is open: it takes brain away
 slowly, a layer at a time, for as long as you hold it there. `brain_mm3` says how much of which part went, and `mm3` beside a deep
 nucleus in `touched` how much of that. A vessel in the way stops it until you have closed the vessel with the
 bipolar; held on one spot of the vessel for a second, it tears it instead, which costs more. Pia is a skin on each gyrus. From outside, the aspirator goes through it at once. From
 inside, where the brain under it is gone and it shows pale red, it holds for about half a second before it gives. The edge of an
-opening is then smoothed, and small scraps of pia with nothing to hold them clear away with it. Brain that has been cut free all round comes away in a piece, with the vessels on
+opening is then smoothed, and small scraps of pia with nothing to hold them clear away with it. Crumbs of brain come off the pia and leave it standing. Brain that has been cut free all round comes away in a piece, with the vessels on
 it (`brain_came_free_mm3`). Where the frontal and temporal lobes only touch, pia to pia, that does not hold it.
 
 Bone, brain and vessels cannot be put back. There is no undo in a run.
@@ -331,11 +331,12 @@ What is different here:
 | | |
 | --- | --- |
 | Time | 1 safety a minute, not 5 |
-| Opening the dura | costs nothing |
+| Opening the dura | costs nothing. The knife through the sphenoparietal sinus costs 8, unless the bipolar has closed that sinus first |
 | Between 4 and 5 cm | free to take, earns nothing. So are the rest of the amygdala, the fornix, and white matter within 4 mm of the temporal lobe, where its stem is cut |
 | Temporal lobe taken past 5 cm | 1 a cm³, at most 15 |
 | Hippocampus and parahippocampal gyrus taken past 5 cm | 4 a cm³, at most 12 |
-| Brain taken outside the temporal lobe | the first 0.5 cm³ is free, then 3 a cm³; at most 20 |
+| Cortex of the frontal lobe, and the insula | for each, the first 0.1 cm³ is free, then 8 a cm³; at most 15 |
+| Other brain taken outside the temporal lobe | the first 0.5 cm³ is free, then 3 a cm³; at most 20 |
 | Claustrum, caudate nucleus (head and body, or tail), internal capsule, thalamus and other deep nuclei | 5 for getting into one, and 20 a cm³; at most 15 each |
 | Putamen, globus pallidus, optic tract, brainstem | a **critical event**: the run ends with a score of zero. For the putamen and globus pallidus from 10 mm³ on |
 | The anterior and polar temporal arteries | free to take |
