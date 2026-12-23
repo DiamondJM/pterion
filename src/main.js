@@ -9,7 +9,7 @@ import { BrainGrid } from './braingrid.js';
 import { tidyPia, widened, cellsIn } from './pia.js';
 import { log } from './log.js';
 import { flapRegions, rasterize } from './flaps.js';
-import { Coagulation } from './bipolar.js';
+import { Coagulation, ON_DURA } from './bipolar.js';
 
 // Viewer space: X = patient left, Y = superior, Z = anterior. Units are millimetres.
 
@@ -2161,6 +2161,18 @@ stage.addEventListener('wheel', (e) => {
   moveSlice(mm * s.flip); // scrolling down goes deeper, away from the viewer
 }, { capture: true, passive: false });
 
+// A two-finger swipe sideways is the browser's gesture for the page before. Here it is only ever a slip or meant for
+// the head, so it goes to what can scroll that way, if there is anything, and no further. (The stylesheet says so
+// too, with overscroll-behavior, but not every browser listens.)
+window.addEventListener('wheel', (e) => {
+  if (e.defaultPrevented || e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  for (let el = e.target instanceof Element ? e.target : null; el; el = el.parentElement) {
+    const room = el.scrollWidth - el.clientWidth;
+    if (room > 1 && (e.deltaX < 0 ? el.scrollLeft > 0 : el.scrollLeft < room - 1) && /auto|scroll/.test(getComputedStyle(el).overflowX)) return;
+  }
+  e.preventDefault();
+}, { passive: false });
+
 // ---------------------------------------------------------------- highlighted bone on the cut
 
 /** Where the cut plane crosses a part's surface: pairs of points, one pair per triangle crossed. */
@@ -3115,10 +3127,10 @@ const isSinus = (p) => (p.group === 'Dural venous sinuses' && !/sphenoparietal/i
 /**
  * Whether a ball of radius r this deep in a vessel goes right through it. A great sinus is opened, not
  * cut in two. What lies on the dura is met by a ball that only takes the last of the bone off it, and gives
- * way when the dura would. What lies outside the skull is left alone while it is not displayed.
+ * way when the dura would. The arteries of the dura stand up to it, until the dura under them is open (duraTakes). What lies outside the skull is left alone while it is not displayed.
  */
 function severs(p, depth, r) {
-  if (!p.vessel || isSinus(p) || (isOuter(p) && !p.shown)) return false;
+  if (!p.vessel || isSinus(p) || (isOuter(p) && !p.shown) || (p.kind === 'artery' && ON_DURA.test(p.name))) return false;
   return depth >= (unshielded(p) ? duraStands(r) : Math.min(BURR_SEVERS, 0.9 * r));
 }
 /** Cut a vessel through at a point on triangle `tri` of it: that and all distal to it goes. Undone with the stroke. */
@@ -3174,7 +3186,7 @@ function overLoop(pts) {
 
 /** A vessel coagulated, as the log has it. */
 const closedAs = ({ part, at, width, along, shown, sinus }) => ({
-  name: part.name, kind: part.kind, group: part.group, at: at.map(Math.round), width: Math.round(width * 100) / 100, along: Math.round(along * 100) / 100, shown,
+  name: part.name, id: part.id, kind: part.kind, group: part.group, at: at.map(Math.round), width: Math.round(width * 100) / 100, along: Math.round(along * 100) / 100, shown,
   ...(sinus === undefined ? {} : { sinus: Math.round(sinus) }), // mm to the superior sagittal sinus, for a bridging vein
 });
 

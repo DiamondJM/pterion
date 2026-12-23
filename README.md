@@ -153,7 +153,8 @@ The meningeal vessels run on the outside of the dura and go with it. As soon as 
 open, whether by the knife or the burr, the part that spans the opening goes, with everything distal to
 it as with the bipolar (`duraTakes`). The log lists them as `divided`; in a Compete run they cost
 nothing beyond the dura itself. The sphenoparietal sinus on the convexity goes in the same way, the
-other sinuses do not. Hiding the dura is not opening it, and leaves them where they are.
+other sinuses do not. Hiding the dura is not opening it, and leaves them where they are. Until the dura is open the burr
+goes over the arteries among them without cutting them; a Compete run takes a point for each branch it gets that deep into.
 
 Once the dura is open, brain can be taken away. The aspirator melts it slowly, at about 0.3 mm a
 touch and no more than one touch every 70 ms (`CUSA_BITE` and `CUSA_EVERY`), with a tip of 1 to
@@ -326,7 +327,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   leaderboard shows it, and "agent of" the account's username.
 - Two bars run during the operation, and the score is the two added up. Progress starts at 0 and
   reaches 50 with the bony work. Safety starts at 50; harm takes from it, and time drains it by 5 a
-  minute from the first second. If it reaches 0 the run ends with a score of zero, as for a critical
+  minute from the first second (1 in the temporal lobectomy). If it reaches 0 the run ends with a score of zero, as for a critical
   event (ten minutes do that by themselves).
 - A run can be handed in once progress reaches 25, because safety alone would score 50 for an
   untouched head.
@@ -334,7 +335,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   square centimetre, at most 8, and only where it is open can what it covered be harmed.
 - Closing a vessel with the bipolar is charged by how wide it is at that place (`closing` in
   `src/compete/score.js`): next to nothing for the last branches, at most 1.4 for any small vessel, and up to
-  12 for a trunk or the Sylvian veins. A vein of Labbé counts as a trunk from 6 cm behind the temporal
+  12 for a trunk or the Sylvian veins, but for their side branches over the frontal and temporal lobes (FJ5195, FJ5196), which are small ones. A vein of Labbé counts as a trunk from 6 cm behind the temporal
   pole on, and as a small vessel nearer the pole. A vein of Trolard costs 10 within 2 cm of the superior sagittal
   sinus and counts as a small vessel further out. The front third of the superior sagittal sinus costs 8,
   and the sphenoparietal sinus 5 near the midline. The meningeal vessels, the sphenoparietal
@@ -353,7 +354,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   opening earns 5 of the 50 points. The lateral temporal lobe to 4 cm from the pole earns 15, and 8 more if it comes out in one
   piece of 15 cm³; the hippocampus 8, the parahippocampal gyrus and the uncus 5 each, the lower third of the amygdala 4. From 4 to 5 cm
   is free, and so is white matter within 4 mm of the temporal lobe, where its stem is cut; further back costs safety, as does brain outside the temporal lobe. The deep nuclei cost a good deal, and
-  the putamen, globus pallidus and optic tract are critical. Opening the dura costs nothing, and time takes 2 a minute.
+  the putamen, globus pallidus and optic tract are critical. Opening the dura costs nothing, and time takes 1 a minute.
   The uncus is no part of the atlas: it is the medial side of the parahippocampal gyrus in front (`temporal_lobectomy` in `tools/build_compete.py`).
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
   there is no cross-section. Cuts made in training are kept apart and are still there afterwards.

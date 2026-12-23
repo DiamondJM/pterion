@@ -342,7 +342,7 @@ def temporal_lobectomy(H):
               dict(id='mesial_back', title='Hippocampus or parahippocampal gyrus taken past 5 cm', of='brain', per_cm3=4, cap=12, mask=mesial & ~five)]
     skull = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone') & near & (x < -12)
     allowed = skull | (H.owner == 0) & (((lateral | mesial | stem) & five) | amyg | deep | part('fornix', 'anterior commissure'))
-    return dict(title='Temporal lobectomy', side='right', soft=True, drain=2, flap=dict(points=0, full_cm3=6.0),
+    return dict(title='Temporal lobectomy', side='right', soft=True, drain=1, flap=dict(points=0, full_cm3=6.0),
                 dura=dict(points=2, full_cm2=8.0), piece=dict(points=8, full_cm3=15.0),
                 view=dict(az=88, el=6, target=[-30, 2, 12], dist=430), show=[], retract=['Sphenoid bone'],
                 zones=zones, masks=masks, allowed=allowed, guards=guards)

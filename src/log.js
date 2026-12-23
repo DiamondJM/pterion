@@ -10,7 +10,7 @@
 //               craniotome met bone too thick for it), torn (mm2 of dura opened), undone (set later by an undo),
 //               divided [names] (meningeal vessels that went with the dura where it was opened),
 //               severed [names] (vessels the burr went through, or the aspirator tore by being held on them),
-//               coagulated [{ name, kind, group, at, width, along, shown, sinus }] (vessels the bipolar closed: where, how wide
+//               coagulated [{ name, id, kind, group, at, width, along, shown, sinus }] (vessels the bipolar closed: where, how wide
 //               in mm, how far along the vessel, 0 to 1, and for a vein of Trolard how far
 //               from the superior sagittal sinus, mm)
 //   refused     tool, reason: a stroke the tool would not start

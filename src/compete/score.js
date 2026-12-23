@@ -47,7 +47,11 @@
 // 1 (temporal-lobectomy): the first operation inside the brain. The opening earns 5 of the 50; the rest is for what the
 //    aspirator takes, or cuts free. Only here: dura is opened for nothing, time takes 2 a minute, brain outside the temporal
 //    lobe is stray, and the deep nuclei have grades of their own (2026-12-22)
-export const RULES = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9, 'temporal-lobectomy': 1 };
+// 11 (pterional, orbitozygomatic), 10 (far-lateral), 2 (temporal-lobectomy): the burr through an artery of the dura costs
+//    DURAL_ARTERY_HIT, and takes it only where the dura under it opens; before, most cost nothing and those off the carotid what a large vessel does.
+//    The side branches of the Sylvian vein count as small vessels. In the lobectomy time takes 1 a
+//    minute, not 2. Small enough that the runs before stay on the boards (2026-12-22)
+export const RULES = { 'pterional': 11, 'orbitozygomatic': 11, 'far-lateral': 10, 'temporal-lobectomy': 2 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -140,6 +144,14 @@ const LABBE_BACK = 60;       // mm behind the pole from which on the vein of Lab
 const NERVE_TORN = 15;       // for the aspirator in one of the twelve cranial nerves
 const CRANIAL_NERVE = /^(left|right) (olfactory tract|half of optic chiasm|optic tract|(optic|oculomotor|trochlear|trigeminal|ophthalmic|maxillary|mandibular|abducens|facial|vestibulocochlear|glossopharyngeal|vagus|accessory|hypoglossal) nerve)/i;
 
+// The arteries that run in the dura inside the skull. The burr goes over them for this; they go only with the dura.
+const DURAL_ARTERY = /^(?!.*(orbital branch|recurrent|pterygo)).*(mening|superior tympanic|clivus branch|tentorial)/i;
+const DURAL_ARTERY_HIT = 1;
+const SYLVIAN_BRANCH = /^FJ519[56]\b/; // of the superficial middle cerebral veins, those that run off over the frontal and the temporal lobe
+const SINCE_11 = { 'pterional': 11, 'orbitozygomatic': 11, 'far-lateral': 10, 'temporal-lobectomy': 2 }; // the rules since which these two count so
+const since11 = (op, rules) => rules >= (SINCE_11[op.id] || 0);
+const DRAIN_WAS = { 'temporal-lobectomy': 2 }; // what a minute took before those rules, where it was not what it is now
+
 const small = (w) => TRIFLE + 1.25 * ramp(w, 1, 2.2); // less than tearing it costs, wherever it is closed
 const great = (w) => TRIFLE + 12 * ramp(w, 0.8, 2);
 
@@ -151,7 +163,7 @@ const critically = (grade, c) => grade.startsWith('critical')
  * What closing a vessel with the bipolar costs. It goes by how wide the vessel is at that place, mm,
  * so the last branches of a great vessel cost next to nothing and its trunk a great deal. A small
  * vessel never costs much. `c` is as
- * in the log: { name, at, width, along, sinus }, where `at` is [x to the patient's left, y up, z forward] in mm.
+ * in the log: { name, id, at, width, along, sinus }, where `at` is [x to the patient's left, y up, z forward] in mm.
  */
 export function closing(grade, c) {
   const how = grade.replace('+', ''), w = c.width || 0;
@@ -163,6 +175,7 @@ export function closing(grade, c) {
   if (/vein \(of Trolard\)/.test(c.name)) return c.sinus <= TROLARD.near ? TROLARD.points : small(w);
   // Nor is there any harm in closing the vessels of the dura: the meningeal ones, and the carotid's branches to the tentorium and clivus.
   if (how === 'free' || /mening|tentorial|clivus branch/i.test(c.name)) return 0;
+  if (SYLVIAN_BRANCH.test(c.id || '')) return small(w);
   if (/superficial middle cerebral vein/.test(c.name)) return TRIFLE + 12 * ramp(w, 0.6, 1.6); // the Sylvian veins
   return how === 'major' ? great(w) : small(w);
 }
@@ -183,6 +196,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   const seen = new Map(); // structure -> how it was reached
   const closed = new Map(); // vessel -> what each closing of it costs
   const took3 = new Map(); // graded part of the brain -> mm3 aspirated
+  const dural = new Map(); // artery of the dura -> how deep the burr was in it
   const cut = new Set(); // sphenoparietal sinuses the knife went through
   const events = []; // critical events: one for each structure and stroke
   const event = (e, name, how, depth = 0) => {
@@ -194,7 +208,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       const grade = op.structures[c.name] || 'minor';
       if (critically(grade, c)) event(e, c.name, 'coagulated');
       if (!closed.has(c.name)) closed.set(c.name, { heading: grade.startsWith('orbital') ? 'orbit' : 'vessels', each: [] });
-      closed.get(c.name).each.push(closing(grade, c));
+      closed.get(c.name).each.push(closing(grade, since11(op, rules) ? c : { ...c, id: '' }));
     }
     const burr = e.tool === 'burr';
     // The aspirator is meant for brain and the knife for dura, so neither is charged
@@ -234,6 +248,11 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
           continue;
         }
         if (knife && LESSER_SINUS.test(c.name)) continue;
+        if (burr && c.kind === 'artery' && DURAL_ARTERY.test(c.name) && since11(op, rules)) {
+          // Only a ball in as far as would open the dura has gone through it: one that takes the last of the bone off it has not.
+          if (Math.round(c.depth * 10) / 10 >= sinusStands((e.size || 6) / 2)) dural.set(c.name, Math.max(dural.get(c.name) || 0, c.depth));
+          continue;
+        }
         // To the tenth of a millimetre, as the log has it, so that a replay comes to the same.
         if (burr && GREAT_SINUS.test(c.name) && rules >= (SINUS_BURR[op.id] || 0) && Math.round(c.depth * 10) / 10 >= sinusStands((e.size || 6) / 2)) {
           event(e, c.name, 'opened', c.depth);
@@ -282,6 +301,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
     }
   }
   for (const [name, mm3] of took3) if (mm3 >= 0.5) charge('brain', Math.min(DEEP_CAP, DEEP_TOUCH * Math.min(1, mm3 / 8) + DEEP_PER_CM3 * mm3 / 1000), name);
+  for (const [name, deep] of dural) charge('vessels', DURAL_ARTERY_HIT, name, deep);
   for (const n of cut) charge('vessels', SPHENOPARIETAL.cut, `${n}, cut`);
   // The dearest place a vessel was closed counts in full, and closing it again a quarter.
   for (const [name, { heading, each }] of closed) {
@@ -351,7 +371,8 @@ const sum = (o) => Object.values(o).reduce((a, v) => a + v, 0);
 /** The health that harm alone has left. */
 export const unharmed = (...harms) => Math.max(0, HEALTH - harms.reduce((a, h) => a + sum(h.lost), 0));
 /** The health bar: what harm has left, less what `seconds` of time have drained. */
-export const healthAt = (left, seconds, op = null) => Math.max(0, left - (op?.drain ?? TIME_PER_MIN) * seconds / 60);
+export const healthAt = (left, seconds, op = null, rules = op ? RULES[op.id] : 0) => Math.max(0, left - drain(op, rules) * seconds / 60);
+const drain = (op, rules) => (op && DRAIN_WAS[op.id] && !since11(op, rules) ? DRAIN_WAS[op.id] : op?.drain ?? TIME_PER_MIN);
 
 // ---------------------------------------------------------------- the operation
 
@@ -425,10 +446,10 @@ export function evaluate(op, { carve, grid, resect = null, brainGrid = null, str
   const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid, { resect, brainGrid });
   const left = unharmed(harm, stray);
   // Both rounded first, so that the two numbers on the screen add up to the third.
-  const alive = outcome === 'completed', health = alive ? round(healthAt(left, seconds, op)) : 0, done = alive ? round(progress) : 0;
+  const alive = outcome === 'completed', health = alive ? round(healthAt(left, seconds, op, rules)) : 0, done = alive ? round(progress) : 0;
   return {
     rules: RULES[op.id], surgery: op.id, outcome, score: round(health + done), health, progress: done, seconds: Math.round(seconds),
-    time_lost: round(left - healthAt(left, seconds, op)),
+    time_lost: round(left - healthAt(left, seconds, op, rules)),
     flap: { cm3: round(flap.cm3), earned: round(flap.earned), points: flap.points },
     zones: zones.map((z) => ({ ...z, earned: round(z.earned) })),
     harm: [...harm.items, ...stray.items].sort((a, b) => b.points - a.points)

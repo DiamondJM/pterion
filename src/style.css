@@ -128,6 +128,7 @@ html[data-theme='dark'] {
 html, body {
   height: 100%; width: 100%; max-width: 100%; margin: 0; background: var(--bg); color: var(--ink);
   font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden; overflow: clip;
+  overscroll-behavior: none; /* a two-finger swipe turns the head, and never goes back a page */
 }
 [hidden], .hidden { display: none !important; }
 button, input, a { -webkit-tap-highlight-color: transparent; }

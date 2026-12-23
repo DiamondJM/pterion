@@ -114,7 +114,7 @@ away the brain it touches. Dura and brain that are shown and lie in front of bon
 stop the burr. Hide the layer to see and reach the bone behind, but hiding protects nothing: hidden dura
 is still there, and the burr opens it just the same.
 
-A vessel the burr is 1 mm into is cut through: it goes there with everything distal to it. Vessels and nerves
+A vessel the burr is 1 mm into is cut through: it goes there with everything distal to it. The arteries of the dura go only where the dura under them is opened. Vessels and nerves
 outside the skull that are displayed go in the same way where the burr or the craniotome comes through
 them, which costs nothing. The report lists both as `cut_through`.
 
@@ -170,7 +170,8 @@ zero**, as for a critical event, and that goes on the leaderboard.
 | Brain | 3 a millimetre and more for repeated contact; double for the brainstem and spinal cord; at most 30 |
 | Large vessels, dural sinuses, cranial nerves | 3 for touching one, and 4 a millimetre |
 | Small vessels | first millimetre free, then 1.5 a millimetre |
-| Vessels closed with the bipolar | by the width of the vessel at that point: 0.15 to 1.4 for a small one, 0.15 for the far end of a large one, up to 12 for a trunk or the Sylvian veins. A vein of Labbé counts as a trunk from 6 cm behind the temporal pole on, and as a small vessel nearer the pole. A vein of Trolard: 10 within 2 cm of the superior sagittal sinus, as a small vessel further out. The front third of the superior sagittal sinus: 8. The sphenoparietal sinus: 5 less than 45 mm from the midline, nothing further out. Nothing for the meningeal vessels or the inferior sagittal, occipital, marginal and petrosal sinuses |
+| Arteries of the dura inside the skull (the middle meningeal and the like) | 1 for each branch the burr goes through, to the depth at which the dura opens |
+| Vessels closed with the bipolar | by the width of the vessel at that point: 0.15 to 1.4 for a small one, 0.15 for the far end of a large one, up to 12 for a trunk or the Sylvian veins, but for their side branches over the frontal and temporal lobes, which count as small ones. A vein of Labbé counts as a trunk from 6 cm behind the temporal pole on, and as a small vessel nearer the pole. A vein of Trolard: 10 within 2 cm of the superior sagittal sinus, as a small vessel further out. The front third of the superior sagittal sinus: 8. The sphenoparietal sinus: 5 less than 45 mm from the midline, nothing further out. Nothing for the meningeal vessels or the inferior sagittal, occipital, marginal and petrosal sinuses |
 | Structures in the orbit | 1 for touching one, and 3 a millimetre; at most 20 |
 | Bone taken outside the field | the first 1.5 cm³ is free, then 2 a cm³; at most 20 |
 
@@ -328,7 +329,7 @@ What is different here:
 
 | | |
 | --- | --- |
-| Time | 2 safety a minute, not 5 |
+| Time | 1 safety a minute, not 5 |
 | Opening the dura | costs nothing |
 | Between 4 and 5 cm | free to take, earns nothing. So are the rest of the amygdala, the fornix, and white matter within 4 mm of the temporal lobe, where its stem is cut |
 | Temporal lobe taken past 5 cm | 1 a cm³, at most 15 |

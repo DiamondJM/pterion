@@ -28,7 +28,7 @@ const BRAINSTEM = [0, -15, 0]; // the end of a nerve's trunk nearest here is whe
 const INNER = /Circle of Willis|Internal carotid|cerebral|Vertebrobasilar|Ophthalmic|Dural|Cortical/;
 // The arteries at the base of the brain: they never go with a piece of brain that comes away (goWith).
 const AT_BASE = /internal carotid|basilar artery|vertebral artery|communicating artery|\((A1|M1|P1|P2)\)/i;
-const ON_DURA = /mening|superior tympanic artery|clivus branch|tentorial|sphenoparietal sinus/i;
+export const ON_DURA = /mening|superior tympanic artery|clivus branch|tentorial|sphenoparietal sinus/i;
 // The arteries of the brain itself, which are never fed by one that runs in the dura, however near it lies.
 const CEREBRAL = /^(Anterior|Middle|Posterior) cerebral artery$/;
 // Nor does an artery of the cerebellum feed one of the brain, though they lie close under the tentorium.

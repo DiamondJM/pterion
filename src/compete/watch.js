@@ -113,7 +113,7 @@ function frame(now) {
   }
   try { draw(now); } catch (err) {
     console.error(err);
-    w.show({ seconds: w.at / 1000, health: healthAt(w.left, w.at / 1000, w.op), progress: w.progress, said: `This run cannot be played further: ${err.message}.` });
+    w.show({ seconds: w.at / 1000, health: healthAt(w.left, w.at / 1000, w.op, w.run.rules), progress: w.progress, said: `This run cannot be played further: ${err.message}.` });
     cancelAnimationFrame(w.frame);
     return;
   }
@@ -215,7 +215,7 @@ function tell() {
       said = `Passing over a ${s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s} s`} pause`;
     }
   }
-  let health = healthAt(left, t / 1000, w.op);
+  let health = healthAt(left, t / 1000, w.op, w.run.rules);
   if (t >= w.end && w.run.outcome === 'critical') health = progress = 0;
   const key = `${Math.floor(t / 1000)}|${health.toFixed(1)}|${progress.toFixed(1)}|${said}|${w.set}`;
   if (key !== w.shown) {
