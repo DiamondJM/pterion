@@ -6,7 +6,7 @@ import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, 
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
-import { tidyPia, widened, cellsIn } from './pia.js';
+import { tidyPia } from './pia.js';
 import { log } from './log.js';
 import { flapRegions, rasterize } from './flaps.js';
 import { Coagulation, ON_DURA } from './bipolar.js';
@@ -1151,7 +1151,6 @@ async function loadCuts() {
     if (knifeLines.length) knifeReflect();
     if (closed) coag.apply(closed);
     duraTakes();
-    if (pial.active && tidyIn(pial.boundsBox(), 3)) saveCuts(); // loose pia from before it was tidied
   } catch (err) { console.warn('Saved cuts could not be read', err); }
 }
 
@@ -2773,7 +2772,7 @@ function finishStroke(drag) {
   duraGives(drag, true);
   const freed = liftLoose();
   drag.brainFreed = drag.tookBrain ? liftLooseBrain(drag) : 0;
-  if (tidyStroke()) syncResect();
+  if (tidyOpened(drag)) syncResect();
   const op = carve.end(), holes = torn.end(), taken = resect.end(), film = pial.end();
   drag.brainOp = taken;
   pushCarveUndo(op, logStroke(drag, op, freed), holes, taken, null, drag.divided, film);
@@ -3718,7 +3717,10 @@ function takeBrain(drag, c, r, dir) {
   const barred = drag.tool === 'aspirator' ? piaBars(c, r, dir) : null;
   const counts = brainGrid.inBall(c, r, barred);
   resect.sphere(renderer, c, r, barred);
-  if (!bony() && (drag.tool === 'burr' || !piaParts().length)) pial.sphere(renderer, c, r);
+  if (!bony() && (drag.tool === 'burr' || !piaParts().length)) {
+    pial.sphere(renderer, c, r);
+    piaOpened(drag, { x: c.x, y: c.y, z: c.z, r });
+  }
   drag.tookBrain = true;
   if (drag.tool === 'aspirator') {
     // Brain is what it is for; only the brainstem and what lies deep in the hemisphere are noted.
@@ -3774,7 +3776,10 @@ function liftLooseBrain(drag) {
     const whole = piece.volume >= PIECE_MIN;
     if (drag.tool === 'aspirator') for (const [p, n] of piece.parts) if (isDeep(p) || isStem(p)) noteBrain(drag, p, n, 1);
     resect.removeCells(renderer, piece.cells, piece.box, whole);
-    if (!bony()) pial.removeCells(renderer, piece.cells, piece.box);
+    if (!bony()) {
+      pial.removeCells(renderer, piece.cells, piece.box);
+      piaOpened(drag, { cells: piece.cells, box: piece.box });
+    }
     if (whole) carryOff(drag, piece);
     drag.brainPiece = Math.max(drag.brainPiece || 0, piece.volume);
     freed += piece.volume;
@@ -3802,23 +3807,23 @@ function carryOff(drag, piece) {
   vesselsWent(did.parts);
 }
 
-// ---- loose pia, tidied as it comes about (pia.js)
+// ---- the edge of an opening in the pia, smoothed once it has been made (pia.js)
+//
+// Only what opens the pia asks for this. Taking brain from under it does not: bare pia stands until the tip has been held on it.
 
-const TIDY_EVERY = 250; // ms, during a stroke
-const TIDY_PAD = 9;     // mm looked at round what has changed
-function tidyIn(box, pad = TIDY_PAD) {
-  return box && !bony() && pial.active && piaParts().length ? tidyPia(renderer, brainGrid, pial, widened(cellsIn(pad), box), isGyrus) : 0;
+const TIDY_EVERY = 250; // ms, while pia is being opened from the surface
+/** The stroke has opened pia in this ball, or (`f.cells`) in these cells. */
+const piaOpened = (drag, f) => (drag.opened ||= []).push(f);
+/** Smooth the edges of what the stroke has opened since the last time. Returns the number of cells that took. */
+function tidyOpened(drag) {
+  const fresh = drag.opened;
+  drag.opened = null;
+  return fresh && !bony() && piaParts().length ? tidyPia(renderer, brainGrid, pial, fresh, isGyrus) : 0;
 }
-/** Round everything the stroke in progress has changed. */
-const tidyStroke = () => tidyIn(widened(0, pial.op?.box, resect.op?.box));
-/** Round where the aspirator has been since the last time, if it is time again. */
-function tidySoon(drag, c, r, now) {
-  const m = resect.min, at = (v, o) => Math.floor((v - o) / VOXEL), n = cellsIn(r);
-  const x = at(c.x, m.x), y = at(c.y, m.y), z = at(c.z, m.z);
-  drag.stale = widened(0, drag.stale, { x0: x - n, y0: y - n, z0: z - n, x1: x + n, y1: y + n, z1: z + n });
-  if (now - (drag.tidied || drag.began) < TIDY_EVERY) return;
-  tidyIn(drag.stale);
-  drag.stale = null;
+/** The same, if it is time again. */
+function tidySoon(drag, now) {
+  if (!drag.opened || now - (drag.tidied || drag.began) < TIDY_EVERY) return;
+  tidyOpened(drag);
   drag.tidied = performance.now(); // from when it is done, so that it never takes up most of the time
 }
 
@@ -4015,7 +4020,7 @@ function piaBetween(list, s, x, y, z) {
  * Open the pia from the surface around a point of it, as wide as the tip. What runs down a sulcus within reach is met
  * from within there, and stays.
  */
-function openPia(point, r, dir) {
+function openPia(drag, point, r, dir) {
   const s = dir.clone().multiplyScalar(PIA_SNUG).add(point);
   const near = piaParts().filter((p) => p.mesh.geometry.boundingSphere.distanceToPoint(s) < r + 2);
   pial.sphere(renderer, point, r, (x, y, z) => {
@@ -4023,6 +4028,7 @@ function openPia(point, r, dir) {
     const dx = x - s.x, dy = y - s.y, dz = z - s.z, k = 1 + 1.2 * VOXEL / (Math.hypot(dx, dy, dz) || 1);
     return piaBetween(near, s, s.x + dx * k, s.y + dy * k, s.z + dz * k);
   });
+  piaOpened(drag, { x: point.x, y: point.y, z: point.z, r });
 }
 
 /** The aspirator is on this pia from within, or (null) on none: open it once it has been there long enough. */
@@ -4033,7 +4039,8 @@ function pressPia(drag, hit, r, now) {
   if (now - was.since < PIA_MS) return;
   drag.pia = null;
   pial.sphere(renderer, hit.point, r);
-  tidySoon(drag, hit.point, r, now);
+  piaOpened(drag, { x: hit.point.x, y: hit.point.y, z: hit.point.z, r });
+  tidyOpened(drag);
   syncResect();
 }
 
@@ -4055,13 +4062,13 @@ function cusaAt(clientX, clientY) {
   const skin = seen && !film ? seen : null, skinned = drag.film; // pia met from the surface, now and the last time
   drag.film = skin && skin.point;
   if (skin) {
-    openPia(skin.point, r, raycaster.ray.direction.clone());
+    openPia(drag, skin.point, r, raycaster.ray.direction.clone());
     if (!hit || hit.t > skin.t + 1) { // nothing under it: the brain there has gone already
       drag.depth = skin.t;
       drag.at = [clientX, clientY];
       drag.last = null;
       if (hooks.tool) hooks.tool('aspirator', r, skin.point, null, false);
-      tidySoon(drag, skin.point, r, now);
+      tidySoon(drag, now);
       syncResect();
       return;
     }
@@ -4082,7 +4089,7 @@ function cusaAt(clientX, clientY) {
         const x = from[0] + (clientX - from[0]) * k / n, y = from[1] + (clientY - from[1]) * k / n, over = vesselUnder(x, y, r, hit.t);
         if ((over && over.t < hit.t + r) || plexusUnder(x, y) < hit.t) continue;
         vCusa.lerpVectors(last, c, k / n);
-        if (skin && skinned) openPia(new THREE.Vector3().lerpVectors(skinned, skin.point, k / n), r, dir);
+        if (skin && skinned) openPia(drag, new THREE.Vector3().lerpVectors(skinned, skin.point, k / n), r, dir);
         takeBrain(drag, vCusa, r, dir);
         touch(drag, vCusa, r, dir);
       }
@@ -4091,7 +4098,7 @@ function cusaAt(clientX, clientY) {
   takeBrain(drag, c, r, dir);
   touch(drag, c, r, dir);
   drag.last = c;
-  tidySoon(drag, c, r, now);
+  tidySoon(drag, now);
   syncResect();
 }
 

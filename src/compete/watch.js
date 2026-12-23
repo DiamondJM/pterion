@@ -181,7 +181,7 @@ const done = () => w.strokes.slice(0, w.k ? w.steps[w.k - 1].n : 0);
 function weigh() {
   const { op, run, steps, k } = w;
   const harm = damage(op, done(), run.rules);
-  w.left = unharmed(harm, strayBone(op, atlas.carve, atlas.grid, atlas));
+  w.left = unharmed(harm, strayBone(op, atlas.carve, atlas.grid, atlas, run.rules));
   w.verdict = '';
   if (k < steps.length) return;
   const r = evaluate(op, { carve: atlas.carve, grid: atlas.grid, resect: atlas.resect, brainGrid: atlas.brainGrid, strokes: w.strokes, seconds: run.seconds, outcome: run.outcome });

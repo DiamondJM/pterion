@@ -51,7 +51,10 @@
 //    DURAL_ARTERY_HIT, and takes it only where the dura under it opens; before, most cost nothing and those off the carotid what a large vessel does.
 //    The side branches of the Sylvian vein count as small vessels. In the lobectomy time takes 1 a
 //    minute, not 2. Small enough that the runs before stay on the boards (2026-12-22)
-export const RULES = { 'pterional': 11, 'orbitozygomatic': 11, 'far-lateral': 10, 'temporal-lobectomy': 2 };
+// 12 (pterional, orbitozygomatic), 3 (temporal-lobectomy): a full frontotemporal bone flap may be taken in each (WIDE, `wide` in
+//    tools/build_compete.py), and past that the first 10 cm3 are free and the rest 1 a cm3, not 2 from 1.5 cm3 on. It can only
+//    have cost the runs before more, by 20 at most, so they stay (2026-12-22)
+export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 3 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -65,7 +68,10 @@ const GRAZE = 1;              // mm a burr coming through the inner table may re
 const DURA_HOLE = 2, DURA_PER_CM2 = 2; // for opening the dura at all, and for how much of it
 const CRITICAL_BURR = 1;      // mm of burr in the carotid, vertebral or basilar artery that ends the run
 const CRITICAL_FOOT = 0.5;    // the same for the craniotome's footplate, which is 1 mm thick either way
-const STRAY_FREE = 1.5, STRAY_PER_CM3 = 2, STRAY_CAP = 20;
+// For bone outside the field: cm3 that are free, points for each one more, points at most. SINCE_12: only a great deal of it counts.
+const STRAY = { free: 10, per: 1, cap: 20 }, STRAY_WAS = { free: 1.5, per: 2, cap: 20 };
+export const WIDE = 99;       // label of the bone of a full frontotemporal flap that is no part of the field otherwise
+const SINCE_12 = { 'pterional': 12, 'orbitozygomatic': 12, 'temporal-lobectomy': 3 };
 // Inside the brain (operations marked `soft`), by the volume the aspirator took or cut loose:
 const GRAVE_MM3 = 10;         // of a part graded critical (putamen, globus pallidus) that ends the run
 const DEEP_TOUCH = 5, DEEP_PER_CM3 = 20, DEEP_CAP = 15; // for a part graded deep (claustrum, caudate): at all, by how much, at most
@@ -331,7 +337,7 @@ function tally(op, vol, owns) {
       const row = y + z * ny;
       let i = b.x0 + row * nx;
       for (let x = b.x0; x <= b.x1; x++, i++) {
-        if (data[i] <= 127 || (label[i] > 0 && label[i] < 100) || !owns(i, row)) continue;
+        if (data[i] <= 127 || (label[i] > 0 && label[i] < WIDE) || !owns(i, row)) continue;
         count[label[i]] = (count[label[i]] || 0) + 1;
       }
     }
@@ -344,18 +350,19 @@ function tally(op, vol, owns) {
  * has to stay (an orbital wall, the front of the condyle). `carve` and `grid` are the viewer's. In an operation inside
  * the brain the same goes for brain: `soft` is { resect, brainGrid }.
  */
-export function strayBone(op, carve, grid, soft = null) {
+export function strayBone(op, carve, grid, soft = null, rules = RULES[op.id]) {
   const lost = {}, items = [];
   if (carve.active && !carve.bounds.isEmpty()) grid.fill();
   const bone = tally(op, carve, (i) => grid.owner[i] !== 0);
-  const v = op.grid.voxel, cm3 = (bone[0] || 0) * v ** 3 / 1000;
-  lost.stray = Math.min(STRAY_CAP, STRAY_PER_CM3 * Math.max(0, cm3 - STRAY_FREE));
+  const generous = rules >= (SINCE_12[op.id] || Infinity), { free, per, cap } = generous ? STRAY : STRAY_WAS;
+  const v = op.grid.voxel, cm3 = ((bone[0] || 0) + (generous ? 0 : bone[WIDE] || 0)) * v ** 3 / 1000;
+  lost.stray = Math.min(cap, per * Math.max(0, cm3 - free));
   if (lost.stray >= 0.05) items.push({ heading: 'stray', name: `Bone taken outside the field, ${cm3.toFixed(1)} cm³`, points: lost.stray });
   let brain = {};
   if (op.soft && soft && soft.resect.active) {
     const g = soft.brainGrid;
     brain = tally(op, soft.resect, (i, row) => { if (!g.filled[row]) g.column(row); return g.owner[i] !== 0; });
-    const out = (brain[0] || 0) * v ** 3 / 1000;
+    const out = ((brain[0] || 0) + (brain[WIDE] || 0)) * v ** 3 / 1000;
     lost.brain = Math.min(BRAIN_CAP, BRAIN_PER_CM3 * Math.max(0, out - BRAIN_FREE));
     if (lost.brain >= 0.05) items.push({ heading: 'stray-brain', name: `Brain taken outside the temporal lobe, ${out.toFixed(1)} cm³`, points: lost.brain });
   }
@@ -443,7 +450,7 @@ export function evaluate(op, { carve, grid, resect = null, brainGrid = null, str
     throw new Error('The scoring data was made for another version of the atlas: run tools/build_compete.py');
   }
   const { progress, zones, flap } = progressOf(op, carve, strokes, resect);
-  const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid, { resect, brainGrid });
+  const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid, { resect, brainGrid }, rules);
   const left = unharmed(harm, stray);
   // Both rounded first, so that the two numbers on the screen add up to the third.
   const alive = outcome === 'completed', health = alive ? round(healthAt(left, seconds, op, rules)) : 0, done = alive ? round(progress) : 0;

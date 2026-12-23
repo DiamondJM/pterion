@@ -181,9 +181,9 @@ hidden. It is never logged or charged for, and Compete leaves it out but for the
 two gyri that are really continuous, there is pia between them too, and it stops the aspirator there
 as well.
 
-What the aspirator leaves of the pia is tidied as it works, four times a second and at the end of each stroke (`src/pia.js`):
-islands, shreds, and pia held only by a narrow neck go, and the edge of an opening is smoothed. That only ever opens the
-pia further, and never touches pia that has brain under it.
+Once pia has been opened, the edge of that opening is smoothed (`src/pia.js`): thin shreds and spikes beside it go, and small
+scraps it has cut off. That goes at most 1.6 mm past what the tool opened, never touches pia that has brain under it,
+and never opens pia of itself: brain can be taken from under it for as long as you like, and it stands until the tip is held on it.
 
 The choroid plexus is not brain: it stays where it is when the brain round it is taken, and it stops
 the aspirator (`plexusUnder` in `src/main.js`).
@@ -204,7 +204,7 @@ transverse sinus, so closing it takes all of it in front of that point; the Sylv
 a vein. The app works that out from the meshes when the tool is first picked (`src/vesseltree.js`): it
 joins the vessels end to end from the neck upward and measures the way along them. Where the way is
 not known, only about 4 mm either side goes. The same is so of the Sylvian veins, which drain either way: only
-the stretch that is pressed goes. The bipolar reaches what can be seen, not through bone,
+the stretch that is pressed goes. The small forked one over the temporal lobe (FJ5196) is an exception: it goes from that point to its tips. The bipolar reaches what can be seen, not through bone,
 brain or whole dura.
 
 The great venous sinuses show through the outside of the dura as a faint blue band. Pointing at the
@@ -333,6 +333,10 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   untouched head.
 - Drilling bone off the dura costs nothing. Opening the dura costs 2 points and 2 more for each
   square centimetre, at most 8, and only where it is open can what it covered be harmed.
+- In the pterional, orbitozygomatic and temporal lobectomy a full frontotemporal bone flap (about 11 by 9 cm: `FLAP` in
+  `tools/build_compete.py`) may be taken whatever the operation needs of it. Past that the first 10 cm³ are free and the rest 1
+  a cm³, at most 20 (`STRAY` in `src/compete/score.js`), so that only a great deal of bone in the wrong place counts. In the far
+  lateral it is 2 a cm³ outside the field, from 1.5 cm³ on.
 - Closing a vessel with the bipolar is charged by how wide it is at that place (`closing` in
   `src/compete/score.js`): next to nothing for the last branches, at most 1.4 for any small vessel, and up to
   12 for a trunk or the Sylvian veins, but for their side branches over the frontal and temporal lobes (FJ5195, FJ5196), which are small ones. A vein of Labbé counts as a trunk from 6 cm behind the temporal

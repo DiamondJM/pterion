@@ -29,7 +29,7 @@ export class VesselTree {
    * vertex i, mm. `firm`: a vessel that joins others at both ends in life (the circle of Willis, the dural sinuses,
    * the anastomotic veins), so what hangs beyond a coagulated point may still be fed from its other side.
    * `circle`: one of the circle of Willis, where the rest of the vessel itself may be. `either`: flows either
-   * way, so that nothing is distal to a point on it.
+   * way, so that nothing is distal to a point on it. `outward`: joined up as such a vein is, but what is beyond a point on it is distal.
    * `toSinus`: drains into its sinus and no other way, so it is not joined to a vein that flows either way.
    * `layer`: what it lies in, where that keeps it apart from vessels of another layer: no join between the two.
    * `sinus`, `feeds`: a dural venous sinus, and a vein of the brain, which drains into one.
@@ -322,7 +322,7 @@ export class VesselTree {
     const { nodes, gone } = this, s = nodes[id], out = [];
     if (!s || gone[id]) return out;
     const take = (k) => { if (!gone[k]) { gone[k] = 1; out.push(k); } };
-    const sure = !this.vessels[s.vessel].either && (this.pieces[s.piece].rooted || this.pieces[s.piece].tapers);
+    const sure = (!this.vessels[s.vessel].either || this.vessels[s.vessel].outward) && (this.pieces[s.piece].rooted || this.pieces[s.piece].tapers);
     // Either side of the point, and right through the tube there.
     const width = this.widthAt(id), reach = (sure ? BITE : LOST) + 0.3 * width, back = strict ? SLICE : reach, round = Math.max(1.3 * width, reach);
     const seen = new Set([id]), queue = [id];

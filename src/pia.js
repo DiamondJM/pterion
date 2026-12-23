@@ -1,32 +1,40 @@
 import { VOXEL } from './carve.js';
 
-// Tidying the pia that is left standing, while the aspirator works.
+// Smoothing the edge of an opening in the pia, once a tool has made one.
 //
 // Where brain has been taken from under it, pia stays until it is opened (`pial` in main.js), and what a round tip
-// leaves of it is moth-eaten: shreds, islands, a ragged edge. Here the film is looked at cell by cell, and what would not
-// hold is opened as well:
-//   - what is held to standing brain nowhere, or only by a neck (narrower than twice REACH, or see HOLD);
-//   - shreds and spikes narrower than that;
-//   - at the edge of an opening, cells with more opening round them than pia, so that the edge runs smoothly.
-// It only ever opens: nothing that is gone comes back, and pia with no opening near it is left alone.
+// leaves of it is moth-eaten: shreds, islands, a ragged edge. So where the pia has just been opened, the film round that
+// opening is looked at cell by cell, and this is opened as well:
+//   - shreds and spikes narrower than twice NECK beside it;
+//   - at its edge, cells with more opening round them than pia, so that the edge runs smoothly;
+//   - scraps it has cut off, held to nothing, of SCRAP cells at most.
+// It never opens pia of itself: with no new opening there is nothing to do, however much brain is taken from under the pia,
+// and but for the scraps it goes no further than REACH from what the tool opened. Nothing that is gone comes back.
 // Crumbs of brain a fraction of a cell thick that cling to such pia go with it.
 
 const REACH = 2;      // cells (1.6 mm)
-const HOLD = 0.5;     // a piece has to be held along at least this share of its width (the root of its area)
+const NECK = 1;       // cells
+const SCRAP = 40;     // cells (about 25 mm2, less than a 6 mm tip opens)
 const PASSES = 3;     // of smoothing the edge
+const PAD = 12;       // cells looked at round what was opened
 const SOLID = 64;     // brain: a cell with less than this taken stands (CUT in braingrid.js)
 const GONE = 127;
 const OPEN = 1, BARE = 2, BACKED = 3; // what the film is in a cell: opened, standing alone, on brain that is there
 
 /**
- * Tidy the pia inside a box of cells. Both volumes must have an operation begun, if it is to be undone. What runs on past
- * the box is taken to hold there. Returns the number of cells opened.
+ * Tidy the pia round what has just been opened of it. Both volumes must have an operation begun, if it is to be undone. What
+ * runs on past the box looked at is taken to hold there. Returns the number of cells opened.
  * @param brain the BrainGrid; its volume is what has been taken of the brain
  * @param pial the volume of opened pia, on the same grid
+ * @param fresh what was opened: balls { x, y, z, r } in mm, and lists of cells { cells, box }
  * @param own whether a part is a gyrus: where two of them meet, there is pia between them
  */
-export function tidyPia(renderer, brain, pial, box, own) {
-  const { nx, ny, nz, data: took } = brain.vol, sl = nx * ny, film = pial.data, owner = brain.owner;
+export function tidyPia(renderer, brain, pial, fresh, own) {
+  const { nx, ny, nz, min, data: took } = brain.vol, sl = nx * ny, film = pial.data, owner = brain.owner;
+  const cell = (v, o) => Math.floor((v - o) / VOXEL);
+  const box = widened(PAD, ...fresh.map((f) => f.box || { x0: cell(f.x - f.r, min.x), y0: cell(f.y - f.r, min.y), z0: cell(f.z - f.r, min.z),
+    x1: cell(f.x + f.r, min.x), y1: cell(f.y + f.r, min.y), z1: cell(f.z + f.r, min.z) }));
+  if (!box) return 0;
   const x0 = Math.max(2, box.x0), y0 = Math.max(2, box.y0), z0 = Math.max(2, box.z0);
   const x1 = Math.min(nx - 3, box.x1), y1 = Math.min(ny - 3, box.y1), z1 = Math.min(nz - 3, box.z1);
   if (x0 > x1 || y0 > y1 || z0 > z1) return 0;
@@ -81,27 +89,32 @@ export function tidyPia(renderer, brain, pial, box, own) {
     return seen;
   };
 
-  // Bare film out of reach of an opening is the body of it. Each stretch of body that is held to standing brain is kept,
-  // and what lies within reach of it. So a neck, a spike or a shred too narrow to have a body goes.
-  const near = spread(open, REACH, (j) => is[j] === BARE);
-  const holds = new Uint8Array(n), seen = new Uint8Array(n), bodies = [];
-  for (const o of bare) if (!near[o]) { let k = rim(o); if (!k) round(o, (j) => { if (is[j] === BACKED) k = true; }); if (k) holds[o] = 1; }
-  for (const first of bare) {
-    if (near[first] || seen[first]) continue;
-    const one = [first];
-    let held = 0;
-    seen[first] = 1;
-    for (let k = 0; k < one.length; k++) {
-      held += holds[one[k]];
-      round(one[k], (j) => { if (is[j] === BARE && !near[j] && !seen[j]) { seen[j] = 1; one.push(j); } });
+  // What the tool itself opened, and the bare film within reach of that: nothing else is touched.
+  const made = new Uint8Array(n);
+  for (const f of fresh) {
+    if (f.cells) {
+      for (const i of f.cells) made[(i % nx) - x0 + ((((i / nx) | 0) % ny) - y0) * w + (((i / sl) | 0) - z0) * wh] = 1;
+      continue;
     }
-    if (held > HOLD * Math.sqrt(one.length)) for (const o of one) bodies.push(o);
+    const cx = (f.x - min.x) / VOXEL - 0.5 - x0, cy = (f.y - min.y) / VOXEL - 0.5 - y0, cz = (f.z - min.z) / VOXEL - 0.5 - z0, r = f.r / VOXEL + 0.5;
+    for (let z = Math.max(0, Math.ceil(cz - r)); z <= Math.min(d - 1, cz + r); z++) {
+      for (let y = Math.max(0, Math.ceil(cy - r)); y <= Math.min(h - 1, cy + r); y++) {
+        for (let x = Math.max(0, Math.ceil(cx - r)); x <= Math.min(w - 1, cx + r); x++) {
+          if ((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2 <= r * r) made[x + y * w + z * wh] = 1;
+        }
+      }
+    }
   }
-  const keep = spread(bodies, REACH, (j) => is[j] === BARE);
+  const zone = spread(open.filter((o) => made[o]), REACH, (j) => is[j] === BARE);
+
+  // Bare film further than NECK from any opening is the body of it, and is kept with what lies within NECK of it.
+  // So a neck, a spike or a shred too narrow to have a body goes.
+  const near = spread(open, NECK, (j) => is[j] === BARE);
+  const keep = spread(bare.filter((o) => !near[o]), NECK, (j) => is[j] === BARE);
   const gone = [];
   // Right beside brain that stands, a cell's width stays: the edge is drawn back to the brain and no further.
   for (const o of bare) {
-    if (keep[o] || rim(o)) continue;
+    if (!zone[o] || keep[o] || rim(o)) continue;
     let by = false;
     round(o, (j) => { if (is[j] === BACKED) by = true; });
     if (!by) gone.push(o);
@@ -110,13 +123,26 @@ export function tidyPia(renderer, brain, pial, box, own) {
   for (let pass = 0; pass < PASSES; pass++) {
     const more = [];
     for (const o of bare) {
-      if (is[o] !== BARE || rim(o)) continue;
+      if (!zone[o] || is[o] !== BARE || rim(o)) continue;
       let a = 0, b = 0;
       round(o, (j) => { if (is[j] === OPEN) a++; else b++; });
       if (a > b) more.push(o);
     }
     if (!more.length) break;
     for (const o of more) { is[o] = OPEN; gone.push(o); }
+  }
+  // Scraps: small pieces beside the new opening that hang on nothing at all.
+  const seen = new Uint8Array(n);
+  for (const first of bare) {
+    if (!zone[first] || is[first] !== BARE || seen[first]) continue;
+    const one = [first];
+    let held = false;
+    seen[first] = 1;
+    for (let k = 0; k < one.length; k++) {
+      if (rim(one[k])) held = true;
+      round(one[k], (j) => { if (is[j] === BACKED) held = true; else if (is[j] === BARE && !seen[j]) { seen[j] = 1; one.push(j); } });
+    }
+    if (!held && one.length <= SCRAP) for (const o of one) { is[o] = OPEN; gone.push(o); }
   }
   if (!gone.length) return 0;
 
@@ -160,11 +186,9 @@ export function tidyPia(renderer, brain, pial, box, own) {
 }
 
 /** A box of cells round one or more others, `pad` cells wider. */
-export function widened(pad, ...boxes) {
+function widened(pad, ...boxes) {
   const some = boxes.filter(Boolean);
   if (!some.length) return null;
   const least = (k) => Math.min(...some.map((b) => b[k])) - pad, most = (k) => Math.max(...some.map((b) => b[k])) + pad;
   return { x0: least('x0'), y0: least('y0'), z0: least('z0'), x1: most('x1'), y1: most('y1'), z1: most('z1') };
 }
-/** mm to cells. */
-export const cellsIn = (mm) => Math.ceil(mm / VOXEL);

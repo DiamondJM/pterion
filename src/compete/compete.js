@@ -8,7 +8,7 @@
 // again (score.js). The score is the two added up. A critical event, such as opening a great artery, ends the run with zero, and so
 // does safety running out.
 
-import { OPERATIONS, RULES, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, disaster, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
+import { OPERATIONS, RULES, WIDE, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, disaster, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
 import { encode, apply, Recorder } from './film.js';
 import * as player from './watch.js';
@@ -395,7 +395,7 @@ function cutApproach(carve, renderer, op) {
       for (let y = b.y0; y <= b.y1; y++) {
         let i = b.x0 + y * nx + z * sl;
         for (let x = b.x0; x <= b.x1; x++, i++) {
-          if (d[i] === 255 || label[i] !== 0 || solid[i] >= maxSolid) continue;
+          if (d[i] === 255 || (label[i] !== 0 && label[i] !== WIDE) || solid[i] >= maxSolid) continue;
           let hit = false;
           for (let dz = -1; dz <= 1 && !hit; dz++) {
             for (let dy = -1; dy <= 1 && !hit; dy++) {

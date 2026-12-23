@@ -141,8 +141,8 @@ inside it back as a flap, and `dura_reflected_mm2` says how much. Vessels on tha
 slowly, a layer at a time, for as long as you hold it there. `brain_mm3` says how much of which part went, and `mm3` beside a deep
 nucleus in `touched` how much of that. A vessel in the way stops it until you have closed the vessel with the
 bipolar; held on one spot of the vessel for a second, it tears it instead, which costs more. Pia is a skin on each gyrus. From outside, the aspirator goes through it at once. From
-inside, where the brain under it is gone and it shows pale red, it holds for about half a second before it gives. Shreds of pia
-with nothing to hold them clear away by themselves. Brain that has been cut free all round comes away in a piece, with the vessels on
+inside, where the brain under it is gone and it shows pale red, it holds for about half a second before it gives. The edge of an
+opening is then smoothed, and small scraps of pia with nothing to hold them clear away with it. Brain that has been cut free all round comes away in a piece, with the vessels on
 it (`brain_came_free_mm3`). Where the frontal and temporal lobes only touch, pia to pia, that does not hold it.
 
 Bone, brain and vessels cannot be put back. There is no undo in a run.
@@ -173,7 +173,8 @@ zero**, as for a critical event, and that goes on the leaderboard.
 | Arteries of the dura inside the skull (the middle meningeal and the like) | 1 for each branch the burr goes through, to the depth at which the dura opens |
 | Vessels closed with the bipolar | by the width of the vessel at that point: 0.15 to 1.4 for a small one, 0.15 for the far end of a large one, up to 12 for a trunk or the Sylvian veins, but for their side branches over the frontal and temporal lobes, which count as small ones. A vein of Labbé counts as a trunk from 6 cm behind the temporal pole on, and as a small vessel nearer the pole. A vein of Trolard: 10 within 2 cm of the superior sagittal sinus, as a small vessel further out. The front third of the superior sagittal sinus: 8. The sphenoparietal sinus: 5 less than 45 mm from the midline, nothing further out. Nothing for the meningeal vessels or the inferior sagittal, occipital, marginal and petrosal sinuses |
 | Structures in the orbit | 1 for touching one, and 3 a millimetre; at most 20 |
-| Bone taken outside the field | the first 1.5 cm³ is free, then 2 a cm³; at most 20 |
+| Bone taken outside the field, in the pterional, orbitozygomatic and temporal lobectomy | a full frontotemporal bone flap is inside the field: about 11 by 9 cm, from the middle fossa floor to 6 cm above the pterion, and no nearer than 12 mm to the midline. Beyond it the first 10 cm³ is free, then 1 a cm³; at most 20 |
+| Bone taken outside the field, in the far lateral | the first 1.5 cm³ is free, then 2 a cm³; at most 20 |
 
 Structures count whether you have their layer shown or hidden, dura included. The small vessels and
 nerves outside the skull are not displayed and do not count; those in the orbit are displayed, and count, only in

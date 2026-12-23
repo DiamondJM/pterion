@@ -3,6 +3,7 @@
 
 Usage:  python3 tools/build_compete.py [operation ...]     (after tools/build_vessels.py, before tools/build_layers.py;
                                                            the temporal lobectomy again after tools/build_caudate.py)
+        python3 tools/build_compete.py wide     mark only label 99 again, in the files as they are
 
 The browser scores a run by looking at which cells of the bone grid are gone. This script says
 what each cell is worth. For every operation it labels the cells of the grid (0.8 mm, the same
@@ -10,7 +11,8 @@ grid src/carve.js cuts in):
 
     0        not part of the operation: bone taken here is stray
     1        may go, earns nothing
-    2 to 99  a zone that earns points when it is opened or drilled away
+    2 to 98  a zone that earns points when it is opened or drilled away
+    99       may go, earns nothing: the rest of a full frontotemporal flap (see `wide`)
     100 up   bone that is to be left alone, and costs points
 
 and writes the labels run-length coded: little-endian uint32, run << 8 | label, cells in the
@@ -40,6 +42,14 @@ import pterional as E  # noqa: E402
 OUT = os.path.join(ROOT, 'data', 'compete')
 GRID = {'size': [197, 276, 269], 'min': [-79.17030334472656, -111.3499984741211, -105.96309661865234], 'voxel': 0.8}  # the one src/carve.js makes
 WALL = 9.0   # mm: thickness of skull wall an opening is judged on
+
+
+# A full frontotemporal bone flap seen from the side, mm in front of and above the pterion: about 11 by 9 cm, from the floor of the
+# middle fossa up to 6 cm above the pterion, forward over the orbit and back behind the ear, and never within 12 mm of the midline. Taking any of it is allowed in
+# the operations on this side of the head (the user's decision, 2026-12-22), whatever part of it the operation needs.
+FLAP = [(-42, -34), (12, -34), (15, -12), (24, -8), (40, -2), (52, 6), (52, 30), (44, 48), (28, 60), (-22, 62), (-50, 52),
+        (-66, 26), (-63, -2), (-52, -20)]
+WIDE = 99    # label of the bone that only this allows (WIDE in src/compete/score.js)
 
 
 def dilate(m, n):
@@ -87,6 +97,15 @@ class Head:
 
 def zone(id, title, points, full, view=None, about=''):
     return {'id': id, 'title': title, 'points': points, 'full': full, 'view': view, 'about': about}
+
+
+def wide(H):
+    """The bone of FLAP, as deep as the wall of the skull is, and the bone at any depth within 8 mm of the pterional outline.
+    Not the walls of the orbit."""
+    dz, dy = H.side['dz'], H.side['dy']
+    vault = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone') & (H.x < -12)
+    near = (outline_distance(dz, dy) < 8)[:, :, None]
+    return vault & (E.inside(FLAP, dz, dy)[:, :, None] & H.side['wall'] | near) & ~H.cells(H.L['orbit_wall'])
 
 
 SIDE = [1, 0, 0]
@@ -350,6 +369,7 @@ def temporal_lobectomy(H):
 
 # ---------------------------------------------------------------- vessels and nerves
 
+FRONTOTEMPORAL = ('pterional', 'orbitozygomatic', 'temporal-lobectomy')
 CRITICAL = ('internal carotid artery, ', 'vertebral artery, ', 'trunk of basilar artery')
 
 
@@ -409,6 +429,27 @@ def soft_structures(H, out):
         out[side + ' optic tract'] = 'critical'
 
 
+def write_labels(id, label):
+    flat = label.ravel()
+    cut = np.flatnonzero(np.diff(flat)) + 1
+    start = np.concatenate([[0], cut])
+    run = np.diff(np.concatenate([start, [flat.size]]))
+    (run.astype('<u4') << 8 | flat[start]).astype('<u4').tofile(os.path.join(OUT, id + '.bin'))
+
+
+def widen():
+    """Mark the bone of `wide` again in the fields as they are, and nothing else: no zone changes."""
+    H = Head()
+    m = wide(H)
+    for id in FRONTOTEMPORAL:
+        runs = np.fromfile(os.path.join(OUT, id + '.bin'), '<u4')
+        label = np.repeat((runs & 255).astype(np.uint8), runs >> 8).reshape(H.G.shape)
+        label[label == WIDE] = 0
+        label[(label == 0) & m] = WIDE
+        write_labels(id, label)
+        print('%-20s %6.1f cm3 of bone more may be taken' % (id, (label == WIDE).sum() * H.G.voxel ** 3 / 1000))
+
+
 def main(only=()):
     H = Head()
     os.makedirs(OUT, exist_ok=True)
@@ -428,16 +469,14 @@ def main(only=()):
             label[g.pop('mask')] = k + 100
         if not op.get('soft'):
             label[(H.owner == 0) & ~H.c1] = 0
+        if id in FRONTOTEMPORAL:
+            label[(label == 0) & wide(H)] = WIDE
         assert sum(op.get(k, {}).get('points', 0) for k in ('flap', 'dura', 'piece')) + sum(q['points'] for q in op['zones']) == 50, 'the progress bar goes to 50'
         for q in op['zones'] + op['guards']:
             n = int((label == q['label']).sum())
             q['cells'] = n
             print('  %-34s label %2d %7d cells %6.2f cm3' % (q['title'], q['label'], n, n * H.G.voxel ** 3 / 1000))
-        flat = label.ravel()
-        cut = np.flatnonzero(np.diff(flat)) + 1
-        start = np.concatenate([[0], cut])
-        run = np.diff(np.concatenate([start, [flat.size]]))
-        (run.astype('<u4') << 8 | flat[start]).astype('<u4').tofile(os.path.join(OUT, id + '.bin'))
+        write_labels(id, label)
         op.update(id=id, grid={'size': [H.G.nx, H.G.ny, H.G.nz], 'voxel': H.G.voxel}, structures=structures(H, id))
         with open(os.path.join(OUT, id + '.json'), 'w') as f:
             json.dump(op, f, separators=(',', ':'))
@@ -446,4 +485,4 @@ def main(only=()):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    widen() if sys.argv[1:] == ['wide'] else main(sys.argv[1:])
