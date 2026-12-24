@@ -348,11 +348,11 @@ def temporal_lobectomy(H):
     print('  pterion', P.round(1), ' amygdala, lower third below y %.1f' % y[low].max())
     zones = [
         zone('craniotomy', 'Temporal craniotomy', 3, 0.70, SIDE, 'the temporal squama and the greater sphenoid wing below the pterion'),
-        zone('lateral', 'Temporal lobe to 4 cm', 15, 0.80, None, 'superior, middle and inferior temporal and fusiform gyri with their white matter, back to 4 cm from the pole'),
-        zone('hippocampus', 'Hippocampus', 8, 0.80, None, 'back to 4 cm from the temporal pole'),
-        zone('parahippocampal', 'Parahippocampal gyrus', 5, 0.80, None, 'back to 4 cm from the temporal pole'),
-        zone('uncus', 'Uncus', 5, 0.75, None, 'the medial side of the parahippocampal gyrus, in front'),
-        zone('amygdala', 'Lower third of the amygdala', 4, 0.75, None, 'the rest of it may stay'),
+        zone('lateral', 'Temporal lobe to 4 cm', 15, 0.9, None, 'superior, middle and inferior temporal and fusiform gyri with their white matter, back to 4 cm from the pole'),
+        zone('hippocampus', 'Hippocampus', 8, 0.9, None, 'back to 4 cm from the temporal pole'),
+        zone('parahippocampal', 'Parahippocampal gyrus', 5, 0.9, None, 'back to 4 cm from the temporal pole'),
+        zone('uncus', 'Uncus', 5, 0.9, None, 'the medial side of the parahippocampal gyrus, in front'),
+        zone('amygdala', 'Lower third of the amygdala', 4, 0.9, None, 'the rest of it may stay'),
     ]
     for q in zones[1:]:
         q['of'] = 'brain'

@@ -1,7 +1,7 @@
 // Playing a finished run back on the head at the speed it was made: the camera goes where the
 // surgeon's did, the bone goes as the tool passes over it, and the clock and the two bars run as
-// they did. Whoever is watching can play it faster, pass over the pauses, go to any moment, and
-// turn the head themselves.
+// they did. Whoever is watching can play it faster, pass over the pauses, go to any moment, turn the head themselves,
+// and stop it to cut the head in cross-section as it is at that moment.
 
 import * as THREE from 'three';
 import { HEALTH, damage, strayBone, unharmed, healthAt, progressOf, evaluate, disaster, RULES } from './score.js';
@@ -21,14 +21,14 @@ let speed = 1, skipping = true;
 export const watching = () => !!w;
 const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-/** `show` is compete.js's: it draws the clock and the two bars. */
-export function open({ run, evidence, op, show, layers }) {
+/** `show` and `scoring` are compete.js's: one draws the clock and the two bars, the other opens the detailed scoring. */
+export function open({ run, evidence, op, show, layers, scoring }) {
   const film = read(evidence, atlas.carve);
   if (!film.cam.length) throw new Error('its movements were not recorded');
   const { steps } = film;
   // `k` strokes are done, `wear` is the one under way, `t` is the moment shown and `at` the one to show.
   w = {
-    run, op, show, names: layers, ...film, bars: film.health, k: 0, wear: null, t: -1, at: 0, end: Math.max(run.seconds * 1000, steps[steps.length - 1].to),
+    run, op, show, scoring, resume: false, told: false, names: layers, ...film, bars: film.health, k: 0, wear: null, t: -1, at: 0, end: Math.max(run.seconds * 1000, steps[steps.length - 1].to),
     follow: true, rejoin: null, playing: false, then: 0, left: HEALTH, progress: 0, verdict: '', shown: '', set: null, frame: 0,
   };
   w.pauses = pauses();
@@ -50,12 +50,20 @@ export function open({ run, evidence, op, show, layers }) {
   play(true);
   w.then = performance.now() + 600; // a moment to see the head whole
   w.frame = requestAnimationFrame(frame);
+  // On a cross-section the moment stands still and the camera is the viewer's.
+  atlas.hooks.section = (on) => {
+    if (!w || !on) return;
+    w.resume ||= w.follow;
+    play(false);
+    if (w.follow) follow(false);
+  };
 }
 
 export function close() {
   if (!w) return;
   cancelAnimationFrame(w.frame);
   w = null;
+  atlas.hooks.section = null;
   atlas.ring(null);
 }
 
@@ -74,6 +82,12 @@ function pauses() {
 }
 
 function play(on) {
+  if (on) {
+    // The cross-section was for the moment it was stopped at: go on with the whole head, from the surgeon's view if it was that.
+    if (atlas.state.section.on) atlas.setSection(false);
+    if (w.resume && !w.follow) follow(true);
+    w.resume = false;
+  }
   if (on && w.at >= w.end) w.at = 0;
   w.playing = on;
   w.then = performance.now();
@@ -117,7 +131,10 @@ function frame(now) {
     cancelAnimationFrame(w.frame);
     return;
   }
-  if (w.playing && w.at >= w.end) play(false);
+  if (w.playing && w.at >= w.end) {
+    play(false);
+    if (!w.told) { w.told = true; w.scoring(); } // played to the end, not dragged there; once is enough
+  }
 }
 
 // ---------------------------------------------------------------- the moment shown
@@ -127,7 +144,7 @@ function draw(now) {
   if (w.t !== w.at) {
     const { carve } = atlas, size = carve.bounds.clone();
     const cut = bone(w.at);
-    if (cut) w.progress = progressOf(w.op, carve, done(), atlas.resect).progress;
+    if (cut) w.progress = progressOf(w.op, carve, done(), atlas.resect, w.run.rules).progress;
     // The walls of the cut are drawn inside a box round all that is gone: it has to grow along.
     if (cut && (cut === 'stroke' || !size.equals(carve.bounds))) atlas.syncCarve(); else if (cut) atlas.redraw();
     w.t = w.at;
@@ -292,7 +309,8 @@ $('#player-skip').addEventListener('click', () => {
   btn.classList.toggle('on', skipping);
   btn.setAttribute('aria-pressed', String(skipping));
 });
-$('#player-follow').addEventListener('click', () => w && follow(!w.follow));
+$('#player-follow').addEventListener('click', () => { if (w) { w.resume = false; follow(!w.follow); } });
+$('#player-scoring').addEventListener('click', () => { if (w) { play(false); w.scoring(); } });
 // Turning or zooming the head is the viewer's: stop leading the camera.
 for (const type of ['pointerdown', 'wheel']) {
   $('#view').parentElement.addEventListener(type, (e) => {

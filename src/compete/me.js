@@ -314,8 +314,8 @@ function table(box, rows, ranked) {
       el('td', 'num', over ? '' : r.health.toFixed(1)),
       el('td', 'num', clock(r.seconds)),
       el('td', 'date', ranked ? day(r.at) : ''),
-      el('td', 'num', r.film === false ? null : watch(r)));
-    tr.addEventListener('click', (e) => { if (!e.target.closest('a')) location.hash = `#compete/watch/${r.id}`; });
+      el('td', 'num me-go', r.film === false ? null : ctx.scoringButton(r), r.film === false ? null : watch(r)));
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a, button')) location.hash = `#compete/watch/${r.id}`; });
     return tr;
   });
   box.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));

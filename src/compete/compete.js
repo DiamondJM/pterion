@@ -14,6 +14,7 @@ import { encode, decode, apply, Recorder } from './film.js';
 import * as player from './watch.js';
 import * as account from './account.js';
 import * as mePage from './me.js';
+import * as scoring from './scoring.js';
 
 const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
@@ -75,6 +76,7 @@ const RUNNING = '#compete/run';
 let lent = false; // the head has been used for a run or a replay, so training needs a fresh page
 function route() {
   setLobbyMenu(false);
+  scoring.close();
   const hash = location.hash;
   if (active() && hash !== RUNNING) {
     // Back, or a swipe on the trackpad: not a reason to lose a run. Leave does that.
@@ -122,7 +124,13 @@ function show(screen) {
   if (screen !== 'compete') cancelPreview();
   document.body.dataset.screen = screen;
   $('#app').inert = screen !== 'app'; // what is behind the other screens is out of reach of the keyboard too
-  if (screen !== 'app') { document.body.classList.remove('competing', 'watching'); $('#verdict').hidden = true; }
+  if (screen !== 'app') { review(false); document.body.classList.remove('competing', 'watching'); $('#verdict').hidden = true; }
+}
+/** A finished run is looked at: nothing can be hurt or scored any more, so the head may be cut in cross-section. */
+function review(on) {
+  atlas.state.review = on;
+  document.body.classList.toggle('reviewing', on);
+  if (!on && atlas.state.section.on) atlas.setSection(false);
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('beforeunload', (e) => { if (active()) e.preventDefault(); });
@@ -244,7 +252,7 @@ async function board() {
     return s;
   };
   const userLink = (r) => Object.assign(el('a', 'who-link', r.username), { href: account.profileHash(r.username) });
-  const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 1 ? 'num' : '', t)));
+  const head = el('tr', '', ...['', 'Surgeon', 'Score', 'Safety', 'Time', ''].map((t, k) => el('th', k === 5 ? 'board-go' : k > 1 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const whoCell = r.player === 'agent'
@@ -269,17 +277,18 @@ async function board() {
       el('td', 'who', whoCell),
       scoreTd,
       el('td', 'num', over ? '' : r.health.toFixed(1)),
-      el('td', 'num', clock(r.seconds)));
+      el('td', 'num board-time', clock(r.seconds)),
+      el('td', 'num board-go', r.film ? scoringButton(r) : null));
     if (r.film) {
       tr.tabIndex = 0;
       tr.setAttribute('role', 'link');
       tr.setAttribute('aria-label', `Watch ${r.nickname || (r.player === 'agent' ? agentName(r) : r.username)}, score ${r.score.toFixed(1)}`);
       tr.addEventListener('click', (e) => {
-        if (e.target.closest('a')) return;
+        if (e.target.closest('a, button')) return;
         location.hash = `#compete/watch/${r.id}`;
       });
       tr.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (e.target === tr && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           location.hash = `#compete/watch/${r.id}`;
         }
@@ -288,6 +297,15 @@ async function board() {
     return tr;
   });
   rows.replaceChildren(el('table', '', el('thead', '', head), el('tbody', '', ...body)));
+}
+
+/** A button in a list of runs, for one run's detailed scoring. */
+function scoringButton(r) {
+  const b = el('button', 'scoring-link', 'Scoring');
+  b.type = 'button';
+  b.title = 'What this run earned and lost its points for';
+  b.addEventListener('click', () => scoring.open(r.id));
+  return b;
 }
 
 /** Why a run ended with zero: a critical-event row keeps the safety it had left; an empty bar left none. */
@@ -721,7 +739,9 @@ $('#name-form').addEventListener('submit', async (e) => {
   }
   btn.disabled = false;
 });
-mePage.install({ titles: TITLES, askName, board, fate: (r) => fate(r), agentName: (r) => agentFull(r) });
+const whose = (r) => (r.player === 'agent' ? `${agentFull(r)}, agent of ${r.username}` : r.username);
+scoring.install({ operation, called, whose });
+mePage.install({ titles: TITLES, askName, board, scoringButton, fate: (r) => fate(r), agentName: (r) => agentFull(r) });
 seg('#enter-as', enterAs);
 
 function requireAccount() {
@@ -884,6 +904,7 @@ function stage(op, ...titleNodes) {
   cancelPreview();
   player.close();
   document.body.classList.remove('watching');
+  review(false);
   atlas.beginCompete(op.show, op.soft);
   document.body.classList.toggle('soft-tissue', !!op.soft); // the knife and the aspirator are among the tools (style.css)
   look(op.view);
@@ -907,9 +928,10 @@ async function replay(id) {
     await atlas.ready;
     if (mineNow !== asked || location.hash !== `#compete/watch/${id}`) return; // left again while it loaded
     chosen = r.surgery;
-    stage(op, r.player === 'agent' ? `${agentFull(r)}, agent of ${r.username}` : r.username);
+    stage(op, whose(r));
     document.body.classList.add('watching');
-    player.open({ run: r, evidence, op, layers: LAYERS, show: ({ seconds: s, health, progress, said }) => {
+    review(true);
+    player.open({ run: r, evidence, op, layers: LAYERS, scoring: () => scoring.open(r.id, { run: r, evidence }), show: ({ seconds: s, health, progress, said }) => {
       $('#hud-clock').textContent = clock(s);
       gauges(health, progress);
       pills();
@@ -1173,28 +1195,16 @@ function verdict(v) {
   }
   $('#verdict-title').textContent = v.outcome === 'critical' ? `${run.op.title} — ${v.critical ? 'critical event' : 'safety ran out'}`
     : called(run.op.id);
-  $('#verdict-text').textContent = v.outcome === 'critical'
-    ? (v.critical ? `${v.critical.name} was ${v.critical.how}${v.critical.depth ? `, ${v.critical.depth.toFixed(1)} mm deep` : ''}. The run ends here, with a score of zero.`
-      : 'Safety reached 0. The run ends here, with a score of zero.')
-    : '';
-  const facts = [el('b', '', v.score.toFixed(1))];
-  if (v.outcome === 'completed') {
-    facts.push(el('span', '', `Safety ${v.health.toFixed(1)}`), el('span', '', `+ Progress ${v.progress.toFixed(1)}`));
-  }
-  facts.push(el('span', '', clock(v.seconds)));
-  $('#verdict-score').replaceChildren(...facts);
-  const line = (a, b) => el('div', '', el('span', '', a), el('span', '', b));
-  const work = el('div', '', el('h3', '', 'Progress'),
-    ...v.zones.map((z) => line(z.title, `${z.earned} of ${z.points}`)), ...(v.flap.points ? [line(`Largest flap, ${v.flap.cm3} cm³`, `${v.flap.earned} of ${v.flap.points}`)] : []));
-  const harm = el('div', '', el('h3', '', 'Safety lost'),
-    ...(v.time_lost ? [line('Time', `−${v.time_lost}`)] : []),
-    ...(v.harm.length ? v.harm.slice(0, 8).map((h) => line(h.depth ? `${h.name}, ${h.depth} mm` : h.name, `−${h.points}`)) : [line('No harm done', '')]));
-  $('#verdict-detail').replaceChildren(work, harm);
+  $('#verdict-text').textContent = scoring.ending(v);
+  $('#verdict-score').replaceChildren(...scoring.headline(v));
+  $('#verdict-detail').replaceChildren(...scoring.detail(v, run.op, v.rules));
   $('#verdict-saved').textContent = run.dryRun ? 'Dry run — scored locally and not submitted to the leaderboard.' : 'Sending the result.';
   box.hidden = false;
-  $('#verdict-again').focus();
+  box.firstElementChild.scrollTop = 0;
+  $('#verdict-again').focus({ preventScroll: true });
 }
-$('#verdict-look').addEventListener('click', () => { $('#verdict').hidden = true; note('The run is over. Leave takes you back.'); $('#hud-leave').disabled = false; });
+$('#hud-scoring').addEventListener('click', () => { $('#verdict').hidden = false; });
+$('#verdict-look').addEventListener('click', () => { $('#verdict').hidden = true; review(true); note('The run is over. Leave takes you back.'); $('#hud-leave').disabled = false; });
 $('#verdict-board').addEventListener('click', () => { location.hash = `#compete/${chosen}`; });
 $('#verdict-again').addEventListener('click', () => {
   const { op, player, username, model, dryRun, key, nickname } = run;

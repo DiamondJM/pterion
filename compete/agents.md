@@ -324,7 +324,7 @@ go about it, and in what order, is up to you.
 | Uncus: the medial side of the parahippocampal gyrus, in front | 5 |
 | Lower third of the amygdala | 4 |
 
-Each part earns in proportion to how much of it is gone, with full marks at between 70 and 80% of it. It does not matter how it
+Each part earns in proportion to how much of it is gone, with full marks at 90% of it (the craniotomy at 70%). It does not matter how it
 went, except for the points for one piece.
 
 What is different here:

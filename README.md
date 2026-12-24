@@ -374,7 +374,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   the putamen, globus pallidus and optic tract are critical. Opening the dura costs nothing, and time takes 1 a minute.
   The uncus is no part of the atlas: it is the medial side of the parahippocampal gyrus in front (`temporal_lobectomy` in `tools/build_compete.py`).
 - In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
-  there is no cross-section. Cuts made in training are kept apart and are still there afterwards.
+  there is no cross-section until the run is over. Cuts made in training are kept apart and are still there afterwards.
 
 Every run is recorded and can be watched from the leaderboard on the head itself, at the speed it
 was made or at two or four times that. Pauses are passed over unless the viewer asks for them; the
@@ -384,6 +384,15 @@ head. What is kept is not video but the bone (and dura, brain and pia) each stro
 decides in which order the bone goes (`src/compete/wear.js`): every stroke ends with exactly the bone
 that was scored. A replay also works
 the score out again, and says so if it is not the one that was handed in.
+
+The cross-section can be used in a replay, and on the head after a run (`state.review` in `src/main.js`). Switching it on stops the
+replay at that moment and leaves the camera to the viewer. The time can still be moved with the section on; Play switches it off and
+goes on, from the surgeon's view if it was that before.
+
+The detailed scoring (`src/compete/scoring.js`) lists what each part of the operation earned, how far it was taken and how far earns all its
+points, and every loss of safety. It is shown when a run ends, by the Scoring button of each run on the leaderboards and
+profiles, and in a replay, where it also opens once when the replay has played to its end. It is drawn from the result kept
+with the run, so an earlier run shows what it was charged for under the rules it was made under.
 
 The head behind the Compete page turns to the approach that is picked (`src/compete/turn.js`).
 `data/turn.jpg` holds the frames, rendered from the atlas with each approach's bone taken out.

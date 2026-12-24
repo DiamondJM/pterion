@@ -279,8 +279,9 @@ dialog.agent-dialog::backdrop, #verdict {
 .participate-step pre.manual-preview { max-height: 280px; overflow-y: auto; }
 
 /* ---------- Operating Theater: Docked Telemetry HUD, Replay Bar & Verdict ---------- */
-body.competing #section, body.competing #sidebar, body.competing #sidebar-backdrop,
-body.competing #sidebar-toggle, body.competing #sec-toggle,
+body.competing:not(.reviewing) #section, body.competing:not(.reviewing) #sec-toggle, body.competing #sidebar, body.competing #sidebar-backdrop,
+body.competing #sidebar-toggle,
+body:not(.reviewing) #hud-scoring, body.reviewing #hud-finish,
 body.competing #update-note, body.competing #info-empty, body.competing #btn-isolate,
 body.competing #click-removes-wrap, body.competing #carve-reset, body.competing #log-toggle,
 body.competing #log-popover, body.competing #tool-advanced-row, body.competing #tool-help,
@@ -375,22 +376,43 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 
 #verdict { position: fixed; inset: 0; z-index: 70; display: flex; overflow-y: auto; padding: 20px; }
 #verdict.bleed { background: color-mix(in srgb, #4a0804 42%, var(--backdrop)); }
-.verdict-card { margin: auto; width: min(620px, 100%); font-size: 13.5px; }
+.verdict-card { margin: auto; width: min(760px, 100%); max-height: 100%; overflow-y: auto; scrollbar-color: var(--scrollbar) transparent; font-size: 13.5px; }
 #verdict.bleed .dialog-eyebrow, #verdict.bleed h2 { color: var(--danger); }
 #verdict.bleed #verdict-score { border-left-color: var(--danger); }
-#verdict-score {
+.sc-score {
   display: flex; align-items: baseline; gap: 8px 18px; flex-wrap: wrap;
   font: 12.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-secondary);
 }
-#verdict-score b { font: 600 40px/1 var(--mono); letter-spacing: -.03em; color: var(--ink); }
-#verdict-score span:last-child { margin-left: auto; color: var(--muted); }
-#verdict-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px 28px; margin: 0 0 14px; font-size: 13px; }
-#verdict-detail h3 { margin: 0 0 6px; font: 600 10px/1.2 var(--mono); letter-spacing: 0.11em; text-transform: uppercase; color: var(--muted); }
-#verdict-detail div > div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; border-bottom: 1px solid var(--rule-subtle); line-height: 1.35; }
-#verdict-detail div > div:last-child { border-bottom: 0; }
-#verdict-detail span:last-child { color: var(--muted); font: 12px/1.3 var(--mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sc-score[hidden] { display: none; }
+.sc-score b { font: 600 40px/1 var(--mono); letter-spacing: -.03em; color: var(--ink); }
+.sc-score span:last-child { margin-left: auto; color: var(--muted); }
+#scoring-dialog.over .dialog-eyebrow { color: var(--danger); }
+#scoring-dialog.over .sc-score { border-left-color: var(--danger); }
+.sc-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 20px 32px; margin: 0 0 14px; font-size: 13px; }
+.sc-detail section { display: flex; flex-direction: column; min-width: 0; }
+.sc-detail h3 { margin: 0 0 4px; font: 600 10px/1.2 var(--mono); letter-spacing: 0.11em; text-transform: uppercase; color: var(--ink-secondary); }
+.sc-detail ul { list-style: none; margin: 0; padding: 0; }
+.sc-detail li { padding: 6px 0; border-bottom: 1px solid var(--rule-subtle); line-height: 1.35; }
+.sc-detail li.sc-group { padding: 12px 0 4px; font-weight: 600; }
+.sc-line, .sc-total { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.sc-line > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.sc-detail small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.sc-n { flex: none; font: 12px/1.3 var(--mono); white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
+.sc-bar { display: block; height: 3px; margin-top: 6px; background: var(--surface-muted); border-radius: 2px; overflow: hidden; }
+.sc-bar i { display: block; height: 100%; background: var(--accent); }
+.sc-total { margin: 0; padding: 9px 0 0; border-top: 1px solid var(--rule-strong); margin-top: -1px; font-weight: 600; }
+.sc-total .sc-n { font-weight: 600; color: var(--ink); }
+#scoring-rules { margin: 0 0 14px; }
+#scoring-rules:empty { display: none; }
+.scoring-link {
+  padding: 2px 8px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--control-bg);
+  color: var(--ink-secondary); font: 500 11px/1.5 var(--mono); cursor: pointer; white-space: nowrap;
+}
+.scoring-link:hover, .scoring-link:focus-visible { color: var(--accent); border-color: var(--accent); }
+.me-go { white-space: nowrap; }
+.me-go .scoring-link { margin-right: 10px; }
 #verdict-saved { margin: 0 0 18px; font-size: 12px; }
-.verdict-actions { justify-content: flex-end; }
+.verdict-actions { justify-content: flex-end; position: sticky; bottom: 0; padding: 10px 0 28px; margin-bottom: -28px; background: var(--dialog-bg); } /* in reach of a long list */
 .verdict-actions .btn { padding: 8px 14px; }
 
 /* ---------- Compete Responsive Breakpoints ---------- */
@@ -415,6 +437,7 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
   .player-timeline { flex: 1 1 calc(100% - 40px); }
   #player-speed button { min-width: 24px; padding: 0 5px; font-size: 10px; }
   #player > .stage-btn:not(#player-play) { padding: 0 6px; font-size: 10px; flex: 1 1 auto; }
+  #player > .stage-btn#player-scoring, #player > .stage-btn#player-close { flex: 1 1 40%; }
 }
 @media (max-width: 680px) {
   #ops, #me-ops { grid-template-columns: 1fr; gap: 7px; }
@@ -422,11 +445,17 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 @media (max-width: 600px) {
   .agent-dialog-body, .verdict-card { padding: 18px 18px 22px; }
   .participate-heading h2 { font-size: 23px; }
+  .verdict-actions { padding-bottom: 22px; margin-bottom: -22px; }
   .verdict-actions .btn { flex: 1 1 auto; }
 }
 @media (max-width: 560px) {
   #board table { --cell-y: 8px; --cell-x: 5px; }
   #board td.rank-cell { width: 22px; }
+  /* no room for a column of its own: under the time */
+  #board tr { position: relative; }
+  #board th.board-go, #board td.board-go:empty { display: none; }
+  #board td.board-go { position: absolute; right: 0; bottom: 0; border: 0; background: none !important; }
+  #board tr.watchable td.board-time { padding-bottom: calc(var(--cell-y) + 26px); }
   #board .who-cell { gap: 7px; }
   #board .who-avatar { width: 22px; height: 22px; font-size: 10px; }
   #board .who-avatar.agent-face svg { width: 12px; height: 12px; }

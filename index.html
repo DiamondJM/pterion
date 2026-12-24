@@ -326,6 +326,26 @@
   </div>
 </dialog>
 
+<dialog id="scoring-dialog" class="agent-dialog" aria-labelledby="scoring-title">
+  <button id="scoring-close" class="dialog-close" type="button" aria-label="Close scoring">
+    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 2.5L11.5 11.5M11.5 2.5L2.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  </button>
+  <div class="agent-dialog-body">
+    <header class="participate-heading">
+      <p class="dialog-eyebrow">SCORING</p>
+      <h2 id="scoring-title"></h2>
+      <p id="scoring-text" role="status"></p>
+    </header>
+    <div id="scoring-score" class="participate-target sc-score" hidden></div>
+    <div id="scoring-detail" class="sc-detail"></div>
+    <p class="hint" id="scoring-rules"></p>
+    <div class="btn-row verdict-actions">
+      <button class="btn" id="scoring-watch" type="button">Watch the replay</button>
+      <button class="btn primary" id="scoring-done" type="button">Close</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-dialog-title">
   <button id="agent-dialog-close" class="dialog-close" type="button" aria-label="Close agent instructions">
     <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 2.5L11.5 11.5M11.5 2.5L2.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -454,6 +474,7 @@
           <div class="gauge" id="hud-progress" role="meter" aria-label="Progress" aria-valuemin="0" aria-valuemax="50" aria-valuenow="0"><i></i><span>Progress 0.0</span></div>
           <div class="hud-actions">
             <button class="btn ghost sm" id="hud-leave" type="button">Leave</button>
+            <button class="btn primary sm" id="hud-scoring" type="button" title="What the run earned and lost its points for">Scoring</button>
             <button class="btn primary sm" id="hud-finish" type="button" title="Opens at 25 progress">Hand in</button>
           </div>
         </div>
@@ -534,8 +555,8 @@
               <h2 id="verdict-title"></h2>
               <p id="verdict-text"></p>
             </header>
-            <div id="verdict-score" class="participate-target"></div>
-            <div id="verdict-detail"></div>
+            <div id="verdict-score" class="participate-target sc-score"></div>
+            <div id="verdict-detail" class="sc-detail"></div>
             <p class="hint" id="verdict-saved"></p>
             <div class="btn-row verdict-actions">
               <button class="btn ghost" id="verdict-look" type="button">Look at the head</button>
@@ -730,6 +751,7 @@
         </div>
         <button class="stage-btn on" id="player-skip" type="button" aria-pressed="true" title="Pass quickly over stretches in which nothing moves. The clock still shows the time they took">Skip pauses</button>
         <button class="stage-btn on" id="player-follow" type="button" aria-pressed="true" title="Look from where the surgeon was looking. Turning the head yourself switches this off">Surgeon's view</button>
+        <button class="stage-btn" id="player-scoring" type="button" title="What this run earned and lost its points for">Scoring</button>
         <button class="stage-btn" id="player-close" type="button">Leaderboard</button>
       </div>
 

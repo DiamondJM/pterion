@@ -193,6 +193,7 @@ const state = {
   soft: false,     // and it is one on the brain (see bony)
   compete: false,  // a scored run is on: no undo of bone, no cross-section, every bone on show, cuts not saved
   locked: false,   // the bone tools are switched off (a run has ended)
+  review: false,   // a finished run is being looked at or played back: the cross-section is there again
   advanced: false, // craniotome starts at a hole, a cut or a bone edge and cuts a line; the flap lifts out once cut free
   section: {
     on: false, preset: 'axial', flip: -1, t: 0, a: 0, b: 0,
@@ -215,7 +216,7 @@ let grid = null;  // where the bone is, cell by cell (see bonegrid.js)
 let boneKey = ''; // the bones the grid was last built for
 let loaded = false;
 let barriers = []; // displayed dura, brain and ventricle parts: what stops a bone tool (see reachable)
-const hooks = { contact: null, stroke: null, tool: null, dura: null }; // what a scored run listens to (see src/compete/compete.js)
+const hooks = { contact: null, stroke: null, tool: null, dura: null, section: null }; // what a scored run listens to (see src/compete/compete.js)
 let barrierShown = false; // whether any of them is dura or brain
 
 // ---------------------------------------------------------------- materials
@@ -1786,8 +1787,10 @@ function applySectionMode() {
     m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
     m.needsUpdate = true;
   }
-  duraEdgeMat.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
-  duraEdgeMat.needsUpdate = true;
+  for (const m of [duraEdgeMat, underside]) { // the cut edge of the dura and the inner side of the pia, which are none of `mats`
+    m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
+    m.needsUpdate = true;
+  }
   wallUniforms.uClipOn.value = s.on ? 1 : 0;
   syncClipCulling();
   hlDirty = true;
@@ -1820,12 +1823,13 @@ function syncSectionUI() {
 }
 
 function setSection(on) {
-  if (on && state.compete) return;
+  if (on && state.compete && !state.review) return;
   state.section.on = on;
   syncSectionUI();
   applySectionMode();
   if (on && state.tool !== 'pointer') setTool('pointer'); // the tools are not used on a cross-section
   else syncToolUI();
+  if (hooks.section) hooks.section(on);
 }
 
 function moveSlice(mm) {

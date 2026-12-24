@@ -59,7 +59,9 @@
 //    before took next to none of it, so they stay (2026-12-22)
 // 5 (temporal-lobectomy): a sphenoparietal sinus on a flap of dura that folds back is not cut. It is only where the blade goes
 //    through it. The runs before were charged for it, by 8 at most, so they stay (2026-12-23)
-export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 5 };
+// 6 (temporal-lobectomy): the parts of the temporal lobe earn all their points at 90% taken, not at 75 or 80. A run that took less than
+//    that could have scored up to a few points more before; they stay (2026-12-24)
+export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 6 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -402,7 +404,8 @@ const sum = (o) => Object.values(o).reduce((a, v) => a + v, 0);
 export const unharmed = (...harms) => Math.max(0, HEALTH - harms.reduce((a, h) => a + sum(h.lost), 0));
 /** The health bar: what harm has left, less what `seconds` of time have drained. */
 export const healthAt = (left, seconds, op = null, rules = op ? RULES[op.id] : 0) => Math.max(0, left - drain(op, rules) * seconds / 60);
-const drain = (op, rules) => (op && DRAIN_WAS[op.id] && !since11(op, rules) ? DRAIN_WAS[op.id] : op?.drain ?? TIME_PER_MIN);
+/** What a minute takes from safety. */
+export const drain = (op, rules) => (op && DRAIN_WAS[op.id] && !since11(op, rules) ? DRAIN_WAS[op.id] : op?.drain ?? TIME_PER_MIN);
 
 // ---------------------------------------------------------------- the operation
 
@@ -439,15 +442,19 @@ function opened(op, carve, resect) {
 
 const round = (v, n = 1) => Math.round(v * 10 ** n) / 10 ** n;
 
+/** The share of a zone that has to be opened for all its points, under these rules. */
+export const fullAt = (op, z, rules = RULES[op.id]) => (FULL_WAS[op.id] && rules < FULL_WAS[op.id].until && FULL_WAS[op.id][z.id]) || z.full;
+const FULL_WAS = { 'temporal-lobectomy': { until: 6, lateral: 0.8, hippocampus: 0.8, parahippocampal: 0.8, uncus: 0.75, amygdala: 0.75 } };
+
 /**
  * The progress bar, and what it is made of. May be asked while a stroke is under way. `resect` is the brain taken, for an
  * operation inside it.
  */
-export function progressOf(op, carve, strokes, resect = null) {
+export function progressOf(op, carve, strokes, resect = null, rules = RULES[op.id]) {
   const share = opened(op, carve, resect);
   const zones = op.zones.map((z, k) => ({
     id: z.id, title: z.title, about: z.about, points: z.points, opened: round(share[k], 3),
-    earned: z.points * Math.min(1, share[k] / z.full),
+    earned: z.points * Math.min(1, share[k] / fullAt(op, z, rules)),
   }));
   const zonePoints = zones.reduce((a, z) => a + z.points, 0);
   const fromZones = zones.reduce((a, z) => a + z.earned, 0);
@@ -472,7 +479,7 @@ export function evaluate(op, { carve, grid, resect = null, brainGrid = null, str
   if (carve.nx !== op.grid.size[0] || carve.ny !== op.grid.size[1] || carve.nz !== op.grid.size[2]) {
     throw new Error('The scoring data was made for another version of the atlas: run tools/build_compete.py');
   }
-  const { progress, zones, flap } = progressOf(op, carve, strokes, resect);
+  const { progress, zones, flap } = progressOf(op, carve, strokes, resect, rules);
   const harm = damage(op, strokes, rules), stray = strayBone(op, carve, grid, { resect, brainGrid }, rules);
   const left = unharmed(harm, stray);
   // Both rounded first, so that the two numbers on the screen add up to the third.
@@ -483,7 +490,7 @@ export function evaluate(op, { carve, grid, resect = null, brainGrid = null, str
     flap: { cm3: round(flap.cm3), earned: round(flap.earned), points: flap.points },
     zones: zones.map((z) => ({ ...z, earned: round(z.earned) })),
     harm: [...harm.items, ...stray.items].sort((a, b) => b.points - a.points)
-      .map((h) => ({ ...h, points: round(h.points), ...(h.depth ? { depth: round(h.depth) } : {}) })).slice(0, 20),
+      .map((h) => ({ ...h, points: round(h.points), ...(h.depth ? { depth: round(h.depth) } : {}) })).slice(0, 100),
     critical: harm.critical,
   };
 }
