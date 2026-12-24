@@ -52,9 +52,33 @@ and ds004894. No scan is included here.
 `vendor/` holds three.js and three of its add-ons, (c) three.js authors, under the MIT licence
 (`vendor/LICENSE-three.txt`).
 
-## The viewer
+## Pterion's code
 
-The viewer's own code (`index.html`, `src/`, `tools/`) has not been given an open licence yet.
+Pterion's own code (`index.html`, `privacy.html`, `src/`, `server/`, `compete/`, `start.command` and the
+programs in `tools/`) is under the MIT licence below. It does not cover the anatomy in `data/`, the
+meshes and fits in `tools/` (`.obj` and `.npz` files) or `vendor/`, which keep the terms given above.
+
+MIT License
+
+Copyright (c) 2026 DiamondJM and the Pterion contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Not for clinical use
 

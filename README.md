@@ -474,6 +474,7 @@ notice the change.
 
 ## Anatomy data and licence
 
+Pterion's own code is open source under the MIT licence; the anatomy data has its own terms.
 See `LICENSE.md` for the full notice.
 
 Meshes are from BodyParts3D / Anatomography 4.3, (c) The Database Center for Life Science,
