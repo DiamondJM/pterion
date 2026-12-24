@@ -57,6 +57,7 @@ body:not(.watching) #player { display: none; }
 .door:hover .door-num, .door:focus-visible .door-num { color: rgba(24, 12, 4, .72); }
 .door:hover span:last-child, .door:focus-visible span:last-child { color: rgba(24, 12, 4, .84); }
 .door:hover .door-arrow { transform: translateX(4px); }
+#splash footer { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
 #splash .small { margin: 0; max-width: 640px; font-size: 11.5px; line-height: 1.5; color: rgba(245, 241, 232, .54); }
 
 /* ---------- Compete Lobby ---------- */
@@ -478,6 +479,52 @@ dialog.name-dialog { width: min(calc(100vw - 32px), 440px); }
 .name-dialog input:focus { border-color: var(--accent); outline: none; background: var(--surface); }
 .name-dialog .name-error { color: var(--danger); min-height: 1.2em; }
 .name-dialog .line { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* ---------- feedback: the discreet buttons and the form ---------- */
+.feedback-link {
+  padding: 6px 0; border: 0; background: none; cursor: pointer; font: 500 11.5px/1.3 var(--mono); color: var(--ink-secondary);
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 4px;
+}
+.feedback-link:hover, .feedback-link:focus-visible { color: var(--accent); }
+#splash .feedback-link { color: rgba(245, 241, 232, .74); }
+#splash .feedback-link:hover, #splash .feedback-link:focus-visible { color: #F5F1E8; }
+@media (pointer: coarse) { .feedback-link { padding: 14px 12px 14px 0; } #splash footer { gap: 6px; } }
+.lobby-foot { margin-top: 28px; text-align: center; }
+body.competing #btn-feedback, body.watching #btn-feedback { display: none; }
+/* Little room, or a phone on its side: only the entry page has it. */
+@media (max-width: 920px), (max-height: 520px) { #btn-feedback, .lobby-foot { display: none; } }
+
+dialog.feedback-dialog { width: min(calc(100vw - 32px), 500px); touch-action: pan-y; }
+.feedback-dialog label { margin-top: 4px; font-weight: 600; }
+.feedback-dialog label .hint { margin-left: 4px; font-weight: 400; }
+.feedback-dialog textarea {
+  width: 100%; min-height: 96px; padding: 9px 11px; resize: vertical; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink);
+  background: var(--surface-subtle); border: 1px solid var(--control-border); border-radius: var(--radius);
+}
+.feedback-dialog input { font-size: 14px; }
+@media (pointer: coarse) { .feedback-dialog textarea, .feedback-dialog input { font-size: 16px; } } /* or an iPhone zooms in on it */
+.feedback-dialog textarea:focus { border-color: var(--accent); outline: none; background: var(--surface); }
+.feedback-dialog a { color: var(--accent); }
+.feedback-dialog input.feedback-trap { position: absolute; left: -9999px; width: 1px; height: 1px; padding: 0; opacity: 0; }
+.feedback-dialog:not(.sent) .feedback-sent, .feedback-dialog.sent form { display: none; }
+.feedback-sent > * + * { margin-top: 10px; }
+
+/* ---------- the owner's own part of My Account: views and feedback ---------- */
+#me-site[hidden], #site[hidden] { display: none; }
+#site { scroll-margin-top: 12px; }
+.site-plot .bar { fill: var(--accent); }
+.site-plot .hit { fill: transparent; }
+.site-plot .day:hover .hit { fill: var(--accent-tint); }
+.site-tip { top: 0; width: 120px; }
+.site-table { margin: 8px 0 12px; }
+.site-table summary { cursor: pointer; color: var(--ink-secondary); }
+.site-table .me-table { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 28px; align-items: start; }
+.site-table tbody tr { cursor: default; }
+.site-message { padding: 12px 0; border-top: 1px solid var(--rule-subtle); }
+.site-message:first-child { border-top: 0; }
+.site-message p { margin: 0 0 8px; max-width: 75ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; color: var(--ink); }
+.site-message footer { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.site-message small { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; color: var(--ink-secondary); overflow-wrap: anywhere; }
 
 #me-page[hidden] { display: none; }
 #me-page.empty > :not(.me-head):not(.me-status) { display: none; }

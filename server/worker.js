@@ -18,6 +18,14 @@
 //   DELETE /me/keys?id=…                                 that key stops working
 //   GET    /key         (Authorization: Agent …)         { username }: whose agent key it is
 //
+// Views and feedback, sent by the pages of pterion.online without an account (src/views.js,
+// src/feedback.js) and read only by the owner, signed in (src/compete/owner.js).
+//
+//   POST   /views                                        one more for today; nothing about the visitor is kept
+//   POST   /feedback    { message, contact?, page, browser? }   one message
+//   GET    /site                                         { views: [{ day, n }], total, feedback: [...], messages }: owner only
+//   DELETE /site/feedback?id=…                           delete a message: owner only
+//
 // Every submitted run must be authenticated: either by a signed-in person (Bearer) or by an agent
 // with its person's key (Agent). An account has a key for each browser it sends agents from, so
 // that making one in a second browser does not stop the first one's. An agent may give a nickname,
@@ -29,7 +37,8 @@
 //
 // Settings (Variables and secrets): SALT, any long random text; CLERK_ISSUER, the address of
 // the Clerk instance's Frontend API, such as https://clerk.pterion.online (several may be given,
-// separated by commas, to let a development instance in too).
+// separated by commas, to let a development instance in too); OWNER, the Clerk user id of whoever
+// may read the views and the feedback (several may be given; without it, nobody can).
 
 const SURGERIES = ['pterional', 'orbitozygomatic', 'far-lateral', 'temporal-lobectomy'];
 const PLAYERS = ['human', 'agent'];
@@ -39,6 +48,13 @@ const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const PER_HOUR = 30;              // runs from one address
 const MAX_BODY = 1_900_000;       // bytes; D1 takes at most 2 MB in a row
 const MAX_KEYS = 20;              // agent keys an account may hold at once
+const PAGES = ['entry', 'train', 'compete'];  // where feedback is sent from
+const MAX_MESSAGE = 4000;         // characters of feedback
+const MAX_FEEDBACK_BODY = 30_000; // characters of the request that brings it
+const FEEDBACK_PER_HOUR = 5;      // messages from one address
+const FEEDBACK_PER_DAY = 200;     // messages from everyone, so that a flood cannot fill the database
+const VIEWS_PER_HOUR = 60;        // views counted from one address (a hospital may share one)
+const VIEWS_PER_DAY = 50_000;     // where the count stops: the free plan writes 100,000 rows a day, and runs need some
 
 // A run as the boards show it: always joined to its active account's current username and avatar.
 const COLUMNS = `r.id, r.at, r.rules, r.surgery, r.player, u.username, u.avatar,
@@ -54,6 +70,12 @@ const known = (origin) => ORIGINS.includes(origin) || LOCAL.test(origin);
 /** One line of ordinary text: no control or direction-changing characters. */
 function line(v, what, max) {
   const s = typeof v === 'string' ? v.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim() : '';
+  if (!s || s.length > max) throw new Refusal(`${what} is needed, at most ${max} characters`);
+  return s;
+}
+/** Text that may run over several lines. It is only ever shown as text. */
+function prose(v, what, max) {
+  const s = typeof v === 'string' ? v.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]|[\u202A-\u202E\u2066-\u2069]/gu, '').trim() : '';
   if (!s || s.length > max) throw new Refusal(`${what} is needed, at most ${max} characters`);
   return s;
 }
@@ -78,9 +100,10 @@ function avatarUrl(v) {
   return `${u.origin}${u.pathname}`;
 }
 
-async function json(request) {
+async function json(request, most = MAX_BODY) {
+  if (Number(request.headers.get('Content-Length')) > 4 * most) throw new Refusal('the request is too large', 413);
   const body = await request.text();
-  if (body.length > MAX_BODY) throw new Refusal('the request is too large');
+  if (body.length > most) throw new Refusal('the request is too large', 413);
   try {
     const b = JSON.parse(body);
     if (b && typeof b === 'object') return b;
@@ -235,7 +258,7 @@ async function me(request, env) {
     return {
       status: 200,
       value: user
-        ? { username: user.username, avatar: user.avatar || null, keys: await count(), since: user.at }
+        ? { username: user.username, avatar: user.avatar || null, keys: await count(), since: user.at, ...(owns(id, env) ? { owner: true } : {}) }
         : { username: null, avatar: null, keys: 0, since: null },
     };
   }
@@ -323,6 +346,91 @@ async function userProfile(url, env) {
   return { user: { username: u.username, avatar: u.avatar || null, since: u.at }, runs };
 }
 
+// ---------------------------------------------------------------- views and feedback
+
+/** Views and feedback come from the site's own pages; from a copy on localhost only if the service runs there too. */
+function fromSite(request, url) {
+  const origin = request.headers.get('Origin') || '';
+  if (!ORIGINS.includes(origin) && !(LOCAL.test(origin) && LOCAL.test(url.origin))) throw new Refusal('only from pterion.online', 403);
+}
+/** The address a request came from. One line has a whole /64 of IPv6 addresses, so those count as one. */
+function address(request) {
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.split('::').map((s) => s.split(':').filter(Boolean));
+  const all = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return all.slice(0, 4).join(':');
+}
+
+// How often each address was counted this hour: in memory only, never stored, and gone with the hour.
+const counted = new Map();
+let countedHour = 0;
+
+async function view(request, env, url) {
+  fromSite(request, url);
+  const now = Date.now(), hour = Math.floor(now / 3_600_000), from = address(request);
+  if (hour !== countedHour) { counted.clear(); countedHour = hour; }
+  const times = (counted.get(from) || 0) + 1;
+  counted.set(from, times);
+  if (times > VIEWS_PER_HOUR) return { counted: false };
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO views (day, n) VALUES (?1, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1 WHERE n < ?2')
+      .bind(new Date(now).toISOString().slice(0, 10), VIEWS_PER_DAY),
+    // Visits are what keeps the hashed addresses in `recent` from outstaying their hour.
+    env.DB.prepare('DELETE FROM recent WHERE at < ?1').bind(now - 3_600_000),
+  ]);
+  return { counted: true };
+}
+
+async function feedback(request, env, url) {
+  fromSite(request, url);
+  const b = await json(request, MAX_FEEDBACK_BODY);
+  // A field people cannot see. Refused aloud, so that nobody is told a lost message was sent.
+  if (b.website) throw new Refusal('the hidden field was filled in, as programs do');
+  const message = prose(b.message, 'a message', MAX_MESSAGE), page = one(b.page, 'page', PAGES);
+  const contact = b.contact ? line(b.contact, 'the email', 120) : null;
+  const browser = b.browser ? line(b.browser, 'the browser', 40) : null;
+
+  // The same limit as for runs, by a hash kept for an hour, and one for everybody. Each is a
+  // single statement, so that a burst of requests cannot slip past the count.
+  const now = Date.now();
+  const from = (await sha256(`${env.SALT || 'pterion'} feedback ${address(request)}`)).slice(0, 24);
+  await env.DB.prepare('DELETE FROM recent WHERE at < ?1').bind(now - 3_600_000).run();
+  const mine = await env.DB.prepare('INSERT INTO recent (who, at) SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM recent WHERE who = ?1) < ?3')
+    .bind(from, now, FEEDBACK_PER_HOUR).run();
+  if (!mine.meta.changes) throw new Refusal('too many messages from here in the last hour. Try again later', 429);
+  const kept = await env.DB.prepare(
+    `INSERT INTO feedback (id, at, message, contact, page, browser) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+     WHERE (SELECT COUNT(*) FROM feedback WHERE at > ?7) < ?8`,
+  ).bind(crypto.randomUUID(), new Date(now).toISOString(), message, contact, page, browser, new Date(now - 86_400_000).toISOString(), FEEDBACK_PER_DAY).run();
+  if (!kept.meta.changes) throw new Refusal('too many messages have come in today. Try again tomorrow', 429);
+  return { status: 201, value: { sent: true } };
+}
+
+const owns = (id, env) => String(env.OWNER || '').split(/[\s,]+/).filter(Boolean).includes(id);
+async function owner(request, env) {
+  const who = await caller(request, env);
+  if (!who || who.agent) throw new Refusal('sign in first', 401);
+  if (!owns(who.id, env)) throw new Refusal('for the owner of the site only', 403);
+}
+
+async function site(request, env) {
+  await owner(request, env);
+  const [views, total, messages, count] = (await env.DB.batch([
+    env.DB.prepare('SELECT day, n FROM views ORDER BY day DESC LIMIT 366'),
+    env.DB.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM views'),
+    env.DB.prepare('SELECT id, at, message, contact, page, browser FROM feedback ORDER BY at DESC LIMIT 200'),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM feedback'),
+  ])).map((r) => r.results);
+  return { views, total: total[0].n, feedback: messages, messages: count[0].n };
+}
+
+async function dropFeedback(request, env, url) {
+  await owner(request, env);
+  await env.DB.prepare('DELETE FROM feedback WHERE id = ?1').bind(url.searchParams.get('id') || '').run();
+  return { deleted: true };
+}
+
 // ---------------------------------------------------------------- the door
 
 const ROUTES = {
@@ -330,6 +438,10 @@ const ROUTES = {
   '/users': { GET: (rq, env, url) => userProfile(url, env) },
   '/me': { GET: me, PUT: me, DELETE: me },
   '/me/runs': { GET: mine },
+  '/views': { POST: view },
+  '/feedback': { POST: feedback },
+  '/site': { GET: site },
+  '/site/feedback': { DELETE: dropFeedback },
   '/me/keys': { GET: keys, POST: keys, DELETE: keys },
   '/key': {
     GET: async (rq, env) => {

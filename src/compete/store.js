@@ -13,6 +13,11 @@ import { still } from './film.js';
 const KEY = 'pterion-runs';
 export const LOCAL = /^(|localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(location.hostname); // empty for a file
 export const shared = !!SCORES && !LOCAL;
+/**
+ * Where views are counted and feedback goes (src/views.js, src/feedback.js), or '' for nowhere: a copy on someone's own
+ * computer uses the service only if that runs there too.
+ */
+export const SERVICE = !LOCAL || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(SCORES) ? SCORES : '';
 /** Why runs are kept here, when they are. */
 export const unshared = SCORES ? 'This is a local copy, so runs made here stay in this browser.' : 'The shared leaderboard is not open yet. These are the runs made in this browser.';
 

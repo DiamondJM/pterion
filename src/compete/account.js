@@ -14,7 +14,7 @@ export const accounts = !!KEY && !!SCORES;
  * What is known of whoever is here. `username` is null until one is chosen; `ready` is false
  * until Clerk has loaded and the service has answered.
  */
-export const me = { ready: !accounts, signedIn: false, id: null, username: null, email: '', image: '', keys: 0, since: null, error: '' };
+export const me = { ready: !accounts, signedIn: false, id: null, username: null, email: '', image: '', keys: 0, since: null, owner: false, error: '' };
 const listeners = new Set();
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 function set(changes) {
@@ -133,14 +133,14 @@ async function syncAvatar(avatar) {
 async function refresh() {
   const u = clerk.user;
   storedAvatar = undefined;
-  if (!u) return set({ ready: true, signedIn: false, id: null, username: null, email: '', image: '', keys: 0, since: null, error: '' });
-  set({ ready: false, signedIn: true, id: u.id, username: null, error: '' }); // not ready until the service says who this is
+  if (!u) return set({ ready: true, signedIn: false, id: null, username: null, email: '', image: '', keys: 0, since: null, owner: false, error: '' });
+  set({ ready: false, signedIn: true, id: u.id, username: null, owner: false, error: '' }); // not ready until the service says who this is
   details();
   try {
     const out = await call('/me');
     if (clerk.user && clerk.user.id === u.id) {
       if ('avatar' in out) storedAvatar = out.avatar || null;
-      set({ ready: true, username: out.username, keys: out.keys || 0, since: out.since });
+      set({ ready: true, username: out.username, keys: out.keys || 0, since: out.since, owner: !!out.owner });
       if (out.username && storedAvatar !== undefined) syncAvatar(clerkAvatar(u));
     }
   } catch (err) {
@@ -213,6 +213,10 @@ export async function myRuns() {
   return [...remote, ...keptBy(me.id).filter((r) => !seen.has(r.id))].sort((a, b) => b.at.localeCompare(a.at));
 }
 
+/** Views by day and the feedback people sent: for the owner of the site, and refused to anyone else. */
+export const site = () => call('/site');
+export const dropFeedback = (id) => call(`/site/feedback?${new URLSearchParams({ id })}`, { method: 'DELETE' });
+
 // Agent keys. The account has one for each browser it sends agents from; this browser keeps its
 // own, to put into prompts, since the service keeps only a hash of it.
 const AGENT_KEY = 'pterion-agent-key';
@@ -263,8 +267,8 @@ export async function revokeKey(id) {
   if (kept && kept.id === id) { try { localStorage.removeItem(AGENT_KEY); } catch { /* private window */ } }
   set({ keys: Math.max(0, me.keys - 1) });
 }
-/** Where a key was made, as in 'Chrome on Mac', so that its person can tell their keys apart. */
-function browserLabel() {
+/** The kind of browser this is, as in 'Chrome on Mac': names a key, so that its person can tell theirs apart, and goes with feedback. */
+export function browserLabel() {
   const ua = navigator.userAgent;
   const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox|FxiOS/.test(ua) ? 'Firefox'
     : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'A browser';

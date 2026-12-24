@@ -69,7 +69,10 @@
       <span>Perform timed approaches against human surgeons and AI agents.</span>
     </a>
   </nav>
+  <footer>
   <p class="small">For study only, not for clinical use. Anatomy: BodyParts3D, &copy; The Database Center for Life Science, CC BY-SA 2.1 Japan. Inner ear: Wuerzburg inner ear CT dataset and OpenEar, CC BY 4.0. Air sinuses: MUG500+ and NasalSeg, CC BY 4.0.</p>
+  <button class="feedback-open feedback-link" type="button">Send feedback</button>
+  </footer>
 </div>
 
 <div id="lobby">
@@ -205,6 +208,7 @@
         <p class="hint" id="board-note" hidden></p>
       </section>
     </div>
+    <footer class="lobby-foot"><button class="feedback-open feedback-link" type="button">Send feedback</button></footer>
   </div>
   <div class="lobby-main" id="me-page" hidden>
     <div class="lobby-head me-head">
@@ -219,6 +223,7 @@
       <div class="me-actions">
         <a class="btn" id="me-back" href="#compete">&larr; Leaderboard</a>
         <button class="btn" type="button" id="me-copy-link" hidden>Copy profile link</button>
+        <button class="btn" type="button" id="me-site" hidden>Views &amp; feedback</button>
         <button class="btn me-own-only" type="button" id="me-rename">Change username</button>
         <button class="btn me-own-only" type="button" id="me-manage">Profile &amp; sign-in</button>
         <button class="btn me-own-only" type="button" id="me-signout">Sign out</button>
@@ -252,6 +257,18 @@
       </section>
     </div>
 
+    <section id="site" hidden>
+      <div class="me-card">
+        <div class="me-card-head"><h2>Views of the site</h2><span class="hint" id="site-sums"></span></div>
+        <div id="site-views"></div>
+        <p class="hint">Only you see this. One view is one opening of pterion.online; reloads and local copies are not counted, and nothing about visitors is kept, so someone who comes twice counts twice. Days run from midnight to midnight UTC.</p>
+      </div>
+      <div class="me-card">
+        <div class="me-card-head"><h2>Feedback</h2><span class="hint" id="site-messages"></span></div>
+        <div id="site-feedback"></div>
+      </div>
+    </section>
+
     <section class="me-card" id="me-agent">
       <div class="me-card-head"><h2>Agent keys</h2></div>
       <p>An agent needs one of your keys to submit runs to the leaderboard under your account, as "agent of" you. Each browser you send agents from has its own key, and Copy prompt in the lobby puts this browser's into the prompt for you. Revoke a key and agents given it can no longer hand in runs.</p>
@@ -283,6 +300,30 @@
       <button class="btn primary" type="submit" id="name-save">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="feedback-dialog" class="agent-dialog name-dialog feedback-dialog" aria-labelledby="feedback-title">
+  <form class="agent-dialog-body" id="feedback-form" novalidate>
+    <p class="dialog-eyebrow">FEEDBACK</p>
+    <h2 id="feedback-title">Send feedback</h2>
+    <p>Something that does not work, anatomy that looks wrong, or an idea. No account is needed.</p>
+    <label for="feedback-message">Your message <span class="hint" id="feedback-left" aria-live="polite"></span></label>
+    <textarea id="feedback-message" rows="6" maxlength="4000"></textarea>
+    <label for="feedback-contact">Your email <span class="hint">optional, if you would like an answer</span></label>
+    <input type="email" id="feedback-contact" maxlength="120" autocomplete="email" spellcheck="false">
+    <input class="feedback-trap" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <p class="hint">Sent with it: whether you were in Train or Compete, and your kind of browser (<span id="feedback-browser"></span>). <a href="privacy.html" target="_blank" rel="noopener">What is kept</a></p>
+    <p class="name-error" id="feedback-status" role="alert"></p>
+    <div class="line">
+      <button class="btn" type="button" id="feedback-cancel">Close</button>
+      <button class="btn primary" type="submit" id="feedback-send">Send</button>
+    </div>
+  </form>
+  <div class="agent-dialog-body feedback-sent" role="status">
+    <h2>Thank you</h2>
+    <p>Your message was sent.</p>
+    <div class="line"><button class="btn primary" type="button" id="feedback-done">Close</button></div>
+  </div>
 </dialog>
 
 <dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-dialog-title">
@@ -716,6 +757,7 @@
           <button id="log-toggle" class="stage-btn" type="button" aria-expanded="false" aria-controls="log-popover" title="Show surgical tool log">
             <span>Log</span><span id="log-badge" class="badge" hidden>0</span>
           </button>
+          <button id="btn-feedback" class="stage-btn feedback-open" type="button" title="Tell us what does not work, or what could be better">Feedback</button>
         </div>
       </footer>
     </div>
@@ -745,6 +787,8 @@
 <script type="module">
   import './src/main.js';
   import './src/compete/compete.js';
+  import './src/feedback.js';
+  import './src/views.js';
 
   // Lightly check whether a newer build has been published, without blocking boot on extra fetches.
   const note = document.getElementById('update-note');

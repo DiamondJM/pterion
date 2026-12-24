@@ -5,6 +5,7 @@
 
 import * as account from './account.js';
 import { OPERATIONS, listed } from './score.js';
+import * as owner from './owner.js';
 
 const $ = (s) => document.querySelector(s);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -57,6 +58,7 @@ export function install(lent) {
   };
   $('#me-signout').onclick = async () => { await account.signOut(); location.hash = '#compete'; };
   $('#me-forget').onclick = forget;
+  $('#me-site').onclick = () => $('#site').scrollIntoView({ block: 'start', behavior: 'smooth' });
   $('#me-key-new').onclick = newKey;
   $('#me-key-copy').onclick = async (e) => {
     const b = e.currentTarget;
@@ -84,6 +86,7 @@ function canonicalHash(username) {
 function setMode(isOwn) {
   own = isOwn;
   $('#me-page').classList.toggle('public-view', !isOwn);
+  $('#site').hidden = $('#me-site').hidden = !isOwn || !account.me.owner;
   $('#me-eyebrow').textContent = isOwn ? 'MY ACCOUNT' : 'SURGEON PROFILE';
   const av = $('#me-avatar');
   av.disabled = !isOwn;
@@ -156,6 +159,7 @@ export async function show(username = null, initialOp = null) {
   status('');
   $('#me-page').classList.remove('empty');
   draw();
+  if (account.me.owner) owner.show();
 }
 function pickActiveTab() {
   if (!runs || !runs.length || runs.some((r) => r.surgery === op && r.player === whose)) return;

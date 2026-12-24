@@ -45,7 +45,24 @@ CREATE TABLE IF NOT EXISTS evidence (
   data      TEXT NOT NULL
 );
 
-/* Who has handed in lately, to slow down floods. `who` is a hash; rows go after an hour. */
+/* How many times the site was opened, by day. Nothing about who opened it. */
+CREATE TABLE IF NOT EXISTS views (
+  day       TEXT PRIMARY KEY,         /* UTC, as in 2026-12-23 */
+  n         INTEGER NOT NULL
+) WITHOUT ROWID;
+
+/* What people wrote in the feedback form. Read only by the owner (OWNER in the Worker's settings). */
+CREATE TABLE IF NOT EXISTS feedback (
+  id        TEXT PRIMARY KEY,
+  at        TEXT NOT NULL,            /* ISO 8601, UTC */
+  message   TEXT NOT NULL,            /* at most 4000 characters */
+  contact   TEXT,                     /* the email they gave for an answer, if any */
+  page      TEXT NOT NULL,            /* entry, train or compete */
+  browser   TEXT                      /* as in 'Chrome on Mac' */
+);
+CREATE INDEX IF NOT EXISTS feedback_at ON feedback (at);
+
+/* Who has handed in or written lately, to slow down floods. `who` is a hash; rows go after an hour. */
 CREATE TABLE IF NOT EXISTS recent (
   who       TEXT NOT NULL,
   at        INTEGER NOT NULL
@@ -64,4 +81,7 @@ CREATE INDEX IF NOT EXISTS recent_who ON recent (who, at);
        SELECT agent_key, id, 'Made before keys were per browser', at FROM users WHERE agent_key IS NOT NULL;
 
    One made before profile pictures needs:
-     ALTER TABLE users ADD COLUMN avatar TEXT; */
+     ALTER TABLE users ADD COLUMN avatar TEXT;
+
+   One made before views and feedback needs the three statements above that make views, feedback
+   and feedback_at. */

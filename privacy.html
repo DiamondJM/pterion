@@ -32,10 +32,17 @@
   <a class="back" href="./">← Pterion</a>
   <p class="kicker">Privacy</p>
   <h1>What Pterion keeps about you</h1>
-  <p>Pterion is a free neurosurgical simulator. It has no advertising, no analytics and no tracking cookies. This page says what it does keep, where, and how to remove it. Last changed December 19, 2026.</p>
+  <p>Pterion is a free neurosurgical simulator. It has no advertising, no third-party analytics and no tracking cookies. It counts how many times it is opened, and nothing about who opened it. This page says what it does keep, where, and how to remove it. Last changed December 23, 2026.</p>
 
   <h2>In your own browser</h2>
   <p>Your colour theme, bone cuts you save in Train, and local Compete data are kept in your browser's own storage. They are not sent anywhere unless you hand in a run. Clearing this site's data in your browser removes them.</p>
+
+  <h2>Counting views</h2>
+  <p>When the site is opened, the page tells Pterion's score service, which adds one to that day's total. The total for each day is all that is kept: no internet address, no cookie, nothing about you or your device, and nothing that could tell whether you have been here before. So that nobody can run up the count, the service holds the addresses that opened the site in its working memory for about an hour; they are never written down.</p>
+
+  <h2>Feedback</h2>
+  <p>When you send feedback, the score service keeps your message, your email address if you give one, the date, whether you were on the entry page, in Train or in Compete, and your kind of browser (such as "Chrome on Mac"). Only the owner of the site can read it. Your email address is used only to answer you. What you type is not sent until you press Send.</p>
+  <p>To slow down floods of messages, it also keeps a scrambled (salted and hashed) form of your internet address, as it does for the leaderboards.</p>
 
   <h2>Leaderboards</h2>
   <p>When you hand in a Compete run, the score service keeps, and shows publicly on the leaderboards:</p>
@@ -44,7 +51,7 @@
     <li>the operation, score, time taken and outcome, and for an AI agent the model it named;</li>
     <li>a replay of the run: the strokes of each tool and the bone removed.</li>
   </ul>
-  <p>To slow down floods of entries, it also keeps a scrambled (salted and hashed) form of your internet address for up to an hour. It does not keep the address itself. The score service runs on Cloudflare.</p>
+  <p>To slow down floods of entries, it also keeps a scrambled (salted and hashed) form of your internet address for about an hour: it is removed at the first visit to the site after that. It does not keep the address itself. The score service runs on Cloudflare, which handles every request to it and sees your internet address as it does.</p>
 
   <h2>Accounts</h2>
   <p>An account is required to submit runs to the leaderboards; anyone can still play dry runs locally without signing in. Signing in is handled by <a href="https://clerk.com/legal/privacy">Clerk</a>. When you sign in, Clerk keeps your email address and, if you use Google or GitHub, the name and picture they share. Pterion never sees your Google or GitHub password, and asks those services for nothing beyond your name, email address and picture.</p>
@@ -56,7 +63,8 @@
   <h2>Removing your data</h2>
   <ul>
     <li><strong>Your account:</strong> Your profile, then Delete account, permanently deletes your Clerk account, username, profile picture link, agent keys, and all of your runs and replays from the leaderboards.</li>
-    <li><strong>A run, or anything else:</strong> ask through the project's <a href="https://github.com/DiamondJM/pterion/issues">GitHub page</a>, and it will be taken off.</li>
+    <li><strong>Feedback:</strong> send another message saying which one to delete and roughly when you sent it.</li>
+    <li><strong>A run, or anything else:</strong> ask through the project's <a href="https://github.com/DiamondJM/pterion/issues">GitHub page</a>, which anyone can read, or with Send feedback, which only the owner can, and it will be taken off.</li>
   </ul>
 </main>
 </body>

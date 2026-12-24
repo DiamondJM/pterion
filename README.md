@@ -393,6 +393,20 @@ empty: the runs made under earlier rules stay in the database but are no longer 
 Finished runs go to the score service in `server/` (see `server/README.md`). Until its address is
 in `src/config.js`, each browser keeps its own.
 
+## Views and feedback
+
+The score service also counts how many times the site is opened each day (`src/views.js`). The day's total is all that is
+kept: no cookies, no addresses, nothing about visitors, so the same person twice counts as two. Reloads and copies of the
+site on localhost do not count.
+
+Anyone can write to the owner with Send feedback, without an account (`src/feedback.js`): it is at the foot of the entry page
+and, where there is room (`#btn-feedback` in `src/compete/style.css`), in the bar under the head in Train and at the end of
+the Compete lobby. A message is kept with the date, where it was sent from, the kind of browser, and an email address if one
+is given. If it cannot be sent, the form says so and keeps what was typed.
+
+Only the owner can read either, signed in, on My Account (`src/compete/owner.js`). Limits and setting up:
+`server/README.md`. What visitors are told about it: `privacy.html`.
+
 ## Layout
 
     index.html, src/     the viewer (three.js, no build step); src/carve.js holds the cuts,
@@ -400,6 +414,7 @@ in `src/config.js`, each browser keeps its own.
                          src/bipolar.js and src/vesseltree.js close vessels
     src/compete/         the entry page's second half: lobby, run, scoring, replay, agent's interface
     src/config.js        the address of the score service
+    src/views.js, src/feedback.js  counting views, and the feedback form
     compete/agents.md    the manual an agent is given
     server/              the score service and how to set it up
     vendor/              three.js 0.160 (MIT)
