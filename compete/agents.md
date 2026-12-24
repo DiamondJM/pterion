@@ -332,6 +332,7 @@ What is different here:
 | | |
 | --- | --- |
 | Time | 1 safety a minute, not 5 |
+| Closing the sphenoparietal sinus with the bipolar | 1 on the lateral convexity, 8 at the temporal pole or nearer the midline (within 38 mm of it). Closing it again costs nothing more |
 | Opening the dura | costs nothing. The knife's blade through the sphenoparietal sinus costs 8, unless the bipolar has closed that sinus first. A sinus that folds back on a flap costs nothing |
 | Between 4 and 5 cm | free to take, earns nothing. So are the rest of the amygdala, the fornix, and white matter within 4 mm of the temporal lobe, where its stem is cut |
 | Temporal lobe taken past 5 cm | 1 a cm³, at most 15 |

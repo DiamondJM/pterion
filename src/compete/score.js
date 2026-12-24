@@ -61,7 +61,9 @@
 //    through it. The runs before were charged for it, by 8 at most, so they stay (2026-12-23)
 // 6 (temporal-lobectomy): the parts of the temporal lobe earn all their points at 90% taken, not at 75 or 80. A run that took less than
 //    that could have scored up to a few points more before; they stay (2026-12-24)
-export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 6 };
+// 7 (temporal-lobectomy): closing the sphenoparietal sinus costs 1 out on the convexity and 8 from the temporal pole inward. Before it was
+//    nothing from 45 mm out and 5 nearer the midline. Earlier runs stay (2026-12-24)
+export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 7 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -90,6 +92,7 @@ const ACROSS = [
 ];
 const SINCE_4 = { 'temporal-lobectomy': 4 }; // the rules since which that, and a sinus closed before it is cut, count so
 const SINCE_5 = { 'temporal-lobectomy': 5 }; // the rules since which the log tells what the blade cut from what a flap took with it
+const SINCE_7 = { 'temporal-lobectomy': 7 }; // the rules since which closing the sphenoparietal sinus costs what SINUS_BY_POLE says
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
 const TIME_PER_MIN = 5;       // health (an operation may have its own: `drain`), from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
@@ -158,6 +161,8 @@ const LESSER_SINUS = /inferior sagittal sinus|occipital sinus|marginal sinus|pet
 const FRONT_THIRD = 2 / 3;   // of the way along the superior sagittal sinus, from the confluence forward
 const SSS_FRONT = 8;         // for closing it there
 const SPHENOPARIETAL = { convexity: 45, closed: 5, cut: 8 }; // mm from the midline past which closing it is free; what it costs nearer, and cut
+// Since SINCE_7: the sinus comes down the convexity and turns inward round the temporal pole, whose tip is 35.5 mm from the midline.
+const SINUS_BY_POLE = { pole: 38, lateral: 1, proximal: 8 }; // mm from the midline within which it is at the pole or nearer the cavernous sinus; what closing it costs
 const TROLARD = { near: 20, points: 10 };  // mm from the superior sagittal sinus within which closing the vein costs this
 const TEMPORAL_POLE = 42;    // z of the front of the temporal lobes, mm
 const LABBE_BACK = 60;       // mm behind the pole from which on the vein of Labbé is a major one
@@ -228,7 +233,9 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       const grade = op.structures[c.name] || 'minor';
       if (critically(grade, c)) event(e, c.name, 'coagulated');
       if (!closed.has(c.name)) closed.set(c.name, { heading: grade.startsWith('orbital') ? 'orbit' : 'vessels', each: [] });
-      closed.get(c.name).each.push(closing(grade, since11(op, rules) ? c : { ...c, id: '' }));
+      const byPole = /sphenoparietal sinus/i.test(c.name) && rules >= (SINCE_7[op.id] || Infinity);
+      closed.get(c.name).each.push(byPole ? (Math.abs(c.at[0]) > SINUS_BY_POLE.pole ? SINUS_BY_POLE.lateral : SINUS_BY_POLE.proximal)
+        : closing(grade, since11(op, rules) ? c : { ...c, id: '' }));
     }
     const burr = e.tool === 'burr';
     // The aspirator is meant for brain and the knife for dura, so neither is charged
@@ -323,10 +330,10 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   for (const [name, mm3] of took3) if (mm3 >= 0.5) charge('brain', Math.min(DEEP_CAP, DEEP_TOUCH * Math.min(1, mm3 / 8) + DEEP_PER_CM3 * mm3 / 1000), name);
   for (const [name, deep] of dural) charge('vessels', DURAL_ARTERY_HIT, name, deep);
   for (const n of cut) charge('vessels', SPHENOPARIETAL.cut, `${n}, cut`);
-  // The dearest place a vessel was closed counts in full, and closing it again a quarter.
+  // The dearest place a vessel was closed counts in full, and closing it again a quarter (the sphenoparietal sinus: nothing, SINCE_7).
   for (const [name, { heading, each }] of closed) {
-    const most = Math.max(...each);
-    charge(heading, most + 0.25 * (each.reduce((a, v) => a + v, 0) - most), `${name}, coagulated`);
+    const most = Math.max(...each), once = /sphenoparietal sinus/i.test(name) && rules >= (SINCE_7[op.id] || Infinity);
+    charge(heading, once ? most : most + 0.25 * (each.reduce((a, v) => a + v, 0) - most), `${name}, coagulated`);
   }
   // Past a heading's cap nothing more is lost, and what is listed under it adds up to the cap.
   for (const k of Object.keys(lost)) {
