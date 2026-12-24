@@ -8,7 +8,8 @@
 //   stroke      tool, size (burr, mm), advanced, ms, removed { bone: mm3 }, contacts [...],
 //               freed (mm3 of bone that came loose, advanced mode), blocked (the advanced
 //               craniotome met bone too thick for it), torn (mm2 of dura opened), undone (set later by an undo),
-//               divided [names] (meningeal vessels that went with the dura where it was opened),
+//               divided [names] (vessels on the dura that were cut where the knife or the burr went through it),
+//               onFlap [names] (vessels on the dura that went whole with a flap the knife let fold back),
 //               severed [names] (vessels the burr went through, or the aspirator tore by being held on them),
 //               coagulated [{ name, id, kind, group, at, width, along, shown, sinus }] (vessels the bipolar closed: where, how wide
 //               in mm, how far along the vessel, 0 to 1, and for a vein of Trolard how far

@@ -8,6 +8,7 @@ import { BoneGrid } from './bonegrid.js';
 import { BrainGrid } from './braingrid.js';
 import { tidyPia, bornePia } from './pia.js';
 import { clearDura } from './durascraps.js';
+import { DuraEdge } from './duraedge.js';
 import { log } from './log.js';
 import { flapRegions, rasterize } from './flaps.js';
 import { Coagulation, ON_DURA } from './bipolar.js';
@@ -205,6 +206,7 @@ let defaultOff = new Set();
 const modelBox = new THREE.Box3();
 let carve = null; // bone removed by the craniotome and burr (see carve.js)
 let torn = null;  // dura opened by the burr or the dural knife, on the same grid
+let duraEdge = null; // what is seen of the dura's thickness where it has been cut (duraedge.js)
 let coag = null; // vessels the bipolar has closed (bipolar.js)
 let resect = null; // brain taken with the aspirator or the burr, on the same grid
 let pial = null; // pia that has been opened, on the same grid
@@ -400,6 +402,11 @@ for (const key of RESECTABLE) for (const m of Object.values(mats[key])) m.onBefo
 const underside = mats.pia.base.clone();
 underside.side = THREE.BackSide;
 underside.onBeforeCompile = (shader) => { injectUnderside(shader); injectMask(shader, 0); };
+// The edge of the dura where it has been cut, between its two faces (duraedge.js).
+const duraEdgeMat = mats.dura.base.clone();
+duraEdgeMat.color.lerp(new THREE.Color(0.42, 0.05, 0.06), 0.3); // as the faces redden toward it (injectTorn)
+duraEdgeMat.emissive.copy(duraEdgeMat.color).multiplyScalar(0.22); // a narrow face, half of it turned from the light: never black
+duraEdgeMat.onBeforeCompile = (shader) => injectMask(shader, 0);
 // Shadows have to respect removed bone too, or a craniotomy would let no light in. The same for dura.
 const duraDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 duraDepthMat.onBeforeCompile = (shader) => injectTorn(shader);
@@ -896,6 +903,7 @@ async function load() {
   carve = new CarveVolume(skull);
   sealSetup(skull);
   torn = new CarveVolume(skull, { uniforms: Object.values(tornUniforms), solid: false });
+  duraEdge = new DuraEdge(torn, parts.filter((p) => p.kind === 'dura'), bvhOf, duraEdgeMat, (ms) => setTimeout(requestRender, ms));
   resect = new CarveVolume(skull, {
     uniforms: Object.values(resectUniforms), solid: false,
     onLive: () => { brainWallUniforms.uBrainTex.value = brainGrid.texture; },
@@ -1778,6 +1786,8 @@ function applySectionMode() {
     m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
     m.needsUpdate = true;
   }
+  duraEdgeMat.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
+  duraEdgeMat.needsUpdate = true;
   wallUniforms.uClipOn.value = s.on ? 1 : 0;
   syncClipCulling();
   hlDirty = true;
@@ -3059,18 +3069,21 @@ function duraNearest([x, y, z], reach) {
   return at;
 }
 /**
- * The meningeal vessels go with the dura they run on: where it is open, and distal to that (see
- * bipolar.js). Kept in `drag.divided`, if there is a stroke, to be undone with it.
+ * The vessels that run on the dura go where it has been opened (see bipolar.js). Where the knife or the burr went
+ * through it they are cut, and what is distal to that goes too. `folded`: a flap has been reflected, and those on it
+ * go out of sight with it, whole. Kept in `drag.divided`, if there is a stroke, to be undone with it; its `names` are
+ * those that were cut, `drag.onFlap` those that went with a flap.
  */
-function duraTakes(drag = null) {
+function duraTakes(drag = null, folded = false) {
   if (!torn.active) return;
-  const did = coag.cutWith(duraNearest, ([x, y, z]) => torn.sample(x, y, z) > 0.5);
+  const open = ([x, y, z]) => torn.sample(x, y, z) > 0.5, did = folded ? coag.foldWith(duraNearest, open) : coag.cutWith(duraNearest, open);
   if (!did) return;
   if (drag) {
     drag.divided ||= { marks: [], ids: [], names: new Set() };
     drag.divided.marks.push(...did.marks);
     for (const id of did.ids) drag.divided.ids.push(id);
-    for (const p of did.parts) drag.divided.names.add(p.name);
+    const names = folded ? (drag.onFlap ||= new Set()) : drag.divided.names;
+    for (const p of did.parts) names.add(p.name);
     if (hooks.contact) hooks.contact(drag);
   }
   vesselsWent(did.parts);
@@ -3116,8 +3129,8 @@ function touch(drag, c, r, dir, footplate = false) {
       dist = p.bvh.nearest(c.x, c.y, c.z, r, isDura ? whole : reached);
       if (dist >= r) continue;
     }
-    // Nor does the aspirator get at a nerve through pia that is whole on the side it works on.
-    if (drag.tool === 'aspirator' && p.kind === 'nerve' && piaBetween(piaParts(), vHole.copy(dir).multiplyScalar(r - CUSA_BITE).add(c), ...p.bvh.at)) continue;
+    // Nor does the aspirator get at a nerve that lies behind pia that is whole, or behind brain that is there.
+    if (drag.tool === 'aspirator' && p.kind === 'nerve' && hidden(c, ...p.bvh.at)) continue;
     if (isDura && r - dist > duraStands(r)) duraStrained(drag, p, c, r);
     let hit = drag.contacts.get(p);
     if (!hit) drag.contacts.set(p, hit = { depth: 0, samples: 0, shown: false });
@@ -3988,6 +4001,16 @@ function piaRun(tMax, bared = false) {
   return best;
 }
 
+/**
+ * Pia met from within along the raycaster's ray before the brain at t, where the ray goes through a crack in the sheet of
+ * it: as piaRun, or null.
+ */
+function seamRun(t) {
+  const o = raycaster.ray.origin, d = raycaster.ray.direction, from = Math.max(0, t - SEAM_BACK), len = t + SEAM_STEP - from;
+  const at = seamAlong(piaParts(), o.x + d.x * from, o.y + d.y * from, o.z + d.z * from, d.x, d.y, d.z, len, false);
+  return at && { part: null, t: from + at.t, point: d.clone().multiplyScalar(from + at.t).add(o), within: true, on: at.on };
+}
+
 /** The pia the aspirator is on with the cursor here, given the brain it would work on (cusaTarget): as piaRun, or null. */
 function piaTarget(clientX, clientY, brain, drag) {
   if (!piaParts().length) return null;
@@ -3996,7 +4019,7 @@ function piaTarget(clientX, clientY, brain, drag) {
   raycaster.setFromCamera(ndc, camera);
   // On the brain's own surface the film counts though it lies a hair deeper; in a cavity, what is left before it goes first.
   const whole = brain && !(resect.active && resect.sample(brain.p.x, brain.p.y, brain.p.z) > 0.1);
-  const hit = piaRun(brain ? brain.t + (whole ? PIA_SNUG : 0) : Infinity);
+  const hit = piaRun(brain ? brain.t + (whole ? PIA_SNUG : 0) : Infinity) || (brain && !whole ? seamRun(brain.t) : null);
   if (!hit || beyond(drag, clientX, clientY, hit.t)) return null;
   if (!brain) {
     const bone = state.layers.bone ? boneRun() : null;
@@ -4010,18 +4033,44 @@ function piaTarget(clientX, clientY, brain, drag) {
 function piaBars(c, r, dir) {
   const near = piaParts().filter((p) => p.mesh.geometry.boundingSphere.distanceToPoint(c) < r + 1 && bvhOf(p).nearest(c.x, c.y, c.z, r + 1) < r + 1);
   if (!near.length) return null;
-  const s = dir.clone().multiplyScalar(r - CUSA_BITE + 0.02).add(c);
+  // From the surface it works on, not from the depth of its bite: where less brain than that is left, the pia is nearer.
+  const s = dir.clone().multiplyScalar(r - CUSA_BITE + TIP_IN).add(c);
   // Only brain has to be spared: held back in the open too, the edge of the brain's surface would be ragged.
-  // The sheet is a little coarser than the grid, so what is across a fold is known by the gyrus it is in as well.
-  const own = brainPartAt(s.x, s.y, s.z), from = isGyrus(own) ? own : null;
-  return (x, y, z) => {
-    if (!brainGrid.brainAt(vBar.set(x, y, z))) return false;
-    if (from && !pial.removedAt(vBar)) {
-      const p = brainPartAt(x, y, z);
-      if (p !== from && p.shown && isGyrus(p)) return true;
+  return (x, y, z) => brainGrid.brainAt(vBar.set(x, y, z)) && (piaBetween(near, s, x, y, z) || seamBetween(near, s, x, y, z));
+}
+
+const TIP_IN = 0.05;   // mm past the surface of the brain it is on that the aspirator is taken to work from
+const SEAM_STEP = 0.3; // mm
+const SEAM_BACK = 30;  // mm in front of the brain the aspirator is on that are looked through for pia
+const SEAM_NEAR = 1;   // mm: where brain ends this near to pia, it ends at pia
+/** Whether pia lies between two parts of the brain that meet: two gyri, or two that only touch across a fissure. */
+const seamed = (p, q) => p !== q && ((isGyrus(p) && isGyrus(q)) || brainGrid.areApart(p, q));
+/**
+ * Pia that is whole on the way from a point, by the grid: { t, on } or null. The sheet of pia is a little coarser than the
+ * brain it lies on and has cracks along the edges of its pieces, so where the way leaves a part of the brain counts as
+ * well: into another across a fissure, or into the open beside pia. Not the way in from the open: that is from the surface.
+ * Nor a notch in the grid's edge, where the same part goes on right behind it. `out`: whether it counts if the way ends in the open.
+ */
+function seamAlong(list, x, y, z, ux, uy, uz, len, out) {
+  const n = Math.max(1, Math.ceil(len / SEAM_STEP));
+  let was = brainPartAt(x, y, z), shut = !pial.removedAt(vPick.set(x, y, z)), left = null;
+  for (let k = 1; k <= n; k++) {
+    const t = len * k / n, now = brainPartAt(x + ux * t, y + uy * t, z + uz * t), whole = !pial.removedAt(vPick.set(x + ux * t, y + uy * t, z + uz * t));
+    if (left && (now ? now !== left.on : t - left.t > SEAM_NEAR)) return left;
+    if (now) left = null;
+    if (was && now !== was && shut && whole) {
+      const at = { t: len * (k - 1) / n, on: was };
+      if (now) { if (now.shown && seamed(was, now)) return at; }
+      else if (list.some((p) => bvhOf(p).nearest(vPick.x, vPick.y, vPick.z, SEAM_NEAR) < SEAM_NEAR)) left = at;
     }
-    return piaBetween(near, s, x, y, z);
-  };
+    was = now; shut = whole;
+  }
+  return out ? left : null;
+}
+/** The same as piaBetween, by the grid. */
+function seamBetween(list, s, x, y, z) {
+  const dx = x - s.x, dy = y - s.y, dz = z - s.z, len = Math.hypot(dx, dy, dz);
+  return len > 1e-4 && !!seamAlong(list, s.x, s.y, s.z, dx / len, dy / len, dz / len, len, true);
 }
 
 /** Whether pia that is whole, met from within, lies between s and a point. */
@@ -4037,6 +4086,24 @@ function piaBetween(list, s, x, y, z) {
 }
 
 /**
+ * Whether a point of a nerve is out of the aspirator's reach from the middle of its tip: whole pia met from within, or brain,
+ * is in the way. Nerves run outside the pia, some in a groove of a gyrus finer than the grid. So from within
+ * the brain one is reached only where the pia right by it has been opened.
+ */
+function hidden(c, x, y, z) {
+  const near = piaParts();
+  if (!near.length) return false;
+  if (piaBetween(near, c, x, y, z) || seamBetween(near, c, x, y, z)) return true;
+  const dx = x - c.x, dy = y - c.y, dz = z - c.z, len = Math.hypot(dx, dy, dz) || 1e-4;
+  const at = (t) => vBar.set(c.x + dx * t / len, c.y + dy * t / len, c.z + dz * t / len);
+  for (let t = SEAM_STEP; t < len - VOXEL; t += SEAM_STEP) if (brainGrid.brainAt(at(t))) return true;
+  if (!brainPartAt(c.x, c.y, c.z)) return false;
+  for (let t = Math.max(0, len - GROOVE); t <= len + GROOVE; t += SEAM_STEP) if (pial.removedAt(at(t))) return false;
+  return true;
+}
+const GROOVE = 1.2; // mm
+
+/**
  * Open the pia from the surface around a point of it, as wide as the tip. What runs down a sulcus within reach is met
  * from within there, and stays.
  */
@@ -4050,7 +4117,7 @@ function openPia(drag, point, r, dir) {
     if (other && other !== into && isGyrus(other)) return true;
     // a cell's width further than the cell, whose edge would else be taken off that pia
     const dx = x - s.x, dy = y - s.y, dz = z - s.z, k = 1 + 1.2 * VOXEL / (Math.hypot(dx, dy, dz) || 1);
-    return piaBetween(near, s, s.x + dx * k, s.y + dy * k, s.z + dz * k);
+    return piaBetween(near, s, s.x + dx * k, s.y + dy * k, s.z + dz * k) || seamBetween(near, s, x, y, z);
   });
   piaOpened(drag, { x: point.x, y: point.y, z: point.z, r });
 }
@@ -4107,7 +4174,7 @@ function cusaAt(clientX, clientY) {
     const gap = last.distanceTo(c);
     // Nor does it take what lies on the way if there is pia between here and there.
     const tip = dir.clone().multiplyScalar(r - CUSA_BITE), to = hit.p;
-    if (gap < 4 * r && !piaBetween(piaParts(), tip.add(last), to.x, to.y, to.z)) {
+    if (gap < 4 * r && !piaBetween(piaParts(), tip.add(last), to.x, to.y, to.z) && !seamBetween(piaParts(), tip, to.x, to.y, to.z)) {
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
         // Drawn quickly over a vessel or the choroid plexus, it does not take what is under that either.
         const x = from[0] + (clientX - from[0]) * k / n, y = from[1] + (clientY - from[1]) * k / n, over = vesselUnder(x, y, r, hit.t);
@@ -4455,11 +4522,12 @@ function knifeReflect() {
 /** End a knife stroke: open what the cuts now let fall back, and record the stroke. */
 function finishKnife(drag) {
   const mine = drag.lines.filter((l) => l.pts.length >= 2);
+  if (drag.cut) duraTakes(drag); // what the blade itself went through, before anything is folded back
   knifeLines.push(...mine);
   let opened = mine.length ? knifeReflect() : 0;
   // What is cut off all round goes too, whether the knife did it alone or an opening already there helps.
   if (drag.cut) opened += clearDura(renderer, torn, parts.filter((p) => p.kind === 'dura').map(bvhOf));
-  duraTakes(drag);
+  duraTakes(drag, true);
   const holes = torn.end();
   let length = 0;
   for (const l of mine) for (let k = 1; k < l.pts.length; k++) length += Math.hypot(...l.pts[k].map((v, i) => v - l.pts[k - 1][i]));
@@ -4468,10 +4536,10 @@ function finishKnife(drag) {
     const contacts = [...drag.contacts]
       .map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: Math.round(h.depth * 10) / 10, samples: h.samples, shown: h.shown }))
       .sort((a, b) => b.depth - a.depth);
-    event = log.add('stroke', { tool: 'knife', ms: Math.round(performance.now() - drag.began), removed: {}, contacts, length: Math.round(length), reflected: Math.round(opened), ...(drag.divided ? { divided: [...drag.divided.names] } : {}) });
+    event = log.add('stroke', { tool: 'knife', ms: Math.round(performance.now() - drag.began), removed: {}, contacts, length: Math.round(length), reflected: Math.round(opened), ...(drag.divided?.names.size ? { divided: [...drag.divided.names] } : {}), ...(drag.onFlap ? { onFlap: [...drag.onFlap] } : {}) });
   }
   if (holes || mine.length) pushCarveUndo(null, event, holes, null, mine.length ? mine : null, drag.divided);
-  if (hooks.stroke) hooks.stroke(null, holes, null, undefined, null);
+  if (hooks.stroke) hooks.stroke(null, holes, null, drag.divided?.marks, null);
   hlDirty = true;
   if (state.section.on) syncClipCulling();
   invalidateShadows();
@@ -5048,6 +5116,7 @@ function syncUndersides() {
 }
 const drawScene = renderer.render.bind(renderer), sealed = [];
 renderer.render = (s, cam) => {
+  if (duraEdge) duraEdge.sync(VOXEL);
   flushVolumes();
   if (s === scene) {
     syncUndersides();
@@ -5121,7 +5190,7 @@ window.atlas = {
     }
     return false;
   },
-  log, get grid() { return grid; }, throughAt, entryNear, get sealedAs() { return sealedAs; }, set noSeal(v) { noSeal = !!v; }, lastLoss,
+  log, get grid() { return grid; }, get duraEdge() { return duraEdge; }, throughAt, entryNear, get sealedAs() { return sealedAs; }, set noSeal(v) { noSeal = !!v; }, lastLoss,
   /** What a burr of radius r at `at`, pointing along `dir`, would touch as things stand. */
   touching(at, r, dir) { const d = { contacts: new Map(), giving: [], torn: 0 }; touch(d, at, r, dir); return d.contacts; },
   renderNow() { if (bandStale) syncBand(); if (hlDirty) updateHighlightCut(); renderHighlightMask(); renderer.render(scene, camera); },

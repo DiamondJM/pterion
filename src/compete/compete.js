@@ -1002,7 +1002,7 @@ const live = (drag) => ({
   tool: drag.tool, removed: {}, torn: drag.torn, ...(drag.tool === 'burr' ? { size: atlas.state.burrRadius * 2 } : {}),
   contacts: [...drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown, ...(h.mm3 ? { mm3: h.mm3 } : {}) })),
   ...(drag.closed?.length ? { coagulated: drag.closed.map(atlas.closedAs) } : {}),
-  ...(drag.divided ? { divided: [...drag.divided.names] } : {}),
+  ...(drag.divided?.names.size ? { divided: [...drag.divided.names] } : {}),
 });
 
 const known = (h) => (h.heading.startsWith('stray') || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount

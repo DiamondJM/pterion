@@ -74,6 +74,12 @@ export class BrainGrid {
     this.tileDone = new Uint8Array(this.txN * this.tyN * Math.ceil(nz / TILE));
   }
 
+  /** Whether two parts only touch, with a fissure between them. */
+  areApart(p, q) {
+    this.number ||= new Map(this.parts.map((r, i) => [r, i + 1]));
+    return !!this.apart[(this.number.get(p) || 0) * this.n1 + (this.number.get(q) || 0)];
+  }
+
   /** Where a line along x enters and leaves a part, in pairs; empty if that cannot be told. */
   inside(p, ox, y, z) {
     for (const [jy, jz] of NUDGE) {

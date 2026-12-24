@@ -366,6 +366,7 @@ export class CarveVolume {
     this.active = false;
     this.bounds.makeEmpty();
     this.on.value = 0;
+    if (this.onChange) this.onChange(null);
   }
 
   // ---- keeping cuts between visits: only the part of the volume that has been cut is stored
@@ -401,6 +402,7 @@ export class CarveVolume {
   upload(renderer, b) {
     this.goLive();
     this.renderer = renderer;
+    if (this.onChange) this.onChange(b); // set by whatever follows the changes (DuraEdge)
     const p = this.pending;
     if (!p) { this.pending = { ...b }; return; }
     p.x0 = Math.min(p.x0, b.x0); p.y0 = Math.min(p.y0, b.y0); p.z0 = Math.min(p.z0, b.z0);

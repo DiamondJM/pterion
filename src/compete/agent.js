@@ -67,6 +67,7 @@ function brief(e) {
   if (e.reflected) out.dura_reflected_mm2 = e.reflected;
   if (e.torn) out.dura_opened_mm2 = e.torn;
   if (e.divided) out.divided_with_dura = e.divided;
+  if (e.onFlap) out.kept_on_flap = e.onFlap;
   if (e.severed) out.cut_through = e.severed;
   if (e.blocked) out.stopped_by_thick_bone = true;
   out.touched = e.contacts.map((c) => ({ name: c.name, kind: c.kind, depth_mm: c.depth, ...(c.mm3 ? { mm3: c.mm3 } : {}), displayed: c.shown }));

@@ -37,6 +37,9 @@ const CEREBRAL = /^(Anterior|Middle|Posterior) cerebral artery$/;
 // Nor does an artery of the cerebellum feed one of the brain, though they lie close under the tentorium.
 const CEREBELLAR = /cerebellar artery/i;
 const RESTS = 3;      // mm from the middle of a vessel to the dura it rests on, at most
+const PROBE = 0.3;    // mm between the places looked at from one slice of a vessel on the dura to the next, for a cut between them
+const STRETCH = 6;    // mm between two slices, at most, to look between them
+const CRUMB = 4;      // mm: what is left of a vessel on a flap goes with it, if it is no longer than this
 const REACH = 14;     // mm: the widest a tube is taken to be
 const NOTHING = { at: [0, 0, 0], hit: -1, nearest: () => Infinity, anyHit: () => false, crossings: () => [], inBox() {} };
 
@@ -138,22 +141,81 @@ export class Coagulation {
     const tree = this.ready();
     this.resting = tree.nodes.filter((s) => ON_DURA.test(this.parts[s.vessel].name))
       .map((s) => ({ id: s.id, d: s.d, at: nearest(s.c, RESTS) })).filter((s) => s.at).sort((a, b) => a.d - b.d);
+    const at = new Map(this.resting.map((s) => [s.id, s.at]));
+    for (const s of this.resting) {
+      const { parent, vessel } = tree.nodes[s.id];
+      if (parent >= 0 && tree.nodes[parent].vessel === vessel && at.has(parent)) { s.before = parent; s.from = at.get(parent); }
+    }
     return this.resting;
   }
   /**
-   * The dura has been opened: what ran on it there goes too. `nearest(c, reach)` is the point of the
+   * Whether the dura is open under a slice (one of onDura), or between it and the one before it: slices can lie
+   * further apart than the knife's slit is wide.
+   */
+  bared({ at, before, from }, open) {
+    if (open(at)) return true;
+    if (before === undefined || this.tree.gone[before]) return false;
+    const d = at.map((v, k) => v - from[k]), len = Math.hypot(...d);
+    if (len > STRETCH) return false;
+    for (let t = PROBE; t < len; t += PROBE) if (open(from.map((v, k) => v + d[k] * t / len))) return true;
+    return false;
+  }
+  /**
+   * The dura has been cut: what ran on it there is cut through, and goes with all distal to it. `nearest(c, reach)` is the point of the
    * dura nearest c, or null; `open([x, y, z])` whether the dura is open there. Returns null if nothing
    * went, or { marks, ids, parts }.
    */
   cutWith(nearest, open) {
     const { tree } = this.onDura(nearest) && this, marks = [], ids = [];
-    for (const { id, at } of this.resting) {
-      if (tree.gone[id] || !open(at)) continue;
+    for (const rest of this.resting) {
+      const { id } = rest;
+      if (tree.gone[id] || !this.bared(rest, open)) continue;
       const s = tree.nodes[id], v = tree.vessels[s.vessel];
       marks.push([this.parts[s.vessel].id, v.vert[s.points[0] - v.first], 'cut']);
       ids.push(...tree.coagulate(id, true));
     }
     if (!ids.length) return null;
+    this.marks.push(...marks);
+    return { marks, ids, parts: this.trim(ids) };
+  }
+
+  /**
+   * A flap of dura has been folded back: what runs on it goes out of sight with it, whole. Nothing is cut, so
+   * what is distal to the flap stays. As cutWith.
+   */
+  foldWith(nearest, open) {
+    const { tree } = this.onDura(nearest) && this, { nodes, gone } = tree, ids = [], touched = new Set();
+    for (const rest of this.resting) {
+      if (gone[rest.id] || !this.bared(rest, open)) continue;
+      ids.push(rest.id);
+      touched.add(nodes[rest.id].vessel);
+    }
+    if (!ids.length) return null;
+    for (const id of ids) gone[id] = 1;
+    // A bit of a vessel that is left between those, joined to nothing that stays, goes with them.
+    const seen = new Uint8Array(nodes.length);
+    for (const s of nodes) {
+      if (seen[s.id] || gone[s.id] || !touched.has(s.vessel)) continue;
+      const bit = [s.id], lo = [...s.c], hi = [...s.c];
+      let held = false;
+      seen[s.id] = 1;
+      for (let k = 0; k < bit.length; k++) {
+        const a = nodes[bit[k]];
+        for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], a.c[c]); hi[c] = Math.max(hi[c], a.c[c]); }
+        for (const b of a.beside) {
+          if (seen[b] || gone[b]) continue;
+          if (nodes[b].vessel !== s.vessel) { held = true; continue; }
+          seen[b] = 1;
+          bit.push(b);
+        }
+      }
+      if (held || Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) > CRUMB) continue;
+      for (const id of bit) { gone[id] = 1; ids.push(id); }
+    }
+    const marks = ids.map((id) => {
+      const s = nodes[id], v = tree.vessels[s.vessel];
+      return [this.parts[s.vessel].id, v.vert[s.points[0] - v.first], 'fold'];
+    });
     this.marks.push(...marks);
     return { marks, ids, parts: this.trim(ids) };
   }
@@ -196,8 +258,22 @@ export class Coagulation {
   /** Make marks again, in order. Those that mean nothing here are passed over. */
   apply(marks) {
     if (!Array.isArray(marks)) return;
-    const byId = new Map(this.parts.map((p) => [p.id, p]));
-    for (const m of marks.slice(0, 2000)) if (Array.isArray(m) && byId.has(m[0]) && Number.isInteger(m[1])) this.close(byId.get(m[0]), m[1], m);
+    const byId = new Map(this.parts.map((p) => [p.id, p])), folded = [];
+    for (const m of marks.slice(0, 4000)) {
+      if (!Array.isArray(m) || !byId.has(m[0]) || !Number.isInteger(m[1])) continue;
+      if (m[2] === 'fold') this.fold(byId.get(m[0]), m, folded); else this.close(byId.get(m[0]), m[1], m);
+    }
+    if (folded.length) this.trim(folded);
+  }
+  /** Take the one slice at a mark that foldWith made, and add it to `ids`. The meshes are left to the caller (trim). */
+  fold(part, mark, ids) {
+    const tree = this.ready(), k = this.index.get(part);
+    if (!(mark[1] >= 0 && mark[1] < this.whole[k].position.count)) return;
+    const id = tree.sliceAt(k, mark[1]);
+    if (tree.gone[id]) return;
+    tree.gone[id] = 1;
+    this.marks.push(mark);
+    ids.push(id);
   }
 
   /** Bring the meshes of the vessels these slices belong to in line with what is gone. Returns their parts. */

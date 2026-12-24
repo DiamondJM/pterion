@@ -57,7 +57,9 @@
 // 4 (temporal-lobectomy): the knife through a sphenoparietal sinus that the bipolar has closed first costs nothing more. Cortex of the
 //    frontal lobe and of the insula is charged for by itself, sooner and dearer than other brain outside the temporal lobe. The runs
 //    before took next to none of it, so they stay (2026-12-22)
-export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 4 };
+// 5 (temporal-lobectomy): a sphenoparietal sinus on a flap of dura that folds back is not cut. It is only where the blade goes
+//    through it. The runs before were charged for it, by 8 at most, so they stay (2026-12-23)
+export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 5 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -85,6 +87,7 @@ const ACROSS = [
   { id: 'insula', title: 'Insula taken', is: (p) => /insula$/.test(p.name) },
 ];
 const SINCE_4 = { 'temporal-lobectomy': 4 }; // the rules since which that, and a sinus closed before it is cut, count so
+const SINCE_5 = { 'temporal-lobectomy': 5 }; // the rules since which the log tells what the blade cut from what a flap took with it
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
 const TIME_PER_MIN = 5;       // health (an operation may have its own: `drain`), from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
@@ -229,7 +232,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
     // The aspirator is meant for brain and the knife for dura, so neither is charged
     // for those; the vessels they reach count as for the burr.
     const soft = e.tool === 'aspirator' || e.tool === 'knife', knife = e.tool === 'knife';
-    if (knife) for (const n of new Set([...(e.divided || []), ...e.contacts.map((c) => c.name)])) if (/sphenoparietal sinus/i.test(n) && !(closed.has(n) && rules >= (SINCE_4[op.id] || 0))) cut.add(n);
+    if (knife) for (const n of new Set([...(e.divided || []), ...(rules >= (SINCE_5[op.id] || 0) ? [] : e.contacts.map((c) => c.name))])) if (/sphenoparietal sinus/i.test(n) && !(closed.has(n) && rules >= (SINCE_4[op.id] || 0))) cut.add(n);
     const took = Object.values(e.removed || {}).reduce((a, v) => a + v, 0);
     const retracted = !took || op.retract.reduce((a, n) => a + (e.removed[n] || 0), 0) >= took / 2;
     for (const c of e.contacts) {

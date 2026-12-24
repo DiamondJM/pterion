@@ -151,12 +151,16 @@ slit to dura behind, or off an edge to dura more than 10 mm further away (`KNIFE
 vessels under the dura; the tool log records only the sinuses and meningeal vessels it crosses.
 Crossing a great venous sinus with it is a critical event (see Compete), and a note says so.
 
-The meningeal vessels run on the outside of the dura and go with it. As soon as the dura under one is
-open, whether by the knife or the burr, the part that spans the opening goes, with everything distal to
-it as with the bipolar (`duraTakes`). The log lists them as `divided`; in a Compete run they cost
-nothing beyond the dura itself. The sphenoparietal sinus on the convexity goes in the same way, the
-other sinuses do not. Hiding the dura is not opening it, and leaves them where they are. Until the dura is open the burr
+The meningeal vessels and the sphenoparietal sinus run on the outside of the dura (`duraTakes`). Where the knife's
+blade or the burr goes through the dura under one, it is cut there, and goes with everything distal to it as with the
+bipolar; the log lists it as `divided`. What lies on a flap is not cut: it folds back with the flap, whole and out of
+sight, and what lies beyond the flap stays (`foldWith` in `src/bipolar.js`); the log lists it as `onFlap`. In a
+Compete run a meningeal vessel costs nothing beyond the dura itself, and the sinus only where the blade cuts it. The
+other sinuses do not go. Hiding the dura is not opening it, and leaves them where they are. Until the dura is open the burr
 goes over the arteries among them without cutting them; a Compete run takes a point for each branch it gets that deep into.
+
+The dura in the atlas is two faces about 2 mm apart with nothing between them. Where it is cut, the edge is filled in
+(`src/duraedge.js`), so that it looks like the one sheet it is.
 
 Once the dura is open, brain can be taken away. The aspirator melts it slowly, at about 0.3 mm a
 touch and no more than one touch every 70 ms (`CUSA_BITE` and `CUSA_EVERY`), with a tip of 1 to
@@ -176,7 +180,10 @@ through it from the surface, but is stopped by it from within, on the side that 
 shows red (`fromWithin`), so that a gyrus can be emptied and its pia left standing, with the vessels
 and the next gyrus behind it. Held on one spot of the red side for half a second (`PIA_MS` in
 `src/main.js`; a vessel takes a second, `LEAN_MS`), the tip goes through, making an opening of its
-own width. Where pia has been opened is kept in a fourth voxel volume, and is undone, saved and put
+own width. The check starts from the surface the tip is on, so the last sliver of a gyrus does not let it past the pia behind
+(`piaBars`), and it goes by the grid as well as by the sheet of pia, which has fine cracks along the edges of its pieces (`seamAlong`).
+A nerve lies outside the pia: one behind whole pia, or behind brain, is not reached (`hidden`). Once a held tip has opened
+pia, it goes straight on into what lies behind, brainstem and nerves included. Where pia has been opened is kept in a fourth voxel volume, and is undone, saved and put
 back with the rest. The burr goes straight through it, and brain that comes away in a piece of 1 cm³ or more takes
 its pia with it. Smaller crumbs come off the pia they lie on, which stays (`bornePia` in `src/pia.js`). After every stroke that takes brain,
 any crumb still hanging in the cavity goes as well (`scraps` in `src/braingrid.js`). Going into one gyrus
@@ -347,7 +354,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   12 for a trunk or the Sylvian veins, but for their side branches over the frontal and temporal lobes (FJ5195, FJ5196), which are small ones. A vein of Labbé counts as a trunk from 6 cm behind the temporal
   pole on, and as a small vessel nearer the pole. A vein of Trolard costs 10 within 2 cm of the superior sagittal
   sinus and counts as a small vessel further out. The front third of the superior sagittal sinus costs 8,
-  and the sphenoparietal sinus 5 near the midline. The dural knife through a sphenoparietal sinus costs 8, or nothing more once the bipolar has closed it. The meningeal vessels, the sphenoparietal
+  and the sphenoparietal sinus 5 near the midline. The blade of the dural knife through a sphenoparietal sinus costs 8, or nothing more once the bipolar has closed it; a sinus that folds back on a flap is not cut and costs nothing. The meningeal vessels, the sphenoparietal
   sinus on the convexity, and the inferior sagittal, occipital, marginal and petrosal sinuses cost nothing.
 - Small vessels and nerves that an operation does not display are not charged for.
 - A critical event ends the run. The score is zero, and that goes on the leaderboard. These are critical:
@@ -442,6 +449,8 @@ Only the owner can read either, signed in, on My Account (`src/compete/owner.js`
     tools/build_plexus.py  ends the choroid plexus of the temporal horns 5 cm behind the temporal pole
     tools/build_choroidal.py  leads the anterior choroidal artery and the inferior choroid vein through the
                          choroidal fissure, after open 7-tesla angiograms
+    tools/build_seams.py  lays the pia that was missing where parts of the brain touch across a fissure: the lobes against
+                         the brainstem and cerebellum, and white matter that lies bare in the Sylvian fissure
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
@@ -469,9 +478,10 @@ some minutes. Run it in this order:
     python3 tools/build_surface.py data
     python3 tools/build_plexus.py data
     python3 tools/build_choroidal.py data
+    python3 tools/build_seams.py data
     python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py` and `build_choroidal.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py`, `build_choroidal.py` and `build_seams.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
 worked out again at the end, from the finished brain.
 
