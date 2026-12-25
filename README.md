@@ -363,7 +363,9 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   sinus and counts as a small vessel further out. The front third of the superior sagittal sinus costs 8,
   and the sphenoparietal sinus 5 near the midline (in the temporal lobectomy 1 on the lateral convexity, and 8 from the temporal pole inward, which is within 38 mm of the midline). The blade of the dural knife through a sphenoparietal sinus costs 8, or nothing more once the bipolar has closed it; a sinus that folds back on a flap is not cut and costs nothing. The meningeal vessels, the sphenoparietal
   sinus on the convexity, and the inferior sagittal, occipital, marginal and petrosal sinuses cost nothing.
-- Small vessels and nerves that an operation does not display are not charged for.
+- Small vessels and nerves that an operation does not display are not charged for. In the orbitozygomatic those deep in the orbit
+  are, whether the tip of the tool touches them or it cuts them through on its way to the bone; the small branches that cross the
+  rim and the zygoma are free (`structures` in `tools/build_compete.py`).
 - A critical event ends the run. The score is zero, and that goes on the leaderboard. These are critical:
   a tool 1 mm into an internal carotid, a vertebral or the basilar artery, or the bipolar on one; the
   bipolar on the superior sagittal sinus behind its front third, or on the confluence or a transverse,

@@ -405,7 +405,7 @@ def structures(H, op):
                 # and what the viewer opens with: `startsOn` in src/main.js).
                 if p.get('zone') == 'outside' or (p.get('zone') == 'orbit' and op != 'orbitozygomatic'):
                     c = 'free'
-                if op == 'orbitozygomatic' and any(k in low for k in ('zygomatic', 'lacrimal', 'palpebral', 'infra-orbital', 'supra-orbital', 'supratrochlear')):
+                if op == 'orbitozygomatic' and any(k in low for k in ('zygomatic', 'lacrimal', 'palpebral', 'infra-orbital', 'supra-orbital', 'supratrochlear', 'dorsal nasal')):
                     c = 'free'
             out[name] = c
     if op == 'temporal-lobectomy':

@@ -69,7 +69,10 @@
 //    it was between 50 and 75%. In the orbitozygomatic, flap, orbital bar and zygoma in one piece earn 6 (`whole`), taken from the parts
 //    that had 4 points and now have 3. The runs before were scored again for this, their safety as it was, and keep their rules
 //    number, which says what their harm goes by (2026-12-24)
-export const RULES = { 'pterional': 13, 'orbitozygomatic': 13, 'far-lateral': 10, 'temporal-lobectomy': 8 };
+// 14 (orbitozygomatic): a vessel or nerve of the orbit that the burr or the craniotome cuts through on its way to the bone costs what
+//    ORBIT_CUT mm into it do. Before, only what the tip touched was charged. The dorsal nasal artery, which leaves the orbit at the rim,
+//    is free like the other small branches there. Runs from before the log had what was cut cannot be told; earlier runs stay (2026-12-24)
+export const RULES = { 'pterional': 13, 'orbitozygomatic': 14, 'far-lateral': 10, 'temporal-lobectomy': 8 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -100,6 +103,8 @@ const SINCE_4 = { 'temporal-lobectomy': 4 }; // the rules since which that, and 
 const SINCE_5 = { 'temporal-lobectomy': 5 }; // the rules since which the log tells what the blade cut from what a flap took with it
 const SINCE_7 = { 'temporal-lobectomy': 7 }; // the rules since which closing the sphenoparietal sinus costs what SINUS_BY_POLE says
 const SINCE_8 = { 'temporal-lobectomy': 8 }; // the rules since which the knife through an artery of the dura costs what the burr does
+const SINCE_14 = { 'orbitozygomatic': 14 }; // the rules since which cutting through a structure of the orbit costs, touched or not
+const ORBIT_CUT = 1;          // mm: how deep in it a tool that has cut it through counts as, at least
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
 const TIME_PER_MIN = 5;       // health (an operation may have its own: `drain`), from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
@@ -321,6 +326,13 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       if (e.tool === 'aspirator') h.cusa = true;
       h.deep = Math.max(h.deep, c.depth); h.sum += c.depth; h.hits++;
       if (c.depth > GRAZE) h.past++;
+      seen.set(key, h);
+    }
+    if (rules >= (SINCE_14[op.id] || Infinity)) for (const name of e.severed || []) {
+      if (!(op.structures[name] || '').startsWith('orbital')) continue;
+      const key = `${burr}|${name}`, h = seen.get(key) || { name, how: 'orbital', burr, deep: 0, sum: 0, hits: 0, past: 0, cusa: false };
+      if (!e.contacts.some((c) => c.name === name)) h.hits++; // a touch in the same stroke has been counted
+      h.deep = Math.max(h.deep, ORBIT_CUT);
       seen.set(key, h);
     }
   }
