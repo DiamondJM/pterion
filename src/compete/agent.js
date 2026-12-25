@@ -69,6 +69,7 @@ function brief(e) {
   if (e.divided) out.divided_with_dura = e.divided;
   if (e.onFlap) out.kept_on_flap = e.onFlap;
   if (e.severed) out.cut_through = e.severed;
+  if (e.periorbita) out.periorbita_opened = true;
   if (e.blocked) out.stopped_by_thick_bone = true;
   out.touched = e.contacts.map((c) => ({ name: c.name, kind: c.kind, depth_mm: c.depth, ...(c.mm3 ? { mm3: c.mm3 } : {}), displayed: c.shown }));
   if (e.coagulated) out.coagulated = e.coagulated.map((c) => ({ name: c.name, kind: c.kind, width_mm: c.width, displayed: c.shown }));

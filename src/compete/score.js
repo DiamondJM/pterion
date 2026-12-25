@@ -71,7 +71,8 @@
 //    number, which says what their harm goes by (2026-12-24)
 // 14 (orbitozygomatic): a vessel or nerve of the orbit that the burr or the craniotome cuts through on its way to the bone costs what
 //    ORBIT_CUT mm into it do. Before, only what the tip touched was charged. The dorsal nasal artery, which leaves the orbit at the rim,
-//    is free like the other small branches there. Runs from before the log had what was cut cannot be told; earlier runs stay (2026-12-24)
+//    is free like the other small branches there. The periorbita keeps both tools off all of them until the burr has gone through it
+//    (orbitCovers in src/main.js), which is in what the log lists and not in the scoring. Runs from before the log had what was cut cannot be told; earlier runs stay (2026-12-24)
 export const RULES = { 'pterional': 13, 'orbitozygomatic': 14, 'far-lateral': 10, 'temporal-lobectomy': 8 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };

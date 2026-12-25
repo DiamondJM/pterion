@@ -118,7 +118,12 @@ zoomed in or with a small burr (`reachable` in `src/main.js`).
 The contents of each orbit stop the tools in the same way, so a burr or craniotome that has come
 through the lateral wall does not go on into the medial wall. They are not drawn, and like the
 rest they count only while dura or brain is displayed. The shape is worked out from the skull itself (`tools/build_orbits.py`): the hollow of
-the orbit, 1 mm off the bone, and a 24 mm globe placed from the front end of the optic nerve.
+the orbit, 1 mm off the bone, and a 24 mm globe placed from the front end of the optic nerve. BodyParts3D has no periorbita, so
+the surface of that shape stands in for it, and it is treated as the dura is. While it is whole, what lies under it cannot be touched or cut. It
+stands up to a burr that comes through the bone as far as the dura does; a burr that goes further in, or is held for half a
+second where the bone over it is gone, opens it, and there the tools go through and what is behind is at risk. The craniotome does not
+open it (`orbitCovers`, `orbitStrained` and `orbitPressed` in `src/main.js`). In this data some of the orbit's nerves run between the shape and the bone; within
+5 mm of it they count as under it.
 
 After every stroke of either tool, with Advanced craniotome on or off, bone that is no longer
 joined to the skull is removed, down to slivers of surface left at the edge of a cut.
@@ -364,7 +369,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   and the sphenoparietal sinus 5 near the midline (in the temporal lobectomy 1 on the lateral convexity, and 8 from the temporal pole inward, which is within 38 mm of the midline). The blade of the dural knife through a sphenoparietal sinus costs 8, or nothing more once the bipolar has closed it; a sinus that folds back on a flap is not cut and costs nothing. The meningeal vessels, the sphenoparietal
   sinus on the convexity, and the inferior sagittal, occipital, marginal and petrosal sinuses cost nothing.
 - Small vessels and nerves that an operation does not display are not charged for. In the orbitozygomatic those deep in the orbit
-  are, whether the tip of the tool touches them or it cuts them through on its way to the bone; the small branches that cross the
+  are, whether the tip of the tool touches them or it cuts them through on its way to the bone, once the periorbita over them is open; the small branches that cross the
   rim and the zygoma are free (`structures` in `tools/build_compete.py`).
 - A critical event ends the run. The score is zero, and that goes on the leaderboard. These are critical:
   a tool 1 mm into an internal carotid, a vertebral or the basilar artery, or the bipolar on one; the

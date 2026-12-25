@@ -15,6 +15,7 @@
 //               coagulated [{ name, id, kind, group, at, width, along, shown, sinus }] (vessels the bipolar closed: where, how wide
 //               in mm, how far along the vessel, 0 to 1, and for a vein of Trolard how far
 //               from the superior sagittal sinus, mm)
+//               periorbita (true: the burr opened the periorbita, which is not drawn),
 //   refused     tool, reason: a stroke the tool would not start
 //   undo        what: 'bone' or 'structures'
 //   restore     what: 'bone' or 'all'

@@ -1085,7 +1085,7 @@ function removeParts(list) {
 // Bone cuts are kept in the browser (IndexedDB) so they are still there after a reload. Only
 // the cuts are kept: not the undo history, the view, or which structures are shown.
 // (the database keeps the app's first name, so cuts saved before the rename are still found)
-const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts', TORN_KEY = 'dura', RESECT_KEY = 'brain', PIAL_KEY = 'pia', KNIFE_KEY = 'knife', COAG_KEY = 'vessels';
+const CUTS_DB = 'head-atlas', CUTS_STORE = 'state', CUTS_KEY = 'cuts', TORN_KEY = 'dura', RESECT_KEY = 'brain', PIAL_KEY = 'pia', KNIFE_KEY = 'knife', COAG_KEY = 'vessels', ORBIT_KEY = 'periorbita';
 function cutsStore(mode) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(CUTS_DB, 1);
@@ -1107,7 +1107,8 @@ function saveCuts() {
     if (state.compete) return; // a run began in the meantime and cleared them
     try {
       const snaps = [[CUTS_KEY, carve.snapshot()], [TORN_KEY, torn.snapshot()], [RESECT_KEY, resect.snapshot()], [PIAL_KEY, pial.snapshot()],
-        [KNIFE_KEY, knifeLines.length ? knifeLines.map(({ pts, n }) => ({ pts, n })) : null], [COAG_KEY, coag.active ? coag.marks : null]];
+        [KNIFE_KEY, knifeLines.length ? knifeLines.map(({ pts, n }) => ({ pts, n })) : null], [COAG_KEY, coag.active ? coag.marks : null],
+        [ORBIT_KEY, orbitHoles.length ? orbitHoles.map(({ at: { x, y, z }, r }) => ({ x, y, z, r })) : null]];
       const store = await cutsStore('readwrite');
       for (const [key, snap] of snaps) if (snap) store.put(snap, key); else store.delete(key);
     } catch (err) { console.warn('Cuts could not be saved', err); }
@@ -1121,7 +1122,7 @@ async function loadCuts() {
       get.onsuccess = () => resolve(get.result);
       get.onerror = () => reject(get.error);
     });
-    const [cuts, holes, taken, opened, knife, closed] = await Promise.all([CUTS_KEY, TORN_KEY, RESECT_KEY, PIAL_KEY, KNIFE_KEY, COAG_KEY].map(read));
+    const [cuts, holes, taken, opened, knife, closed, orbit] = await Promise.all([CUTS_KEY, TORN_KEY, RESECT_KEY, PIAL_KEY, KNIFE_KEY, COAG_KEY, ORBIT_KEY].map(read));
     if (cuts) carve.restore(renderer, cuts);
     if (holes) torn.restore(renderer, holes);
     if (taken) resect.restore(renderer, taken);
@@ -1132,6 +1133,7 @@ async function loadCuts() {
     // anything a flap saved by an earlier version of knifeReflect left behind.
     if (knifeLines.length) knifeReflect();
     if (closed) coag.apply(closed);
+    if (Array.isArray(orbit)) orbitHoles = orbit.map(({ x, y, z, r }) => ({ at: new THREE.Vector3(x, y, z), r, due: 0 }));
     duraTakes();
   } catch (err) { console.warn('Saved cuts could not be read', err); }
 }
@@ -1150,6 +1152,7 @@ function undoRemove() {
     if (last.pial) pial.undo(renderer, last.pial);
     if (last.closed) coag.reopen(last.closed.marks, last.closed.ids);
     if (last.knife) knifeLines = knifeLines.filter((l) => !last.knife.includes(l));
+    if (last.orbit) orbitHoles = orbitHoles.filter((h) => !last.orbit.includes(h));
     if (last.event) last.event.undone = true;
     log.add('undo', { what: 'bone' });
     syncCarve();
@@ -1165,7 +1168,7 @@ function restoreAll() {
   for (const p of parts) p.on = startsOn(p);
   state.undo.length = 0;
   $('#btn-undo').disabled = true;
-  if (carve) { carve.clear(renderer); torn.clear(renderer); resect.clear(renderer); pial.clear(renderer); coag.clear(); knifeLines = []; syncCarve(); saveCuts(); bonePutBack('all'); }
+  if (carve) { carve.clear(renderer); torn.clear(renderer); resect.clear(renderer); pial.clear(renderer); coag.clear(); knifeLines = []; orbitHoles = []; syncCarve(); saveCuts(); bonePutBack('all'); }
   refreshVisibility();
   syncIsolateUI();
 }
@@ -1179,6 +1182,7 @@ function restoreBone() {
   pial.clear(renderer);
   coag.clear();
   knifeLines = [];
+  orbitHoles = [];
   state.undo = state.undo.filter(Array.isArray);
   $('#btn-undo').disabled = !state.undo.length;
   refreshVisibility();
@@ -2356,7 +2360,12 @@ function firstSurface(run) {
 // same: a tool that has come through the lateral wall of the orbit meets them, and does not go
 // on to the medial wall. The shapes come from tools/build_orbits.py. Like the dura and brain
 // they are there only while dura or brain is displayed, so a bare skull can be drilled anywhere.
+// Their surface is the periorbita. It stands up to a tool that comes through the bone, as the dura
+// does, and what lies under it cannot be harmed while it is whole. A burr that goes on into it opens
+// it; there the tools go through, and what is behind the hole is at risk (see orbitStrained).
 let orbits = [];
+let orbitHoles = []; // where the periorbita has been opened: { at, r, due }, open from `due` on (ms)
+const orbitOpenAt = (x, y, z) => orbitHoles.some((h) => h.due <= performance.now() && (x - h.at.x) ** 2 + (y - h.at.y) ** 2 + (z - h.at.z) ** 2 < h.r * h.r);
 async function loadOrbits() {
   try {
     const meta = await (await fetch('data/orbits.json', { cache: 'no-cache' })).json();
@@ -2365,7 +2374,7 @@ async function loadOrbits() {
       geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.position), 3));
       geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(o.index), 1));
       geometry.computeBoundingSphere();
-      return { name: o.name, mesh: { geometry }, bvh: null };
+      return { name: o.name, kind: 'orbit', mesh: { geometry }, bvh: null };
     });
   } catch (err) { console.warn('The orbital contents could not be read; the tools will not stop at them', err); }
 }
@@ -2383,7 +2392,8 @@ function crosses(list, tMax) {
   for (const p of list) {
     const accept = p.kind === 'dura' && torn.active ? closed
       : (p.kind === 'brain' || p.kind === 'ventricle') && p.matKey !== 'plexus' && resect.active ? kept
-        : state.section.on ? there : null;
+        : p.kind === 'orbit' && orbitHoles.length ? (t) => { const q = vBar.copy(d).multiplyScalar(t).add(o); return !orbitOpenAt(q.x, q.y, q.z) && there(t); }
+          : state.section.on ? there : null;
     const g = p.mesh.geometry, sph = g.boundingSphere;
     const along = vBar.copy(sph.center).sub(o).dot(d);
     if (along - sph.radius > tMax || along + sph.radius < 0) continue;
@@ -2765,12 +2775,13 @@ function liftLoose() {
  */
 function finishStroke(drag) {
   duraGives(drag, true);
+  for (const h of drag.orbit || []) h.due = 0;
   const freed = liftLoose();
   drag.brainFreed = drag.tookBrain ? liftLooseBrain(drag) : 0;
   if (tidyOpened(drag)) syncResect();
   const op = carve.end(), holes = torn.end(), taken = resect.end(), film = pial.end();
   drag.brainOp = taken;
-  pushCarveUndo(op, logStroke(drag, op, freed), holes, taken, null, drag.divided, film);
+  pushCarveUndo(op, logStroke(drag, op, freed), holes, taken, null, drag.divided, film, drag.orbit);
   syncCarve();
   const marks = [...(drag.severed?.marks || []), ...(drag.carried || [])];
   if (hooks.stroke) hooks.stroke(op, holes, taken, marks.length ? marks : undefined, film);
@@ -2814,6 +2825,7 @@ function beginCompete(show = [], soft = false) {
   pial.clear(renderer);
   coag.clear();
   knifeLines = [];
+  orbitHoles = [];
   syncCarve();
   refreshVisibility();
   log.clear();
@@ -2919,9 +2931,9 @@ function openPreview(first, w, h) {
   };
 }
 
-function pushCarveUndo(op, event = null, holes = null, taken = null, knife = null, closed = null, film = null) {
-  if ((!op && !holes && !taken && !film && !knife && !closed) || state.compete) return; // bone taken in a run stays taken
-  state.undo.push({ carve: op, torn: holes, resect: taken, pial: film, knife, closed, event });
+function pushCarveUndo(op, event = null, holes = null, taken = null, knife = null, closed = null, film = null, orbit = null) {
+  if ((!op && !holes && !taken && !film && !knife && !closed && !orbit) || state.compete) return; // bone taken in a run stays taken
+  state.undo.push({ carve: op, torn: holes, resect: taken, pial: film, knife, closed, orbit, event });
   $('#btn-undo').disabled = false;
   saveCuts();
 }
@@ -3073,6 +3085,83 @@ function vesselsWent(some) {
   requestRender();
 }
 
+// ---- the periorbita: the surface of the shapes in `orbits`, which are not drawn
+
+// Some of the orbit's nerves and vessels run between it and the bone in this data, the frontal nerve above all. This near it (mm) they
+// count as under it; less for the nerves that come from inside the skull, which are not to be covered there.
+const orbitOver = (p) => (p.zone === 'orbit' ? 5 : 3);
+/** What the periorbita covers, where it lies in the orbit. */
+const inOrbit = (p) => (p.zone === 'orbit' || /(optic|oculomotor|trochlear|abducens) nerve$/i.test(p.name)) && !unshielded(p);
+const vOrb = new THREE.Vector3();
+/** True if periorbita that is whole lies between two points. */
+function orbitBetween(a, x, y, z) {
+  const d = vOrb.set(x, y, z).sub(a), len = d.length();
+  if (len < 0.05) return false;
+  const dx = d.x / len, dy = d.y / len, dz = d.z / len;
+  const whole = orbitHoles.length ? (t) => !orbitOpenAt(a.x + dx * t, a.y + dy * t, a.z + dz * t) : null;
+  return orbits.some((o) => bvhOf(o).anyHit(a.x, a.y, a.z, dx, dy, dz, len, whole));
+}
+const inShape = (o, x, y, z) => bvhOf(o).crossings(x, y, z, 0.0131, 0.9998, 0.0149).length % 2 === 1;
+/**
+ * Whether the periorbita keeps a tool at `c` from a point of something it covers. The tool comes from the
+ * viewer, so one that has only pushed the periorbita in has not got through it. `over`: see orbitOver.
+ */
+function orbitCovers(over, c, x, y, z) {
+  if (!barrierShown) return false;
+  for (const o of orbits) {
+    const s = o.mesh.geometry.boundingSphere;
+    if (s.center.distanceToSquared(vOrb.set(x, y, z)) > (s.radius + over) ** 2) continue;
+    if (inShape(o, x, y, z)) return orbitBetween(camera.position, c.x, c.y, c.z) || orbitBetween(c, x, y, z);
+    if (bvhOf(o).nearest(x, y, z, over) < over) return !orbitOpenAt(...o.bvh.at);
+  }
+  return false;
+}
+/** A burr's ball is at c: if it has gone further into the periorbita than dura would stand, that gives way there, as the dura does. */
+function orbitStrained(drag, c, r) {
+  if (!barrierShown) return;
+  for (const o of orbits) {
+    const s = o.mesh.geometry.boundingSphere;
+    if (s.center.distanceToSquared(c) > (s.radius + r) ** 2) continue;
+    const off = bvhOf(o).nearest(c.x, c.y, c.z, r);
+    if (off >= r) continue;
+    const at = new THREE.Vector3(...o.bvh.at), deep = inShape(o, c.x, c.y, c.z) ? r + off : r - off;
+    if (deep <= duraStands(r)) continue;
+    const wide = Math.max(0.9, Math.sqrt(r * r - off * off));
+    if (orbitHoles.some((h) => h.at.distanceTo(at) + wide <= h.r + 0.3)) continue;
+    const hole = { at, r: wide, due: performance.now() + DURA_HOLD };
+    orbitHoles.push(hole);
+    (drag.orbit ||= []).push(hole);
+  }
+}
+
+const ORBIT_MS = 500;  // held on periorbita that has been laid bare, until the burr goes through it
+const ORBIT_BARE = 8;  // mm: how close in front of it the bone was that has been drilled away. Towards the apex the shape lies up to 5 mm off the bone
+/**
+ * The burr is held where there is no bone straight ahead for it to cut. If that is on periorbita the bone has been taken off, and
+ * it stays there, it goes through, into what lies beneath. The open front of the orbit is not such a place.
+ */
+function orbitPressed(drag, clientX, clientY, r) {
+  const was = drag.bared;
+  drag.bared = null;
+  const run = barrierShown ? boneRunAt(clientX, clientY) : null;
+  if (!run) return;
+  const { origin: o, direction: d } = raycaster.ray;
+  let t = Infinity;
+  for (const p of orbits) for (const k of bvhOf(p).crossings(o.x, o.y, o.z, d.x, d.y, d.z)) if (k < t && !orbitOpenAt(o.x + d.x * k, o.y + d.y * k, o.z + d.z * k)) t = k;
+  if (t > run.tIn || !run.hits.some((h) => h.distance < t && h.distance > t - ORBIT_BARE) || crosses(barriers, t)) return;
+  const at = new THREE.Vector3().copy(d).multiplyScalar(t).add(o), now = performance.now();
+  drag.bared = was && was.at.distanceTo(at) < Math.max(1, r / 2) ? was : { at, since: now };
+  if (now - drag.bared.since < ORBIT_MS) return;
+  drag.bared = null;
+  const hole = { at, r, due: now };
+  orbitHoles.push(hole);
+  (drag.orbit ||= []).push(hole);
+  const c = at.clone().addScaledVector(d, r / 2), way = d.clone();
+  touch(drag, c, r, way);
+  comeThrough(drag, c, r);
+  requestRender();
+}
+
 /**
  * Note against the stroke every soft structure within r of c, displayed or not, that the dura
  * does not cover. The craniotome's footplate runs between bone and dura, so for it the dura
@@ -3089,11 +3178,13 @@ function touch(drag, c, r, dir, footplate = false) {
   const bare = (x, y, z) => !lidOn(dura, x, y, z) && inView(x, y, z);
   const whole = (x, y, z) => !(torn.active && torn.sample(x, y, z) > 0.5) && !giving(drag, x, y, z);
   const through = [];
+  if (drag.tool === 'burr') orbitStrained(drag, c, r);
   for (const p of softParts) {
     const isDura = p.kind === 'dura';
     if (drag.tool === 'aspirator' && (isStem(p) || p.vessel)) continue; // near is not in: see takeBrain and leanOn
     if (isDura && (footplate || drag.tool === 'aspirator' || !dura.includes(p))) continue; // the aspirator does not open dura
-    const shielded = !isDura && !unshielded(p), reached = inside(p) ? bare : inView;
+    const shielded = !isDura && !unshielded(p), seen = inside(p) ? bare : inView;
+    const reached = inOrbit(p) ? (x, y, z) => !orbitCovers(orbitOver(p), c, x, y, z) && seen(x, y, z) : seen;
     if (shielded && under) continue;
     const g = p.mesh.geometry, s = g.boundingSphere, reach = s.radius + r;
     if (s.center.distanceToSquared(c) > reach * reach) continue;
@@ -3151,20 +3242,23 @@ function severAt(drag, part, vertex) {
 }
 
 // The vessels and nerves outside the skull, if they are displayed at all, are in the way of the burr and the
-// craniotome. They go where the tool comes through them, with what is distal to that.
+// craniotome. They go where the tool comes through them, with what is distal to that. Those in the orbit
+// are out of the way while the periorbita over them is whole.
 let outerSlices = null; // slices of them, those nearest their origin first
 function overlying() {
   if (!coag.parts.some((p) => p.shown && isOuter(p))) return [];
   outerSlices ||= coag.outer(isOuter);
   return outerSlices.filter((s) => s.part.shown && !coag.goneAt(s));
 }
+const sheathed = (s) => inOrbit(s.part) && orbitCovers(orbitOver(s.part), vSlice.fromArray(s.c), ...s.c);
+const vSlice = new THREE.Vector3();
 /** Cut those that a tool of radius r at `to` has come through on its way from the viewer. */
 function comeThrough(drag, to, r) {
   const from = camera.position, way = vOver.copy(to).sub(from), len = way.length();
   way.multiplyScalar(1 / len);
   for (const s of overlying()) {
     const x = s.c[0] - from.x, y = s.c[1] - from.y, z = s.c[2] - from.z, t = x * way.x + y * way.y + z * way.z;
-    if (t > 0 && t < len + r && x * x + y * y + z * z - t * t < (r + 0.4) ** 2 && !coag.goneAt(s)) severAt(drag, s.part, s.vertex);
+    if (t > 0 && t < len + r && x * x + y * y + z * z - t * t < (r + 0.4) ** 2 && !coag.goneAt(s) && !sheathed(s)) severAt(drag, s.part, s.vertex);
   }
 }
 const vOver = new THREE.Vector3();
@@ -3178,7 +3272,7 @@ function overLoop(pts) {
       const [ax, ay] = pts[i], [bx, by] = pts[j];
       if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) within = !within;
     }
-    const run = within && toolRunAt(x, y);
+    const run = within && !sheathed(s) && toolRunAt(x, y);
     if (run && vOver.fromArray(s.c).sub(raycaster.ray.origin).dot(raycaster.ray.direction) < run.tOut) out.push(s);
   }
   return out;
@@ -3194,7 +3288,7 @@ function logStroke(drag, op, freed = 0) {
   const removed = op ? grid.removed(op) : {};
   const brain = drag.brainOp ? brainGrid.removed(drag.brainOp) : {};
   // A stroke that took nothing and touched nothing is not worth a line.
-  if (!freed && !drag.blocked && !drag.contacts.size && !drag.closed?.length && !Object.keys(removed).length && !Object.keys(brain).length) return null;
+  if (!freed && !drag.blocked && !drag.orbit && !drag.contacts.size && !drag.closed?.length && !Object.keys(removed).length && !Object.keys(brain).length) return null;
   const contacts = [...drag.contacts]
     .map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: Math.round(h.depth * 10) / 10, samples: h.samples, shown: h.shown, ...(h.mm3 ? { mm3: Math.round(h.mm3 * 10) / 10 } : {}) }))
     .sort((a, b) => b.depth - a.depth);
@@ -3210,6 +3304,7 @@ function logStroke(drag, op, freed = 0) {
   if (drag.divided?.names.size) e.divided = [...drag.divided.names]; // gone with the dura they ran on
   if (drag.severed) e.severed = [...drag.severed.names];
   if (drag.torn) e.torn = Math.round(drag.torn * 10) / 10; // mm2 of dura opened
+  if (drag.orbit) e.periorbita = true;
   if (freed) e.freed = freed;
   if (drag.blocked) e.blocked = true; // the craniotome met bone too thick for it
   return log.add('stroke', e);
@@ -3285,7 +3380,7 @@ function burrTarget(clientX, clientY, drag) {
   if (t < 0) return null;
   // Held still on a spot that did not get deeper last time: lean in a little more each tick.
   const push = started && drag.push && !brain ? drag.push : 0;
-  return { t, brain, c: new THREE.Vector3().copy(d).multiplyScalar(t - sink + push).add(o) };
+  return { t, brain, rim, c: new THREE.Vector3().copy(d).multiplyScalar(t - sink + push).add(o) };
 }
 
 /** Whether bone nearer than tMax lies within px of a point of the screen. */
@@ -3303,7 +3398,8 @@ function burrAt(clientX, clientY) {
   duraGives(drag);
   let hit = burrTarget(clientX, clientY, drag);
   showBurrRing(hit && { tIn: hit.t });
-  if (!hit) { drag.last = null; drag.push = 0; return; }
+  if (!hit) { drag.last = null; drag.push = 0; orbitPressed(drag, clientX, clientY, r); return; }
+  if (hit.rim) orbitPressed(drag, clientX, clientY, r); else drag.bared = null;
   // Making no headway (same spot, same depth as the last tick): push further in next time.
   const stalled = drag.depth !== null && Math.abs(hit.t - drag.depth) < 0.05
     && Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) < 1.5;
@@ -5195,7 +5291,7 @@ window.atlas = {
     burrRing.setAttribute('r', Math.max(4, r / mmPerPixel(camera.position.distanceTo(at))));
     burrRing.setAttribute('visibility', 'visible');
   },
-  burrTarget, boneRunAt, softBarrier, toolRunAt,
+  burrTarget, boneRunAt, softBarrier, toolRunAt, get orbits() { return orbits; }, get orbitHoles() { return orbitHoles; },
   get flying() { return !!anim; },
   /** Teaching arrows: their world tips and tails, and the pen. */
   arrows: { get list() { return arrows.map(({ tip, tail }) => ({ tip, tail })); }, set: setArrowMode, clear: clearArrows, get on() { return arrowMode; } },
