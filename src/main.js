@@ -79,7 +79,7 @@ const VESSEL_LAYER = 1;
 camera.layers.enable(VESSEL_LAYER);
 scene.add(camera);
 
-const lighting = createLighting(renderer, scene, LOW_POWER);
+const lighting = createLighting(renderer, scene, camera, LOW_POWER);
 const keyLight = lighting.key;
 
 // The browser can take the graphics context away: on a phone when graphics memory runs short, or
@@ -124,7 +124,7 @@ canvas.addEventListener('webglcontextrestored', () => {
   }
   lighting.rebuildEnvironment();
   fitView();
-  if (loaded) warmSectionShaders();
+  if (loaded) warmShaders();
   invalidateShadows();
   hlDirty = true;
   requestRender();
@@ -843,14 +843,23 @@ async function load() {
   planeFromSliders();
   syncCarve();
   loaded = true;
-  $('#loading-text').textContent = 'Preparing cross-sections';
-  warmSectionShaders();
+  $('#loading-text').textContent = 'Preparing materials';
+  warmShaders();
   $('#loading').remove();
 }
 
-/** Prepare the first section while loading, using the actual display shader variants. */
-function warmSectionShaders() {
+/** Prepare sections and cut surfaces while loading, using the actual display variants. */
+function warmShaders() {
   const on = state.section.on, visibility = canvas.style.visibility;
+  // These surfaces otherwise first appear after opening dura or removing brain.
+  // Submit their real materials without changing any cuts or allocating volumes.
+  const skin = parts.find(p => p.under)?.mesh.geometry || brainWall.geometry;
+  const cutSurfaces = [underside, duraEdgeMat, brainWall.material].map(material => {
+    const mesh = new THREE.Mesh(material === underside ? skin : brainWall.geometry, material);
+    mesh.receiveShadow = material !== brainWall.material;
+    mesh.frustumCulled = false;
+    return mesh;
+  });
   canvas.style.visibility = 'hidden';
   try {
     state.section.on = true;
@@ -858,9 +867,11 @@ function warmSectionShaders() {
     // Prepare the cut-outline geometry too, without changing the user's selection.
     setHighlight(highlight.selected, parts.find(p => p.capKey === 'bone' && p.mesh.visible && boxSideOfClip(p.mesh.geometry.boundingBox) === 0));
     renderHighlightMask(true);
+    scene.add(...cutSurfaces);
     // A render target would compile different output-color/tone-mapping variants.
     renderer.render(scene, camera);
   } finally {
+    scene.remove(...cutSurfaces); // geometry and materials belong to the real surfaces
     state.section.on = on;
     canvas.style.visibility = visibility;
     applySectionMode();
@@ -1587,12 +1598,10 @@ function setSizes(keys, on) {
   }
 }
 // Bone stops casting shadows when it is see-through (no solid shadow on the vessels inside)
-// and when a cut is open (no hard shadow edge across the exposed interior). The front fill
-// comes up with the cut to help illuminate the exposed interior.
+// and when a cut is open (no hard shadow edge across the exposed interior).
 function syncBoneShadows() {
   const cast = state.boneOpacity >= 1 && !state.section.on;
   for (const p of parts) if (p.kind === 'bone') p.mesh.castShadow = cast;
-  lighting.setSection(state.section.on);
   invalidateShadows();
 }
 
