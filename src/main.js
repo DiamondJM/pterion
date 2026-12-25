@@ -11,6 +11,7 @@ import { tidyPia, bornePia } from './pia.js';
 import { clearDura } from './durascraps.js';
 import { DuraEdge } from './duraedge.js';
 import { log } from './log.js';
+import { sinusStands } from './compete/score.js';
 import { flapRegions, rasterize } from './flaps.js';
 import { Coagulation, ON_DURA } from './bipolar.js';
 
@@ -2461,7 +2462,7 @@ function syncToolUI() {
   const guide = state.tool === 'burr'
     ? {
       title: 'Burr',
-      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, or on dura with no bone on it, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A vessel it gets into is cut through at once, and everything distal to that goes. A stroke may start on dura and be dragged onto bone: the dura it crosses is left whole.',
+      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, or on dura with no bone on it, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A vessel it gets into is cut through at once, and everything distal to that goes; so is a venous sinus with no bone on it. A stroke may start on dura and be dragged onto bone: the dura it crosses is left whole.',
       controls: ['Drag on bone to drill', 'Hold still to deepen', TWO_FINGERS, 'Esc to inspect'],
     }
     : state.tool === 'knife'
@@ -2548,7 +2549,7 @@ function toolHover() {
     showBurrRing(null);
     return;
   }
-  const hit = burr ? burrTarget(pointer.x, pointer.y, null) || duraAt(pointer.x, pointer.y) : toolRunAt(pointer.x, pointer.y);
+  const hit = burr ? burrTarget(pointer.x, pointer.y, null) || duraAt(pointer.x, pointer.y) || sinusAt(pointer.x, pointer.y) : toolRunAt(pointer.x, pointer.y);
   canvas.style.cursor = hit || overTissue(pointer.x, pointer.y) ? 'crosshair' : '';
   showBurrRing(burr && hit ? { tIn: hit.t } : null);
 }
@@ -2648,7 +2649,7 @@ function toolDown(e, held = false) {
   const kerf = state.tool === 'craniotome' && state.advanced;
   const hit = state.tool === 'burr' ? burrTarget(e.clientX, e.clientY, null) : toolRunAt(e.clientX, e.clientY);
   const entry = kerf ? entryNear(e.clientX, e.clientY) : null;
-  if (!hit && !entry && !overTissue(e.clientX, e.clientY) && !(state.tool === 'burr' && duraAt(e.clientX, e.clientY))) return;
+  if (!hit && !entry && !overTissue(e.clientX, e.clientY) && !(state.tool === 'burr' && (duraAt(e.clientX, e.clientY) || sinusAt(e.clientX, e.clientY)))) return;
   e.stopPropagation();
   e.preventDefault();
   controls.enabled = false;
@@ -3219,13 +3220,15 @@ const BURR_SEVERS = 1; // mm of the ball in a vessel that cut it through: a graz
 const SCALP = new Set(['External carotid artery', 'Neck arteries', 'Jugular and neck veins', 'Face, scalp and orbit veins']);
 /** Outside the skull: the vessels and nerves of the scalp, face and orbit. */
 const isOuter = (p) => (EXTRA.includes(p.size) || p.zone === 'orbit' || (LARGE.includes(p.size) && SCALP.has(p.group))) && !unshielded(p) && !isSinus(p) && !/(internal|common) carotid artery|vertebral artery/i.test(p.name);
+const isDuralSinus = (p) => p.group === 'Dural venous sinuses' && !/sphenoparietal|jugular/i.test(p.name);
 const isSinus = (p) => (p.group === 'Dural venous sinuses' && !/sphenoparietal/i.test(p.name)) || /bulb of|jugular vein/i.test(p.name);
 /**
- * Whether a ball of radius r this deep in a vessel goes right through it. A great sinus is opened, not
- * cut in two. What lies on the dura is met by a ball that only takes the last of the bone off it, and gives
+ * Whether a ball of radius r this deep in a vessel goes right through it. A venous sinus lies right under the bone, and
+ * stands up to a ball that takes the last of that off it; for one that is bare see sinusPressed. What lies on the dura is met by a ball that only takes the last of the bone off it, and gives
  * way when the dura would. The arteries of the dura stand up to it, until the dura under them is open (duraTakes). What lies outside the skull is left alone while it is not displayed.
  */
 function severs(p, depth, r) {
+  if (isDuralSinus(p)) return Math.round(depth * 10) / 10 >= sinusStands(r);
   if (!p.vessel || isSinus(p) || (isOuter(p) && !p.shown) || (p.kind === 'artery' && ON_DURA.test(p.name))) return false;
   return depth >= (unshielded(p) ? duraStands(r) : Math.min(BURR_SEVERS, 0.9 * r));
 }
@@ -3391,8 +3394,7 @@ function burrTarget(clientX, clientY, drag) {
 // The burr opens dura that has no bone on it too. Pressed on bare dura it goes through where it is let go again or held for a moment, and from
 // then on wherever it is drawn. So that scraps of bone can still be painted away from over dura, a drag that crosses it on the way to bone
 // does nothing to it. One that met no bone at all opens it, all along, when it is let go. And
-// a touch that takes bone off beside it leaves it whole, and where there is such bone, or a great sinus within the ball's reach, it has to
-// be held for longer.
+// a touch that takes bone off beside it leaves it whole, and where there is such bone it has to be held for longer.
 const BARE_MS = 250, BARE_LONG = 500; // ms
 const BARE_BONE = 3; // mm³: with less bone than this coming off (or a tenth of the ball, if that is less), it is on the dura
 const boneSoFar = () => (carve.op?.box ? Object.values(grid.removed(carve.op)).reduce((a, b) => a + b, 0) : 0); // mm³, in this stroke
@@ -3404,8 +3406,7 @@ function duraPressed(drag, clientX, clientY, r, hit) {
   const at = duraAt(clientX, clientY);
   if (!at) return 0;
   at.way = raycaster.ray.direction.clone();
-  const { x, y, z } = at.point, sinus = parts.some((p) => BANDED.test(p.name) && !p.gone && bvhOf(p).nearest(x, y, z, r) < r);
-  const alone = !hit, slow = !alone || drag.boned || sinus;
+  const alone = !hit, slow = !alone || drag.boned;
   if (drag.duraOpen && alone && !slow) { throughDura(drag, at, r); return at.t; }
   if (alone && !slow && !drag.duraOpen && drag.last === null) {
     const path = drag.overDura ||= [];
@@ -3413,8 +3414,8 @@ function duraPressed(drag, clientX, clientY, r, hit) {
   }
   const still = was && was.at.point.distanceTo(at.point) < Math.max(1, r / 2);
   // A touch: on dura from the first moment, and not moved.
-  drag.bareDura = still ? { ...was, tap: was.tap && !sinus }
-    : { at, since: now, bone: hit ? boneSoFar() : 0, tap: !sinus && !was && !drag.boned && !drag.moved && !drag.duraOpen };
+  drag.bareDura = still ? { ...was, tap: was.tap }
+    : { at, since: now, bone: hit ? boneSoFar() : 0, tap: !was && !drag.boned && !drag.moved && !drag.duraOpen };
   if (now - drag.bareDura.since >= (slow ? BARE_LONG : BARE_MS)) {
     const reached = alone || onDuraOnly(r, drag.bareDura.bone); // while bone comes off beside it, the ball is on that
     drag.bareDura = null;
@@ -3433,10 +3434,53 @@ function throughDura(drag, at, r) {
     if (at.part.bvh.at) duraStrained(drag, at.part, c, r);
   }
   comeThrough(drag, c, r);
+  for (const p of parts) { // a sinus beside it that the ball is in goes too
+    if (!isDuralSinus(p) || p.gone || !(bvhOf(p).nearest(c.x, c.y, c.z, r) <= r - BURR_SEVERS)) continue;
+    sever(drag, p, p.bvh.hit, new THREE.Vector3(...p.bvh.at));
+    if (hooks.contact) hooks.contact(drag);
+  }
   for (const h of drag.giving.slice(before)) h.due = now;
   duraGives(drag);
   drag.duraOpen = true;
   drag.rest = now + DURA_HOLD;
+}
+
+/** The venous sinus in view at a point of the screen, bare or in its dura, with no bone in front of it. As vesselAt. */
+function sinusAt(clientX, clientY) {
+  const v = vesselAt(clientX, clientY);
+  if (!v || !isDuralSinus(v.part)) return null;
+  const hits = boneRayHits(), run = boneRun(isRemaining, hits);
+  return run && run.tIn < v.t ? null : { ...v, tri: v.tri, hits };
+}
+// The burr takes a sinus that has no bone on it the moment it is on it. Only where this same stroke has just taken the bone off is there
+// time to let go or move on, so that a sinus can be unroofed.
+const SINUS_BARED = 250; // ms on one spot
+/** Take the sinus under the burr, or under the way it has come since the last time. True if one went. */
+function sinusPressed(drag, clientX, clientY, r) {
+  const from = drag.sinusFrom || [clientX, clientY], px = Math.hypot(clientX - from[0], clientY - from[1]);
+  drag.sinusFrom = [clientX, clientY];
+  const wide = r * canvas.getBoundingClientRect().height / (2 * camera.position.distanceTo(controls.target) * Math.tan(rad(camera.fov) / 2));
+  for (let n = clamp(Math.ceil(px / wide), 1, 8), k = 1; k <= n; k++) {
+    const x = from[0] + (clientX - from[0]) * k / n, y = from[1] + (clientY - from[1]) * k / n, v = sinusAt(x, y);
+    if (!v) { drag.unroofed = null; continue; }
+    const was = boneRun(wasRemaining, v.hits), now = performance.now();
+    if (was && was.tIn < v.t) {
+      if (!drag.unroofed || drag.unroofed.point.distanceTo(v.point) > r / 2) drag.unroofed = { point: v.point, since: now };
+      if (now - drag.unroofed.since < SINUS_BARED) continue;
+    }
+    const at = duraAt(x, y);
+    if (at) at.way = raycaster.ray.direction.clone();
+    sever(drag, v.part, v.tri, v.point);
+    const c = drag.contacts.get(v.part) || { depth: 0, samples: 0, shown: v.part.shown };
+    c.depth = Math.max(c.depth, Math.min(BURR_SEVERS, r));
+    c.samples++;
+    drag.contacts.set(v.part, c);
+    if (at && at.t < v.t + BAND_REACH) throughDura(drag, at, r);
+    showBurrRing({ tIn: v.t });
+    if (hooks.contact) hooks.contact(drag);
+    return true;
+  }
+  return false;
 }
 
 /** Whether bone nearer than tMax lies within px of a point of the screen. */
@@ -3452,6 +3496,7 @@ function rimmed(clientX, clientY, px, tMax) {
 function burrAt(clientX, clientY) {
   const drag = toolDrag, r = state.burrRadius;
   duraGives(drag);
+  if (sinusPressed(drag, clientX, clientY, r)) { drag.last = null; drag.push = 0; drag.bareDura = null; return; }
   let hit = burrTarget(clientX, clientY, drag);
   if (hit && hit.brain && drag.rest > performance.now()) hit = null; // it has only just come through the dura
   showBurrRing(hit && { tIn: hit.t });
@@ -5367,7 +5412,7 @@ window.atlas = {
   state, parts, scene, camera, controls, renderer, flyTo, faceCut, setSection, planeFromSliders, removeParts, setSelected,
   ready, hooks, openPreview, syncCarve, beginCompete, endStroke, setTool, setAdvanced, craniotomy, restoreBone, highlight, maskTarget, get carve() { return carve; },
   get torn() { return torn; },
-  get resect() { return resect; }, get pial() { return pial; }, get coag() { return coag; }, bipolarTarget, closedAs, refreshVisibility, duraTakes, get brainGrid() { return brainGrid; }, get knifeLines() { return knifeLines; }, duraAt, brainTarget,
+  get resect() { return resect; }, get pial() { return pial; }, get coag() { return coag; }, bipolarTarget, closedAs, refreshVisibility, duraTakes, get brainGrid() { return brainGrid; }, get knifeLines() { return knifeLines; }, duraAt, sinusAt, brainTarget,
   /** Whether dura still drawn lies in front of the brain under a point of the screen (bone ignored). */
   duraLeftAt(clientX, clientY) {
     const r = canvas.getBoundingClientRect();

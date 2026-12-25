@@ -180,7 +180,8 @@ const GREAT_SINUS = /superior sagittal sinus|sinus confluence|transverse sinus|s
 // mm of a burr of this radius in a great sinus that ends the run. The sinus lies right under the bone, and a ball
 // that has only taken the last of the bone off it is already up to half its radius in. So this is where the dura
 // would give (duraStands in main.js), and never past the middle of the ball, which is as deep as is measured.
-const sinusStands = (r) => Math.min(Math.max(1.5, 0.5 * r + 0.5), r);
+// That is for a sinus with bone on it. On one that is bare the burr goes through at once (sinusPressed in main.js), and the log has it as `severed`.
+export const sinusStands = (r) => Math.min(Math.max(1.5, 0.5 * r + 0.5), r);
 const SINUS_BURR = { 'pterional': 10, 'orbitozygomatic': 10, 'far-lateral': 9, 'temporal-lobectomy': 1 }; // the rules since which it does
 const LESSER_SINUS = /inferior sagittal sinus|occipital sinus|marginal sinus|petrosal sinus/i;
 const FRONT_THIRD = 2 / 3;   // of the way along the superior sagittal sinus, from the confluence forward
@@ -329,6 +330,8 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
       if (c.depth > GRAZE) h.past++;
       seen.set(key, h);
     }
+    // Logs from before 2026-12-25 name no sinus there.
+    if (burr) for (const name of e.severed || []) if (GREAT_SINUS.test(name)) event(e, name, 'opened', e.contacts.find((c) => c.name === name)?.depth || 0);
     if (rules >= (SINCE_14[op.id] || Infinity)) for (const name of e.severed || []) {
       if (!(op.structures[name] || '').startsWith('orbital')) continue;
       const key = `${burr}|${name}`, h = seen.get(key) || { name, how: 'orbital', burr, deep: 0, sum: 0, hits: 0, past: 0, cusa: false };

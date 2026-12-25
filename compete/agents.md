@@ -199,8 +199,10 @@ the dura is whole, what is beneath it. It does harm a dural sinus or an artery o
 artery, or the footplate half a millimetre into one outside the dura, and the run ends there.
 Closing one of those arteries with the bipolar does the same, and so does closing the superior sagittal
 sinus behind its front third, the confluence, or a transverse, sigmoid or straight sinus. So does the
-burr in any of those sinuses, the whole of the superior sagittal included, once it is in by half its radius
-and 0.5 mm more (2 mm for a 6 mm burr, 3 mm for a 10 mm one), and at least 1.5 mm (1 mm for a 2 mm burr). The score is zero, and that is what goes on the leaderboard.
+burr in any of those sinuses, the whole of the superior sagittal included. Where the sinus has no bone on it, which shows as blue or as a
+faint blue band in the dura, that is the moment the burr is on it, even if the stroke only crosses it. While the burr is taking the bone off a sinus,
+it is once it is in by half its radius
+and 0.5 mm more (2 mm for a 6 mm burr, 3 mm for a 10 mm one), and at least 1.5 mm (1 mm for a 2 mm burr), or has stayed a quarter of a second on a spot it has just bared. The score is zero, and that is what goes on the leaderboard.
 
 **Time.** Every minute costs 5 safety, counted by the second from the moment the run starts, and
 your thinking between calls counts too. Ten minutes empty the bar by themselves, and end the run

@@ -139,8 +139,8 @@ Pressed in more than half a millimetre further than that (`duraStands` in `src/m
 a 6 mm burr, 3 mm for a 10 mm one), it opens the dura right through, as wide as the ball is there,
 0.4 seconds later or when the stroke ends. Dura with no bone on it opens too (`duraPressed`): at a touch, when the burr is let go, or
 after a quarter of a second if it is held, and from then on wherever it is drawn. A stroke that stays on dura from start to end
-opens it all along. A touch that takes bone off beside the dura (3 mm³ or more) leaves it whole. Where there is bone for the ball beside it, where
-the stroke has come from bone, or where a great venous sinus is within the ball's reach, it takes half a second of holding still. The holes are kept in a second voxel volume and are undone,
+opens it all along. A touch that takes bone off beside the dura (3 mm³ or more) leaves it whole. Where there is bone for the ball beside it, or where
+the stroke has come from bone, it takes half a second of holding still. A venous sinus gets no such time (see below). The holes are kept in a second voxel volume and are undone,
 saved and put back with the bone. In training, dura whose layer is off has been held back and is not
 opened; in a Compete run it is there whether it is displayed or not. The craniotome does not open dura.
 
@@ -214,8 +214,9 @@ A vessel stops the aspirator: no brain is taken through it until it has been coa
 is gentle on it. Only held on one spot of a vessel does it tear it, after 1 second whatever its width
 (`leanOn` in `src/main.js`); a tip that moves on along it does not. Nor does it reach a vessel behind what it rests on, or far
 below where it is working (`touchesVessel`): the pituitary protects the sinuses behind it. The burr goes
-straight through any vessel it is 1 mm into; one lying on the dura gives way when the dura would, and a
-venous sinus is opened but not cut in two. Either way the vessel goes there with everything distal to
+straight through any vessel it is 1 mm into; one lying on the dura gives way when the dura would, and so does a
+venous sinus with bone on it. A sinus with no bone on it goes the moment the burr is on it, also when a stroke only crosses it (`sinusPressed`); where the
+same stroke has just taken the bone off, it has a quarter of a second on one spot to let go or move on. Either way the vessel goes there with everything distal to
 it, as with the bipolar, and counts as harm. Vessels and nerves outside the skull, if they are
 displayed, go in the same way where the burr or the craniotome comes through them, and cost nothing.
 The log lists all of these as `severed`, and Undo brings them back with the stroke.
@@ -377,7 +378,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
 - A critical event ends the run. The score is zero, and that goes on the leaderboard. These are critical:
   a tool 1 mm into an internal carotid, a vertebral or the basilar artery, or the bipolar on one; the
   bipolar on the superior sagittal sinus behind its front third, or on the confluence or a transverse,
-  sigmoid or straight sinus; the burr deep in any of those sinuses, the front third too. Deep is where
+  sigmoid or straight sinus; the burr in any of those sinuses, the front third too: at once where the sinus is bare, and deep where there was bone on it. Deep is where
   the burr would go through dura: 2 mm for a 6 mm burr, 3 mm for a 10 mm one, 1.5 mm for one of 3 or 4 mm
   (`sinusStands` in `src/compete/score.js`), since taking the last bone off a sinus already sinks the
   ball a little way into it. Short of that, and for the craniotome, a sinus costs what any large vessel does. In training, which has no score, a note names it. There the dural
