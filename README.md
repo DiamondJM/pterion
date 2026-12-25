@@ -202,7 +202,8 @@ lobectomy stops (`tools/build_plexus.py`), and the anterior choroidal artery and
 
 A vessel stops the aspirator: no brain is taken through it until it has been coagulated. The aspirator
 is gentle on it. Only held on one spot of a vessel does it tear it, after 1 second whatever its width
-(`leanOn` in `src/main.js`). The burr goes
+(`leanOn` in `src/main.js`); a tip that moves on along it does not. Nor does it reach a vessel behind what it rests on, or far
+below where it is working (`touchesVessel`): the pituitary protects the sinuses behind it. The burr goes
 straight through any vessel it is 1 mm into; one lying on the dura gives way when the dura would, and a
 venous sinus is opened but not cut in two. Either way the vessel goes there with everything distal to
 it, as with the bipolar, and counts as harm. Vessels and nerves outside the skull, if they are

@@ -140,7 +140,7 @@ inside it back as a flap, and `dura_reflected_mm2` says how much. Dura cut off a
 **Aspirator** (`temporal-lobectomy` only). Press or drag on brain where the dura is open: it takes brain away
 slowly, a layer at a time, for as long as you hold it there. `brain_mm3` says how much of which part went, and `mm3` beside a deep
 nucleus in `touched` how much of that. A vessel in the way stops it until you have closed the vessel with the
-bipolar; held on one spot of the vessel for a second, it tears it instead, which costs more. Pia is a skin on each gyrus. From outside, the aspirator goes through it at once. From
+bipolar; held on one spot of the vessel for a second, it tears it instead, which costs more. A vessel behind what the tip rests on, or far below where it is working, is not harmed. Pia is a skin on each gyrus. From outside, the aspirator goes through it at once. From
 inside, where the brain under it is gone and it shows pale red, it holds for about half a second before it gives. Nothing behind whole pia is reached, brain or nerve.
 Once a held tip has opened pia, it goes straight on into what lies behind, brainstem and nerves included. The edge of an
 opening is then smoothed, and small scraps of pia with nothing to hold them clear away with it. Crumbs of brain come off the pia and leave it standing. Brain that has been cut free all round comes away in a piece, with the vessels on

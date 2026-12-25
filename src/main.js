@@ -3883,23 +3883,39 @@ function cusaTarget(clientX, clientY, drag) {
 
 // A vessel stops the aspirator: nothing is taken through it until it has been coagulated. The aspirator is gentle
 // on it, too. Only held on one spot of it for a second does it tear it, whatever its width. Then the vessel goes
-// from there on, as if the burr had been through it, and it counts as harm.
+// from there on, as if the burr had been through it, and it counts as harm. A vessel behind what the tip rests on,
+// or far below where it is working, is not under it, though it can be seen past the edge of that: the pituitary
+// protects the sinuses behind it.
 const LEAN_MS = 1000;   // held on a vessel until it tears
-const LEAN_SPOT = 1.5;  // mm along it, or the tip's radius if that is more, that count as the same spot
+const LEAN_SPOT = 1.5;  // mm along it that count as the same spot, however wide the tip: a tip that moves on is not held
+const LEAN_BEHIND = 0.3; // mm a vessel beside the middle of the tip may lie deeper than what the middle is on
 const LEAN_DEEP = 1;    // mm the tip is in it then, at most
 const LEAN_CORE = 0.35; // of the tip's radius: a vessel this near the middle of the tip is under it
 const LEAN_FEEL = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
 
-/** The vessel under the aspirator's tip, nearest the viewer first, if it is not under whole dura: as vesselAt, or null. `t` is about how far off the tip is. */
+/**
+ * The vessel under the aspirator's tip, nearest the viewer first, if it is not under whole dura: as vesselAt, or null.
+ * `t` is about how far off the tip is. `rest` is set to how far off what the middle of the tip is on is.
+ */
 function vesselUnder(clientX, clientY, r, t) {
   const px = LEAN_CORE * r / mmPerPixel(t);
-  let best = null;
+  let best = null, rest = Infinity;
   for (const [x, y] of LEAN_FEEL) {
-    const at = vesselAt(clientX + px * x, clientY + px * y);
+    const hit = { t: Infinity }, at = vesselAt(clientX + px * x, clientY + px * y, hit);
+    if (!x && !y) rest = hit.t;
     // A sinus shows through the dura over it, but the tip is on the dura.
     if (at && (!best || at.t < best.t) && !(unshielded(at.part) && crosses(duraHere(), at.t + 0.2))) best = at;
   }
+  if (best) best.rest = rest;
   return best;
+}
+/** Whether the tip touches a vessel that vesselUnder found, rather than having it somewhere behind. */
+function touchesVessel(drag, clientX, clientY, vessel) {
+  if (vessel.t > vessel.rest + LEAN_BEHIND) return false;
+  if (drag.depth === null) return true;
+  // Nearer to where it works than brain has to be (beyond): it does not go down to a vessel by being moved about over a hole.
+  const slid = Math.hypot(clientX - drag.at[0], clientY - drag.at[1]) * mmPerPixel(drag.depth);
+  return vessel.t <= drag.depth + Math.max(state.cusaRadius, 2) + slid;
 }
 
 /** How far off choroid plexus is under a point of the screen, or Infinity. The aspirator does not take it, or go through it, however long it is held. */
@@ -3924,7 +3940,7 @@ function leanOn(drag, hit, r, now) {
   const was = drag.lean;
   if (!hit) { drag.lean = null; return; }
   const { part, point, tri } = hit;
-  if (!was || was.part !== part || was.at.distanceTo(point) > Math.max(LEAN_SPOT, r)) {
+  if (!was || was.part !== part || was.at.distanceTo(point) > LEAN_SPOT) {
     coag.ready();
     const vertex = coag.vertexAt(part, tri, point), width = vertex < 0 ? 1 : coag.widthAt(part, vertex);
     drag.lean = { part, at: point, since: now, width };
@@ -4150,7 +4166,7 @@ function cusaAt(clientX, clientY) {
   const film = seen && seen.within ? seen : null;
   const first = Math.min(vessel ? vessel.t : Infinity, choroid, film ? film.t : Infinity);
   const stopped = !!film || first < (hit ? hit.t : Infinity);
-  leanOn(drag, stopped && vessel && first === vessel.t ? vessel : null, r, now);
+  leanOn(drag, stopped && vessel && first === vessel.t && touchesVessel(drag, clientX, clientY, vessel) ? vessel : null, r, now);
   pressPia(drag, film && first === film.t ? film : null, r, now);
   showBurrRing(stopped ? { tIn: first } : hit && { tIn: hit.t }, r);
   if (stopped) { drag.last = drag.film = null; return; }
@@ -4208,9 +4224,9 @@ const BIPOLAR_PX = 5;    // px round the cursor a vessel is still caught in: the
 const BIPOLAR_STEP = 8;  // px the tip has to move on before it closes another
 
 /** The vessel that shows at the cursor and that a tool can get at: { part, tri, t, point } or null. */
-function vesselAt(clientX, clientY) {
+function vesselAt(clientX, clientY, hit = {}) {
   if (!state.layers.vessels) return null;
-  const hit = {}, part = pickAt(clientX, clientY, hit);
+  const part = pickAt(clientX, clientY, hit);
   if (!part || !part.vessel) return null;
   if (!softParts) softParts = parts.filter(isSoft);
   if (!unshielded(part) && crosses(duraHere(), hit.t - 0.2)) return null;
