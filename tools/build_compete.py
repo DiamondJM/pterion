@@ -300,7 +300,7 @@ def far_lateral(H):
     guards = [dict(id='instability', title='Condyle taken past its middle', per_cm3=10, cap=15, mask=half)]
     return dict(title='Far lateral', side='right', flap=dict(points=7, full_cm3=5.0),
                 view=dict(az=150, el=-28, target=[-15, -30, -25], dist=420),
-                show=['group:Cervical spine', 'group:Spinal cord', 'Right vertebral artery, extracranial part (V1-V3)',
+                show=['group:Cervical spine', 'group:Spinal cord', 'group:Cervical dura', 'group:Cervical nerve roots', 'Right vertebral artery, extracranial part (V1-V3)',
                       'Left vertebral artery, extracranial part (V1-V3)'],
                 retract=[], zones=zones, masks=[squama, rim, third, lamina], allowed=allowed, guards=guards)
 

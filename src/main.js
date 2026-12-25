@@ -1480,7 +1480,7 @@ function updateHover() {
 
 // ---------------------------------------------------------------- structure tree
 
-const NECK_VESSEL_GROUPS = ['Neck arteries', 'Jugular and neck veins', 'Spinal cord', 'Cranial nerves in the neck'];
+const NECK_VESSEL_GROUPS = ['Neck arteries', 'Jugular and neck veins', 'Spinal cord', 'Cervical dura', 'Cervical nerve roots', 'Cranial nerves in the neck'];
 const tree = $('#tree');
 const groupEls = new Map();
 
@@ -1534,7 +1534,7 @@ function buildTree() {
       const name = e.target.closest('.group').querySelector('.name').textContent;
       const branches = EXTRA.filter((k) => ofSize(k).some((p) => p.on));
       for (const p of groupEls.get(name).members) p.on = e.target.checked;
-      // The neck vessels, neck nerves and spinal cord are off by default because they hang in
+      // The neck vessels, neck nerves, spinal cord, its dura and its roots are off by default because they hang in
       // space below the skull. The cervical spine gives them context, so they come and go with it.
       if (name === 'Cervical spine') {
         for (const g of NECK_VESSEL_GROUPS) {
@@ -5126,8 +5126,8 @@ function sealSetup(box) {
     const inside = ['dura', 'brain', 'pia', 'ventricle'].includes(p.kind) || p.zone === 'skull';
     // In sight through the foramen magnum and the cribriform plate: the brainstem, what runs low
     // beside it, and the olfactory filaments.
-    const through = p.group === 'Brainstem' || p.group === 'Spinal cord' || p.group === 'CN I Olfactory'
-      || (p.kind === 'pia' && /brainstem/i.test(p.name))
+    const through = p.group === 'Brainstem' || p.group === 'Spinal cord' || p.group === 'Cervical dura' || p.group === 'CN I Olfactory'
+      || (p.kind === 'pia' && /brainstem|spinal cord/i.test(p.name))
       || ((p.vessel || p.kind === 'nerve') && p.mesh.geometry.boundingBox.min.y < -30);
     // The dura of the vault, the sinuses and the meningeal vessels on the dura's outside show
     // through the gaps of the skull's sutures and foramina, and through any opening in it.

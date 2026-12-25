@@ -187,8 +187,8 @@ The small vessels and
 nerves outside the skull are not displayed and do not count; those in the orbit are displayed, and count, only in
 the orbitozygomatic, but for the oculomotor nerve's branches to the eye muscles, which are displayed in every operation
 and still count only there. The sphenoid ridge lies right
-against the dura: drill it with a small burr and short presses. The far lateral has no dura
-over the vertebral artery outside the skull, or over the cord and medulla at C1: both are bare.
+against the dura: drill it with a small burr and short presses. In the far lateral the vertebral
+artery outside the skull is bare. The cord and medulla at C1 lie in dura, which counts as any other dura. The cervical nerve roots are displayed but do not count.
 The craniotome's footplate runs between bone and dura, so it harms neither the dura nor, where
 the dura is whole, what is beneath it. It does harm a dural sinus or an artery outside the dura.
 
@@ -296,7 +296,7 @@ for a flap without the rest.
 ### `far-lateral`
 
 A suboccipital opening carried down through the foramen magnum and out to the condyle, with half
-of the arch of C1 removed. The cervical spine and spinal cord are shown for this one. The run opens looking from
+of the arch of C1 removed. The cervical spine and spinal cord, with their dura and nerve roots, are shown for this one. The run opens looking from
 behind, to the right and below.
 
 | Part | Points |

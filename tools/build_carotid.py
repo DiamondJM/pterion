@@ -17,7 +17,11 @@ lie some 2 mm about it; at its lower end it is led into this skull's own pit, 2 
 
 The canal is 5.2 mm wide (the ten: 4.1 to 5.7, median 4.8; the artery in it 5.8 in men and 5.3 in women on 100 CTs,
 Gibelli et al., World Neurosurg 2019;121:e419, doi 10.1016/j.wneu.2018.09.125). The dataset's artery is thin, 3 mm all the
-way. In the canal it is made 4 mm, and it narrows to what it was on both sides of it. Above JOIN and below NECK it is untouched.
+way. In the canal it is made 4 mm, and it narrows to what it was on both sides of it.
+
+The artery is then drawn anew from end to end as one round tube: along COURSE between NECK and JOIN, and above and below along the
+middle of the dataset's own, evened out. Welding a new stretch into the old, faceted artery left a step at each end of it.
+It is still two parts, of the neck and of the head. They meet at the opening of the canal in one ring, which both have.
 
 Needs numpy, scipy and manifold3d.
 """
@@ -31,20 +35,21 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_brain as BB  # noqa: E402
-import build_under as BU  # noqa: E402
 import courses  # noqa: E402
 
 HEAD, CERVICAL = 'FJ4993-head', 'FJ4993-neck'      # of the right side; the left is their mirror image
 BONES = {'FJ6478': (1,), 'FJ6391': (-1,), 'FJ6485': (1, -1), 'FJ6411': (1, -1)}     # temporal, sphenoid, occipital: sides to bore
 # mm, viewer space, right side: from the neck up
-COURSE = np.array([(-29.4, -51, 4.2), (-29.5, -46, 3.6), (-29.7, -40, 2.4), (-30.0, -35.5, 1.1), (-30.2, -32, 0.6), (-30.6, -29, 2.0), (-30.1, -26.4, 3.5),
+COURSE = np.array([(-28.5, -62, 4.2), (-28.9, -56, 4.5), (-29.4, -51, 4.2), (-29.5, -46, 3.6), (-29.7, -40, 2.4), (-30.0, -35.5, 1.1), (-30.2, -32, 0.6), (-30.6, -29, 2.0), (-30.1, -26.4, 3.5),
                    (-28.6, -24.5, 4.8), (-25.9, -23.5, 6.4), (-22.5, -23.2, 8.0), (-19.0, -22.6, 9.3), (-16.2, -21.2, 10.2), (-14.3, -19.3, 10.9)])
-JOIN, NECK = -17.0, -62.0            # viewer Y: from here up, and from here down, the artery is the dataset's
+JOIN, NECK = -17.0, -72.0            # viewer Y: from here up, and from here down, the artery keeps the dataset's course
 OPENING = -32.5                      # viewer Y of the external opening, where the neck's part of the artery ends
 APEX = -17.5                         # viewer X at which the canal is left
 CANAL, ARTERY = 2.6, 2.0             # mm: radii
 ROOM = 0.3                           # mm round the artery where it is out of the canal
-STEP = 0.4                           # mm between the rings of a tube
+FINE = 0.05                          # mm between the points at which its course is worked out
+STEP, SIDES = 0.5, 16                # mm between the rings of the tube, and points to a ring
+EVEN, GIRTH = 1.0, 5.0               # mm: how far its course, and its radius, are evened out
 
 
 def smooth(t):
@@ -57,33 +62,44 @@ def length(p):
 
 
 def upward(part, v, f):
-    """The middle of one of the artery's two parts and its radius, from below."""
+    """The middle of one of the artery's two parts and its radius, from below. Neither has a branch: those are parts of their own."""
     t = courses.Tube(part, part['name'], v, f)
     c, r = t.c[t.chains[0]], t.r[t.chains[0]]
     way = 1 if (c[0, 1] < c[-1, 1]) else -1
     c, r = c[::way], r[::way]
-    return c[2:-2], r[2:-2]              # its closed ends are no measure
+    s = length(c)
+    sound = (s > r.max()) & (s < s[-1] - r.max())        # the radius is no measure at its closed ends
+    return c, np.interp(s, s[sound], r[sound])
+
+
+def evened(x, wide):
+    """A line's points, or its radii, evened out over so many mm, its ends where they were."""
+    n = int(3 * wide / FINE)
+    k = np.exp(-0.5 * (np.arange(-n, n + 1) * FINE / wide) ** 2)
+    return np.convolve(np.pad(x, n, mode='reflect', reflect_type='odd'), k / k.sum(), 'valid')
 
 
 def line(low, high):
-    """The whole new stretch and its radii, a little into the old artery at both ends."""
+    """The whole artery and its radii, from the neck up."""
     (a, ra), (b, rb) = low, high
     i, j = np.flatnonzero(a[:, 1] > NECK)[0], np.flatnonzero(b[:, 1] > JOIN)[0]
-    s = length(b[j:])
-    n = np.searchsorted(s, 3.0)
-    p = np.concatenate([a[i - 4:i + 1], COURSE, b[j:j + n:2]])
-    fine = CubicSpline(length(p), p)(np.arange(0, length(p)[-1], 0.05))
-    fine = np.stack([np.convolve(np.pad(fine[:, d], 20, mode='reflect', reflect_type='odd'), np.ones(41) / 41, 'valid') for d in range(3)], 1)
+    p = np.concatenate([a[:i], COURSE, b[j:]])
+    u = length(p)
+    grid = np.arange(0, u[-1], FINE)
+    fine = np.stack([evened(x, EVEN) for x in CubicSpline(u, p)(grid).T], 1)
+    r = evened(np.interp(grid, np.concatenate([u[:i], u[i + len(COURSE):]]), np.concatenate([ra[:i], rb[j:]])), GIRTH)
     s = length(fine)
     u = np.linspace(0, s[-1], int(round(s[-1] / STEP)) + 1)
-    p = np.stack([np.interp(u, s, fine[:, d]) for d in range(3)], 1)
-    up = p[:, 1]
-    wide = smooth((up - NECK) / 24)                                   # by the opening it is as wide as in the canal,
+    door = u[np.searchsorted(u, s[np.flatnonzero(fine[:, 1] > OPENING)[0]])]
+    u = np.sort(np.append(u, [door - 0.1, door + 0.1]))              # close to the ring that the two parts share, so that both turn the light alike there
+    p, r = np.stack([np.interp(u, s, fine[:, d]) for d in range(3)], 1), np.interp(u, s, r)
+    wide = smooth((p[:, 1] + 62) / 24)                                # by the opening it is as wide as in the canal,
     out = np.flatnonzero(p[:, 0] > APEX - 2)[0]                       # and from the apex on it narrows
     end = np.linalg.norm(p - b[j], axis=1).argmin()
     wide[out:] = 1 - smooth((u[out:] - u[out]) / (u[end] - u[out]))
-    base = np.where(up < -40, ra[i - 4:i + 1].mean(), rb[j:j + n].mean()) - 0.01
-    return p, base + wide * (ARTERY - base)
+    r = r + wide * (ARTERY - r)
+    tip = np.minimum(u, u[-1] - u)                                    # round at its ends
+    return p, np.where(tip < r, np.sqrt(np.maximum(r * r - (r - tip) ** 2, 0.04)), r)
 
 
 def solid(M, v, f):
@@ -92,14 +108,38 @@ def solid(M, v, f):
     return s
 
 
-def joined(M, old, new, at, way):
-    """The part of the old artery on the side of the place `at` that `way` points to, made one with the new tube."""
-    way = way / np.linalg.norm(way)
-    kept = old.split_by_plane(tuple(way), float(way @ at))[0]
-    whole = (kept + new).simplify(0.01)
-    assert len(kept.decompose()) == 1 and len(whole.decompose()) == 1
-    m = whole.to_mesh()
-    return BB.weld(np.asarray(m.vert_properties)[:, :3].astype(float), np.asarray(m.tri_verts).astype(np.int64))
+def rings(p, r):
+    """The points of a round tube along a line, SIDES to a ring."""
+    way = np.gradient(p, length(p), axis=0)
+    x = courses.frames(way / np.linalg.norm(way, axis=1, keepdims=True))
+    a = np.arange(SIDES) * 2 * np.pi / SIDES
+    return p[:, None] + r[:, None, None] * (np.cos(a)[None, :, None] * x[:, None, 0] + np.sin(a)[None, :, None] * x[:, None, 1])
+
+
+def tube(ring, own=True):
+    """A closed tube through these rings. Its flat ends have points of their own, unless told not to, so that the light on
+    its side runs on into a tube that goes on from the same ring. For that too the squares next to its ends are cut in four about
+    their middles: cut in two, they turn the light at the last ring to one side."""
+    n, k = len(ring), np.arange(SIDES)
+    a, b = np.arange(1, n - 2)[:, None] * SIDES + k, np.arange(1, n - 2)[:, None] * SIDES + (k + 1) % SIDES
+    f = [np.stack([a, b, b + SIDES], -1).reshape(-1, 3), np.stack([a, b + SIDES, a + SIDES], -1).reshape(-1, 3)]
+    v = [ring.reshape(-1, 3)]
+    at = n * SIDES
+    for i in (0, n - 2):
+        a, b, m = i * SIDES + k, i * SIDES + np.roll(k, -1), at + k
+        f += [np.stack(q, 1) for q in ((a, b, m), (b, b + SIDES, m), (b + SIDES, a + SIDES, m), (a + SIDES, a, m))]
+        v.append(np.stack([v[0][j] for j in (a, b, a + SIDES, b + SIDES)]).mean(0))
+        at += SIDES
+    for i, way in ((0, 1), (n - 1, -1)):
+        rim = i * SIDES + k
+        if own:
+            v.append(ring[i])
+            rim = at + k
+            at += SIDES
+        v.append(ring[i].mean(0)[None])
+        f.append(np.stack([np.full(SIDES, at), np.roll(rim, -1), rim], 1) if way > 0 else np.stack([np.full(SIDES, at), rim, np.roll(rim, -1)], 1))
+        at += 1
+    return np.concatenate(v), np.concatenate(f)
 
 
 def bored(M, v, f, tools):
@@ -152,23 +192,23 @@ def main(data):
     low, high = upward(P[CERVICAL], *mesh[CERVICAL]), upward(P[HEAD], *mesh[HEAD])
     p, r = line(low, high)
     s = length(p)
-    door = np.flatnonzero(p[:, 1] > OPENING)[0]
+    door = np.diff(s).argmin()
+    door += np.diff(s)[door + 1] < 0.2                                # the ring between the two close ones
     inside = (p[:, 0] < APEX) & (np.arange(len(p)) >= door)
     print('  the canal: %.0f mm from its opening to the apex' % np.ptp(s[inside]))
 
     # ---- the artery
-    at = lambda c, y: np.flatnonzero(c[:, 1] > y)[0]     # noqa: E731
-    replace = {}
-    for i, c, y, sign, piece in ((CERVICAL, low[0], NECK, -1, slice(0, door + 1)), (HEAD, high[0], JOIN, 1, slice(door, None))):
-        k = at(c, y)
-        replace[i] = joined(M, solid(M, *mesh[i]), solid(M, *BU.swept(p[piece], r[piece])), c[k], sign * (c[k + 2] - c[k - 2]))
+    ring = rings(p, r)
+    replace = {CERVICAL: tube(ring[:door + 1]), HEAD: tube(ring[door:])}
+    for i in (CERVICAL, HEAD):
+        solid(M, *BB.weld(*replace[i]))
         print('  %s: %d points' % (P[i]['name'], len(replace[i][0])))
 
     # ---- its canal: round the course as far as the apex, then only as much room as the artery needs
     a = np.flatnonzero(p[:, 1] > -33.5)[0]
-    b = np.linalg.norm(p - high[0][at(high[0], JOIN)], axis=1).argmin()
+    b = np.linalg.norm(p - high[0][np.flatnonzero(high[0][:, 1] > JOIN)[0]], axis=1).argmin()
     out = smooth((p[:, 0] - APEX) / 2.5)
-    hole = BU.swept(p[a:b], ((1 - out) * CANAL + out * (r + ROOM))[a:b])
+    hole = tube(rings(p[a:b], ((1 - out) * CANAL + out * (r + ROOM))[a:b]), own=False)
     tool = {1: solid(M, *hole), -1: solid(M, hole[0] * [-1, 1, 1], hole[1][:, ::-1])}
     for i, sides in BONES.items():
         v, f = BB.atlas_mesh(P[i], buf)

@@ -88,7 +88,7 @@ part of any other vessel that hangs below the skull base behind the jaw. They ha
 entries under Neck arteries and Jugular and neck veins, and switch on and off with the
 Cervical spine group. The internal carotid is cut at the carotid canal and the vertebral
 artery at the foramen magnum (`SPLIT` in `tools/build_data.py`); the general neck zone is set by
-`NECK_Z` and `NECK_Y` in the same file. The cervical spinal cord and the neck parts of cranial
+`NECK_Z` and `NECK_Y` in the same file. The cervical spinal cord, its dura and nerve roots, and the neck parts of cranial
 nerves IX to XII behave the same way.
 
 With a bone tool on, a drag that starts on the head uses the tool and a drag that starts off it
@@ -477,6 +477,7 @@ Only the owner can read either, signed in, on My Account (`src/compete/owner.js`
     tools/build_sella.py  lays the dura of the sella and the dorsum on the bone, and seats the pituitary in it
     tools/build_optic.py  makes the optic nerves, chiasm and tracts one body, still in its six named parts
     tools/build_carotid.py  bores the carotid canals, after open CT scans, and leads the internal carotids through them
+    tools/build_cord.py  runs the medulla into the cervical cord, and adds the cervical dura and nerve roots
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
@@ -508,9 +509,10 @@ some minutes. Run it in this order:
     python3 tools/build_sella.py data
     python3 tools/build_optic.py data
     python3 tools/build_carotid.py data
+    python3 tools/build_cord.py data
     python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py`, `build_choroidal.py`, `build_seams.py`, `build_sella.py`, `build_optic.py` and `build_carotid.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py`, `build_choroidal.py`, `build_seams.py`, `build_sella.py`, `build_optic.py`, `build_carotid.py` and `build_cord.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
 worked out again at the end, from the finished brain.
 
@@ -611,8 +613,8 @@ Things to know about the data:
   The left half of the tentorium is a mirror of the right; the dataset has no left half.
 - The dura is three pieces: the lining of the cranial vault, the falx and the tentorium. The
   dataset has no arachnoid or pia, and no skull-base dura; `build_pia.py` works the pia out from the finished
-  brain, 0.3 mm thick so that it can be seen (in life it is well under 0.1 mm). There is still no arachnoid, and no dura below the foramen
-  magnum, so the cord and medulla at C1 are bare to the tools.
+  brain, 0.3 mm thick so that it can be seen (in life it is well under 0.1 mm). There is still no arachnoid.
+  The dataset has no dura below the foramen magnum either; `build_cord.py` adds it (below).
 - In the dataset the brain's parts do not meet: on a cut there were gaps between cortex and
   white matter, between the white matter and the internal capsule, and between the capsule and
   the caudate. The pericallosal arteries ran through the cingulate gyri, and the internal
@@ -753,7 +755,8 @@ Things to know about the data:
   its horizontal part runs 68 degrees from the midline. Two more sides could not be traced among air cells. The canal is
   the same on both sides, since the arteries are mirror images. The dataset's artery is thin, 3 mm; it is now 4 mm in the canal
   (5.8 in men and 5.3 in women on 100 CTs: Gibelli et al., World Neurosurg 2019;121:e419) and narrows to what it was
-  below the skull base and at the cavernous sinus. The venous plexus and the sympathetic nerves round it are not modelled.
+  below the skull base and at the cavernous sinus. From the neck to its end the artery is one smooth tube; its two parts, in the neck
+  and in the skull, share a ring at the opening of the canal. The venous plexus and the sympathetic nerves round it are not modelled.
 - The dataset has no inner ear. `tools/labyrinth.py` adds one: the fluid space of the cochlea,
   the vestibule and the semicircular canals from a micro-CT of a real right temporal bone, as
   three parts in the CN VIII group, hollowed out of each temporal bone (the left is the right
@@ -769,7 +772,12 @@ Things to know about the data:
   through the dura back inside it (`tuck_under_dura`, at most about 5 mm). The dura also runs
   through thick bone in a few spots (the sphenoid wing), where it shows in a craniotomy before
   the bone is fully cut.
-- The medulla runs about 1.5 cm below the foramen magnum; switch the Cervical spine on to see
-  it continue as the cord.
+- In the dataset the medulla ended in a flat stump 1.5 cm below the foramen magnum, with a thinner cord of another colour inside it,
+  and there was no spinal dura and no cervical root. `build_cord.py` draws the lower medulla and the cord as one body, divided at the
+  foramen magnum; switch the Cervical spine on to see the cord. Cord and dural sac have the sizes measured on MRI, and the rootlets the
+  levels, numbers and lengths found in dissections (sources at the head of the script). The roots C1 to C8 each leave in a sleeve
+  of dura, and root and sleeve end together, just past the ganglion. No measurement of the length of the sleeves was found, so that is a
+  choice. The dataset's foramina from C3 to C6 were only 3 to 4 mm high, so up to 2 mm of bone was taken off there.
+- The tools work down to the level of the lower jaw, about C3 to C4. Below that the bone, dura and roots can be looked at but not cut.
 
 For study only. Not for clinical use.
