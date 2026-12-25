@@ -63,7 +63,9 @@
 //    that could have scored up to a few points more before; they stay (2026-12-24)
 // 7 (temporal-lobectomy): closing the sphenoparietal sinus costs 1 out on the convexity and 8 from the temporal pole inward. Before it was
 //    nothing from 45 mm out and 5 nearer the midline. Earlier runs stay (2026-12-24)
-export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 7 };
+// 8 (temporal-lobectomy): the knife's blade through an artery of the dura costs DURAL_ARTERY_HIT for each branch, as the burr does, unless
+//    the bipolar has closed that one first. Before it was nothing. Earlier runs stay (2026-12-24)
+export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 8 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -93,6 +95,7 @@ const ACROSS = [
 const SINCE_4 = { 'temporal-lobectomy': 4 }; // the rules since which that, and a sinus closed before it is cut, count so
 const SINCE_5 = { 'temporal-lobectomy': 5 }; // the rules since which the log tells what the blade cut from what a flap took with it
 const SINCE_7 = { 'temporal-lobectomy': 7 }; // the rules since which closing the sphenoparietal sinus costs what SINUS_BY_POLE says
+const SINCE_8 = { 'temporal-lobectomy': 8 }; // the rules since which the knife through an artery of the dura costs what the burr does
 const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
 const TIME_PER_MIN = 5;       // health (an operation may have its own: `drain`), from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
@@ -180,7 +183,7 @@ const LABBE_BACK = 60;       // mm behind the pole from which on the vein of Lab
 const NERVE_TORN = 15;       // for the aspirator in one of the twelve cranial nerves
 const CRANIAL_NERVE = /^(left|right) (olfactory tract|half of optic chiasm|optic tract|(optic|oculomotor|trochlear|trigeminal|ophthalmic|maxillary|mandibular|abducens|facial|vestibulocochlear|glossopharyngeal|vagus|accessory|hypoglossal) nerve)/i;
 
-// The arteries that run in the dura inside the skull. The burr goes over them for this; they go only with the dura.
+// The arteries that run in the dura inside the skull. The burr goes over them for this, and the knife through them; they go only with the dura.
 const DURAL_ARTERY = /^(?!.*(orbital branch|recurrent|pterygo)).*(mening|superior tympanic|clivus branch|tentorial)/i;
 const DURAL_ARTERY_HIT = 1;
 const SYLVIAN_BRANCH = /^FJ519[56]\b/; // of the superficial middle cerebral veins, those that run off over the frontal and the temporal lobe
@@ -232,7 +235,7 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
   const seen = new Map(); // structure -> how it was reached
   const closed = new Map(); // vessel -> what each closing of it costs
   const took3 = new Map(); // graded part of the brain -> mm3 aspirated
-  const dural = new Map(); // artery of the dura -> how deep the burr was in it
+  const dural = new Map(); // artery of the dura -> how deep the burr was in it, 0 for the knife
   const cut = new Set(); // sphenoparietal sinuses the knife went through, not closed before
   const events = []; // critical events: one for each structure and stroke
   const event = (e, name, how, depth = 0) => {
@@ -253,6 +256,8 @@ export function damage(op, strokes, rules = RULES[op.id], caps = CAPS) {
     // for those; the vessels they reach count as for the burr.
     const soft = e.tool === 'aspirator' || e.tool === 'knife', knife = e.tool === 'knife';
     if (knife) for (const n of new Set([...(e.divided || []), ...(rules >= (SINCE_5[op.id] || 0) ? [] : e.contacts.map((c) => c.name))])) if (/sphenoparietal sinus/i.test(n) && !(closed.has(n) && rules >= (SINCE_4[op.id] || 0))) cut.add(n);
+    // Only those the blade went through, not what is distal to them.
+    if (knife && rules >= (SINCE_8[op.id] || 0)) for (const n of e.crossed || []) if (DURAL_ARTERY.test(n) && !closed.has(n) && !dural.has(n)) dural.set(n, 0);
     const took = Object.values(e.removed || {}).reduce((a, v) => a + v, 0);
     const retracted = !took || op.retract.reduce((a, n) => a + (e.removed[n] || 0), 0) >= took / 2;
     for (const c of e.contacts) {

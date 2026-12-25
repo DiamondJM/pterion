@@ -171,7 +171,7 @@ zero**, as for a critical event, and that goes on the leaderboard.
 | Brain | 3 a millimetre and more for repeated contact; double for the brainstem and spinal cord; at most 30 |
 | Large vessels, dural sinuses, cranial nerves | 3 for touching one, and 4 a millimetre |
 | Small vessels | first millimetre free, then 1.5 a millimetre |
-| Arteries of the dura inside the skull (the middle meningeal and the like) | 1 for each branch the burr goes through, to the depth at which the dura opens |
+| Arteries of the dura inside the skull (the middle meningeal and the like) | 1 for each branch the burr goes through, to the depth at which the dura opens, or the dural knife crosses |
 | Vessels closed with the bipolar | by the width of the vessel at that point: 0.15 to 1.4 for a small one, 0.15 for the far end of a large one, up to 12 for a trunk or the Sylvian veins, but for their side branches over the frontal and temporal lobes, which count as small ones. A vein of Labbé counts as a trunk from 6 cm behind the temporal pole on, and as a small vessel nearer the pole. A vein of Trolard: 10 within 2 cm of the superior sagittal sinus, as a small vessel further out. The front third of the superior sagittal sinus: 8. The sphenoparietal sinus: 5 less than 45 mm from the midline, nothing further out. Nothing for the meningeal vessels or the inferior sagittal, occipital, marginal and petrosal sinuses |
 | Structures in the orbit | 1 for touching one, and 3 a millimetre; at most 20 |
 | Bone taken outside the field, in the pterional, orbitozygomatic and temporal lobectomy | a full frontotemporal bone flap is inside the field: about 11 by 9 cm, from the middle fossa floor to 6 cm above the pterion, and no nearer than 12 mm to the midline. Beyond it the first 10 cm³ is free, then 1 a cm³; at most 20 |
@@ -333,7 +333,7 @@ What is different here:
 | --- | --- |
 | Time | 1 safety a minute, not 5 |
 | Closing the sphenoparietal sinus with the bipolar | 1 on the lateral convexity, 8 at the temporal pole or nearer the midline (within 38 mm of it). Closing it again costs nothing more |
-| Opening the dura | costs nothing. The knife's blade through the sphenoparietal sinus costs 8, unless the bipolar has closed that sinus first. A sinus that folds back on a flap costs nothing |
+| Opening the dura | costs nothing for the dura itself. The knife's blade through an artery of the dura (the middle meningeal and the like) costs 1 for each branch it crosses, unless the bipolar has closed that branch first. The knife's blade through the sphenoparietal sinus costs 8, unless the bipolar has closed that sinus first. A sinus that folds back on a flap costs nothing |
 | Between 4 and 5 cm | free to take, earns nothing. So are the rest of the amygdala, the fornix, and white matter within 4 mm of the temporal lobe, where its stem is cut |
 | Temporal lobe taken past 5 cm | 1 a cm³, at most 15 |
 | Hippocampus and parahippocampal gyrus taken past 5 cm | 4 a cm³, at most 12 |

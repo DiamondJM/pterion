@@ -1051,6 +1051,7 @@ const live = (drag) => ({
   contacts: [...drag.contacts].map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: h.depth, shown: h.shown, ...(h.mm3 ? { mm3: h.mm3 } : {}) })),
   ...(drag.closed?.length ? { coagulated: drag.closed.map(atlas.closedAs) } : {}),
   ...(drag.divided?.names.size ? { divided: [...drag.divided.names] } : {}),
+  ...(drag.divided?.crossed ? { crossed: [...drag.divided.crossed] } : {}),
 });
 
 const known = (h) => (h.heading.startsWith('stray') || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount

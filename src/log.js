@@ -9,6 +9,7 @@
 //               freed (mm3 of bone that came loose, advanced mode), blocked (the advanced
 //               craniotome met bone too thick for it), torn (mm2 of dura opened), undone (set later by an undo),
 //               divided [names] (vessels on the dura that were cut where the knife or the burr went through it),
+//               crossed [names] (of those, the ones the knife's blade itself went through; the others were distal to them),
 //               onFlap [names] (vessels on the dura that went whole with a flap the knife let fold back),
 //               severed [names] (vessels the burr went through, or the aspirator tore by being held on them),
 //               coagulated [{ name, id, kind, group, at, width, along, shown, sinus }] (vessels the bipolar closed: where, how wide

@@ -3036,7 +3036,7 @@ function duraNearest([x, y, z], reach) {
  * The vessels that run on the dura go where it has been opened (see bipolar.js). Where the knife or the burr went
  * through it they are cut, and what is distal to that goes too. `folded`: a flap has been reflected, and those on it
  * go out of sight with it, whole. Kept in `drag.divided`, if there is a stroke, to be undone with it; its `names` are
- * those that were cut, `drag.onFlap` those that went with a flap.
+ * those that were cut or went for being distal to a cut, its `crossed` only the former, `drag.onFlap` those that went with a flap.
  */
 function duraTakes(drag = null, folded = false) {
   if (!torn.active) return;
@@ -3048,6 +3048,7 @@ function duraTakes(drag = null, folded = false) {
     for (const id of did.ids) drag.divided.ids.push(id);
     const names = folded ? (drag.onFlap ||= new Set()) : drag.divided.names;
     for (const p of did.parts) names.add(p.name);
+    if (!folded) for (const p of did.crossed) (drag.divided.crossed ||= new Set()).add(p.name);
     if (hooks.contact) hooks.contact(drag);
   }
   vesselsWent(did.parts);
@@ -4516,7 +4517,7 @@ function finishKnife(drag) {
     const contacts = [...drag.contacts]
       .map(([p, h]) => ({ name: p.name, kind: p.kind, group: p.group, depth: Math.round(h.depth * 10) / 10, samples: h.samples, shown: h.shown }))
       .sort((a, b) => b.depth - a.depth);
-    event = log.add('stroke', { tool: 'knife', ms: Math.round(performance.now() - drag.began), removed: {}, contacts, length: Math.round(length), reflected: Math.round(opened), ...(drag.divided?.names.size ? { divided: [...drag.divided.names] } : {}), ...(drag.onFlap ? { onFlap: [...drag.onFlap] } : {}) });
+    event = log.add('stroke', { tool: 'knife', ms: Math.round(performance.now() - drag.began), removed: {}, contacts, length: Math.round(length), reflected: Math.round(opened), ...(drag.divided?.names.size ? { divided: [...drag.divided.names] } : {}), ...(drag.divided?.crossed ? { crossed: [...drag.divided.crossed] } : {}), ...(drag.onFlap ? { onFlap: [...drag.onFlap] } : {}) });
   }
   if (holes || mine.length) pushCarveUndo(null, event, holes, null, mine.length ? mine : null, drag.divided);
   if (hooks.stroke) hooks.stroke(null, holes, null, drag.divided?.marks, null);

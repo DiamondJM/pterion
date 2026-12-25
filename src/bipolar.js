@@ -192,20 +192,21 @@ export class Coagulation {
   /**
    * The dura has been cut: what ran on it there is cut through, and goes with all distal to it. `nearest(c, reach)` is the point of the
    * dura nearest c, or null; `open([x, y, z])` whether the dura is open there. Returns null if nothing
-   * went, or { marks, ids, parts }.
+   * went, or { marks, ids, parts, crossed }: `crossed` are the parts cut through, `parts` all that lost something.
    */
   cutWith(nearest, open) {
-    const { tree } = this.onDura(nearest) && this, marks = [], ids = [];
+    const { tree } = this.onDura(nearest) && this, marks = [], ids = [], crossed = new Set();
     for (const rest of this.resting) {
       const { id } = rest;
       if (tree.gone[id] || !this.bared(rest, open)) continue;
       const s = tree.nodes[id], v = tree.vessels[s.vessel];
+      crossed.add(this.parts[s.vessel]);
       marks.push([this.parts[s.vessel].id, v.vert[s.points[0] - v.first], 'cut']);
       ids.push(...tree.coagulate(id, true));
     }
     if (!ids.length) return null;
     this.marks.push(...marks);
-    return { marks, ids, parts: this.trim(ids) };
+    return { marks, ids, parts: this.trim(ids), crossed: [...crossed] };
   }
 
   /**

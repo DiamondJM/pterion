@@ -154,9 +154,10 @@ Crossing a great venous sinus with it is a critical event (see Compete), and a n
 
 The meningeal vessels and the sphenoparietal sinus run on the outside of the dura (`duraTakes`). Where the knife's
 blade or the burr goes through the dura under one, it is cut there, and goes with everything distal to it as with the
-bipolar; the log lists it as `divided`. What lies on a flap is not cut: it folds back with the flap, whole and out of
+bipolar; the log lists it as `divided`, and those the knife's blade itself went through as `crossed`. What lies on a flap is not cut: it folds back with the flap, whole and out of
 sight, and what lies beyond the flap stays (`foldWith` in `src/bipolar.js`); the log lists it as `onFlap`. In a
-Compete run a meningeal vessel costs nothing beyond the dura itself, and the sinus only where the blade cuts it. The
+Compete run the knife's blade costs a point for each meningeal branch it goes through, unless the bipolar has closed that one
+first, and the sinus counts only where the blade cuts it. The
 other sinuses do not go. Hiding the dura is not opening it, and leaves them where they are. Until the dura is open the burr
 goes over the arteries among them without cutting them; a Compete run takes a point for each branch it gets that deep into.
 
