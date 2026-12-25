@@ -59,7 +59,7 @@ export class Coagulation {
     if (this.tree) return this.tree;
     this.whole = this.parts.map((p) => {
       const g = p.mesh.geometry;
-      return { position: g.attributes.position, normal: g.attributes.normal, index: g.index, bvh: null };
+      return { position: g.attributes.position, normal: g.attributes.normal, index: g.index, bvh: p.bvh || null };
     });
     // A large one with a zone is a branch all the same (the oculomotor nerve's, in the orbit).
     this.tree = new VesselTree(this.parts.map((p, k) => ({
@@ -258,12 +258,22 @@ export class Coagulation {
   /** Make marks again, in order. Those that mean nothing here are passed over. */
   apply(marks) {
     if (!Array.isArray(marks)) return;
-    const byId = new Map(this.parts.map((p) => [p.id, p])), folded = [];
+    const byId = new Map(this.parts.map((p) => [p.id, p])), changed = [];
     for (const m of marks.slice(0, 4000)) {
       if (!Array.isArray(m) || !byId.has(m[0]) || !Number.isInteger(m[1])) continue;
-      if (m[2] === 'fold') this.fold(byId.get(m[0]), m, folded); else this.close(byId.get(m[0]), m[1], m);
+      const part = byId.get(m[0]);
+      if (m[2] === 'fold') this.fold(part, m, changed);
+      else {
+        // Replay the tree in order, but rebuild each affected mesh only once at the end.
+        // Unlike an interactive close, replay needs neither a calibre measurement nor a
+        // redraw for every mark (one vessel can have many marks in the same recording).
+        const tree = this.ready(), k = this.index.get(part);
+        if (!(m[1] >= 0 && m[1] < this.whole[k].position.count)) continue;
+        const ids = tree.coagulate(tree.sliceAt(k, m[1]), m[2] === 'cut');
+        if (ids.length) { this.marks.push(m); changed.push(...ids); }
+      }
     }
-    if (folded.length) this.trim(folded);
+    if (changed.length) this.trim(changed);
   }
   /** Take the one slice at a mark that foldWith made, and add it to `ids`. The meshes are left to the caller (trim). */
   fold(part, mark, ids) {

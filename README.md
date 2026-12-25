@@ -500,6 +500,14 @@ anew, that zone is 16% larger. They were kept, since no bone had changed and the
 rebuild that leaves the bone alone, put them back with `git checkout data/compete`
 (but not the temporal lobectomy's, which follow the brain).
 
+## Rendering and performance checks
+
+`src/tissue.js` shares one 32 KiB surface-detail volume across the anatomy. Bone stays matte; brain and vessels have a thin clearcoat. Detail fades below pixel size and changes shading only. The existing clipping, selection and tool geometry remain in use.
+
+Run `node tools/test-loading.mjs`, `node tools/check-grid.mjs`, `node tools/check-dura.mjs`, and `node tools/check-shaders.mjs` for CPU regression checks. Shader composition checks do not replace browser GPU and visual checks.
+
+`python3 tools/build-preview.py --output /tmp/pterion-preview.html` bundles the checkout as a single offline HTML file, with local scores and no accounts or telemetry. Keep this generated preview out of source control.
+
 ## Publishing
 
 The site is served by GitHub Pages from the `main` branch of this repository; pushing to `main`

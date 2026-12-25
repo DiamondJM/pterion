@@ -1,5 +1,6 @@
 import { VOXEL } from './carve.js';
 import { MeshBVH } from './bvh.js';
+import { columnIndex, interiorCrossings } from './grid-columns.js';
 
 // Which cells of the carve volume are bone, and which bone.
 //
@@ -27,13 +28,11 @@ const SCRAP_LIMIT = 4000;
 const SUTURE_HOLD = 0.5;
 /** The most removed cells followed from a cut looking for a hole wide enough (see room). */
 const ROOM_LIMIT = 200000;
-// A crossing that lands exactly on an edge between two triangles can be counted twice or not
-// at all, so the lines are nudged off the cell centres, and nudged again if the count is odd.
-const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
 /** Where in a cell, across y and z, the lines go that measure how much of it is bone (see showSolid). */
 const SUB = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
 /** Edge length (in voxels) of each lazy tile for carve.solid (8 voxels = 6.4 mm). */
 const SOLID_TILE = 8;
+const NO_COLUMNS = [];
 
 export class BoneGrid {
   constructor(carve) {
@@ -43,6 +42,8 @@ export class BoneGrid {
     this.filled = new Uint8Array(carve.ny * carve.nz);  // columns worked out so far
     this.next = 0;                                      // where fill() has got to
     this.bones = [];
+    this.columns = () => NO_COLUMNS;
+    this.crossings = [];
     this.bonesKey = '';
     this.solidKey = '';                                 // bone set currently held in carve.solid
     this.txN = Math.ceil(carve.nx / SOLID_TILE);
@@ -57,6 +58,7 @@ export class BoneGrid {
   /** @param parts the bone parts the tools can work on (each with name, mesh and a lazily built bvh) */
   setBones(parts) {
     this.bones = parts.slice(0, 250);
+    this.columns = columnIndex(this.bones, this.carve, VOXEL);
     this.bonesKey = this.bones.map((p) => p.id).join();
     this.owner.fill(0);
     this.filled.fill(0);
@@ -158,12 +160,7 @@ export class BoneGrid {
 
   /** Where a line along x from ox enters and leaves a bone, in pairs; empty if that cannot be told. */
   inside(p, ox, y, z) {
-    for (const [jy, jz] of NUDGE) {
-      const raw = p.bvh.crossings(ox, y + jy, z + jz, 1, 0, 0);
-      const ts = raw.filter((t, k) => k === 0 || t - raw[k - 1] > 1e-4);
-      if (ts.length % 2 === 0) return ts;
-    }
-    return []; // leave a pinhole here rather than risk a false streak of bone
+    return interiorCrossings(p.bvh, ox, y, z, this.crossings);
   }
 
   /** Work out one column of cells, if it has not been done. */
@@ -176,7 +173,7 @@ export class BoneGrid {
     const row = y * c.nx + z * c.nx * c.ny;
     const ox = c.min.x - 1;
     const cy = c.min.y + (y + 0.5) * VOXEL, cz = c.min.z + (z + 0.5) * VOXEL;
-    for (let b = 0; b < this.bones.length; b++) {
+    for (const b of this.columns(y, z)) {
       const p = this.bones[b], g = p.mesh.geometry, bb = g.boundingBox;
       if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
       if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);

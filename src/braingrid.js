@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VOXEL, sendCells } from './carve.js';
 import { MeshBVH } from './bvh.js';
+import { columnIndex, interiorCrossings } from './grid-columns.js';
 
 // Which cells of the grid are brain, and which part of it, for the aspirator and the burr.
 //
@@ -44,7 +45,6 @@ function apart(p, q) {
 /** 1 for the gyri over the Sylvian fissure, 2 for those under it, 3 for white matter, else 0 (see `leak`). */
 const bank = (p) => (p.group === 'Frontal lobe' || /postcentral gyrus/i.test(p.name) ? 1 : p.group === 'Temporal lobe' ? 2 : /cerebral white matter/i.test(p.name) ? 3 : 0);
 
-const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
 /** How pale each tissue's cut face is (see brainWallUniforms in carve.js). */
 const TONE = { nucleus: 0, grey: 0.4, limbic: 0.55, white: 1 };
 const TILE = 8;
@@ -55,6 +55,8 @@ export class BrainGrid {
     this.vol = vol;
     const { nx, ny, nz } = vol, n = nx * ny * nz;
     this.parts = parts.slice(0, 250);
+    this.columns = columnIndex(this.parts, vol, VOXEL);
+    this.crossings = [];
     this.tone = this.parts.map((p) => Math.round(255 * (TONE[p.matKey] ?? 0.4)));
     this.n1 = this.parts.length + 1;
     this.apart = new Uint8Array(this.n1 * this.n1); // by owner of one cell * n1 + owner of the next
@@ -82,12 +84,7 @@ export class BrainGrid {
 
   /** Where a line along x enters and leaves a part, in pairs; empty if that cannot be told. */
   inside(p, ox, y, z) {
-    for (const [jy, jz] of NUDGE) {
-      const raw = p.bvh.crossings(ox, y + jy, z + jz, 1, 0, 0);
-      const ts = raw.filter((t, k) => k === 0 || t - raw[k - 1] > 1e-4);
-      if (ts.length % 2 === 0) return ts;
-    }
-    return [];
+    return interiorCrossings(p.bvh, ox, y, z, this.crossings);
   }
 
   /** Work out one column of cells (its number is y + z * ny), if it has not been done. */
@@ -98,7 +95,7 @@ export class BrainGrid {
     if (y < 1 || z < 1 || y > v.ny - 2 || z > v.nz - 2) return; // the outer layer stays empty
     const row = y * v.nx + z * v.nx * v.ny, ox = v.min.x - 1;
     const cy = v.min.y + (y + 0.5) * VOXEL, cz = v.min.z + (z + 0.5) * VOXEL;
-    for (let b = 0; b < this.parts.length; b++) {
+    for (const b of this.columns(y, z)) {
       const p = this.parts[b], g = p.mesh.geometry, bb = g.boundingBox;
       if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
       if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
