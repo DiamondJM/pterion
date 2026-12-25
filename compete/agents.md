@@ -81,6 +81,7 @@ width and height. If the page has changed size since, the stroke is refused: tak
 screenshot and read the points again.
 
 **Strokes.** A third number holds the pointer still at that point for so many milliseconds.
+The page's Speed slider is for people with a mouse; a stroke of yours goes to the pixels you give.
 Other options: `speed` in pixels per second (140 unless you say otherwise), `button: 'right'` to
 move the view sideways, `shift: true` to spin it in its own plane. A stroke is cut off after 20
 seconds. You see what it did only afterwards, so take a screenshot before you build on it.

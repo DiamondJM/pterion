@@ -62,6 +62,7 @@ does to a site after its graphics have crashed there, the page says so and shows
 | Take brain away slowly | Aspirator (U): press and drag on brain where the dura is open; Size sets the tip |
 | Close a vessel | Bipolar (P): press on an artery or vein; what lies distal to that point goes with it |
 | Make the craniotome cut lines, from burr holes and bone edges | Advanced craniotome, under the tool buttons (off by default) |
+| Make the tools go further than the hand | Speed, under the tool buttons (1× to 4×, 2× at first): how far a pressed tool travels for each movement of the mouse or trackpad. Fingers, pens and agents' strokes are always 1× |
 | Undo a cut or a removal | Undo (Z) |
 | Put all cut bone, dura, brain and vessels back | Restore anatomy |
 | See what the tools touched | Tool log, under the tools; Save writes it to a file |

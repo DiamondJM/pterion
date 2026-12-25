@@ -248,6 +248,8 @@ kbd {
 .topbar-mod-label { font: 500 10.5px/1 var(--mono); color: var(--muted); flex: none; }
 .topbar-mod-slider input[type=range] { width: 88px; height: 4px; accent-color: var(--accent); cursor: pointer; touch-action: none; }
 .topbar-mod-slider output { min-width: 34px; text-align: right; font: 600 11px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); flex: none; }
+#topbar #tool-speed-row input[type=range] { width: 52px; }
+#tool-speed-row output { min-width: 27px; }
 
 /* Theme switch */
 .theme-switch {
@@ -572,6 +574,9 @@ body.competing:not(.soft-tissue) #tool [data-train-only], body.watching #tool [d
 #tool-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 4; }
 #tool-overlay path { fill: rgba(232, 116, 59, 0.14); stroke: var(--stage-accent); stroke-width: 1.5; stroke-dasharray: 5 4; stroke-linejoin: round; }
 #tool-overlay circle { fill: none; stroke: #fff; stroke-width: 1.25; opacity: 0.85; }
+#tool-overlay #tool-tip path { stroke: #fff; stroke-width: 1.25; stroke-dasharray: none; }
+#tool-overlay #tool-tip path:first-child { stroke: #0A090B; stroke-width: 3; opacity: 0.6; }
+#view.steering { cursor: none !important; }
 /* Teaching arrows (Train only): pointer-events only while drawing them, so they can be clicked away. */
 #arrow-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 4; }
 #arrow-overlay path {
@@ -737,6 +742,11 @@ body.competing:not(.soft-tissue) #tool [data-train-only], body.watching #tool [d
 }
 
 /* ---------- Responsive Breakpoints ---------- */
+@media (max-width: 1360px) {
+  #topbar .topbar-mod-slider { padding: 0 8px; gap: 6px; }
+  #topbar .topbar-mod-slider input[type=range] { width: 56px; }
+  #topbar #tool-speed-row input[type=range] { width: 44px; }
+}
 @media (max-width: 1180px) { .stage-status-hint { display: none; } }
 
 @media (max-width: 1120px) {

@@ -2252,6 +2252,43 @@ function updateHighlightCut() {
 const overlay = $('#tool-overlay');
 const lassoPath = overlay.querySelector('path');
 const burrRing = overlay.querySelector('circle');
+const toolTip = overlay.querySelector('#tool-tip');
+
+// A drag right across the head can be longer than a trackpad. So with a mouse or trackpad the tool goes further than the
+// hand does, `toolSpeed` times as far, from where it was pressed; the cursor is hidden meanwhile and a cross drawn where
+// the tool is. A finger or pen stays on the tool, and so does a stroke that a program draws (compete/agent.js).
+const HAS_MOUSE = matchMedia('(any-pointer: fine)');
+const SPEED_KEY = 'pterion-tool-speed';
+let toolSpeed = 2;
+try { const kept = Number(localStorage.getItem(SPEED_KEY)); if (kept >= 1 && kept <= 4) toolSpeed = kept; } catch { /* private window */ }
+$('#tool-speed').addEventListener('input', (e) => {
+  toolSpeed = Number(e.target.value);
+  try { localStorage.setItem(SPEED_KEY, toolSpeed); } catch { /* private window */ }
+  syncToolUI();
+});
+
+/** What steer() has to know of a stroke that begins with `e`. */
+const steering = (e) => ({ speed: e.isTrusted && e.pointerType === 'mouse' ? toolSpeed : 1, cursor: [e.clientX, e.clientY], tip: [e.clientX, e.clientY] });
+
+/** Where the tool is, now that the cursor of the stroke under way has come to `e`. */
+function steer(e) {
+  const drag = toolDrag, { clientX: x, clientY: y } = e;
+  if (drag.speed === 1) return [x, y];
+  const r = stage.getBoundingClientRect(), [cx, cy] = drag.cursor, [tx, ty] = drag.tip;
+  drag.cursor = [x, y];
+  drag.tip = [clamp(tx + (x - cx) * drag.speed, r.left, r.right), clamp(ty + (y - cy) * drag.speed, r.top, r.bottom)];
+  toolTip.setAttribute('transform', `translate(${drag.tip[0] - r.left} ${drag.tip[1] - r.top})`);
+  toolTip.setAttribute('visibility', 'visible');
+  canvas.classList.add('steering');
+  return drag.tip;
+}
+
+function endSteering(drag) {
+  if (drag.speed === 1) return;
+  toolTip.setAttribute('visibility', 'hidden');
+  canvas.classList.remove('steering');
+  [pointer.x, pointer.y] = drag.cursor;
+}
 const vRayO = new THREE.Vector3(), vRayD = new THREE.Vector3(), vRun = new THREE.Vector3();
 let toolDrag = null;
 
@@ -2449,9 +2486,12 @@ function syncToolUI() {
   $('#cusa-size-row').hidden = state.tool !== 'aspirator';
   $('#cusa-size-out').textContent = `${(state.cusaRadius * 2).toFixed(0)} mm`;
   const advRow = $('#tool-advanced-row');
-  if (advRow) advRow.hidden = state.tool !== 'craniotome';
+  if (advRow) advRow.hidden = state.tool !== 'craniotome' || state.compete;
+  $('#tool-speed-row').hidden = state.tool === 'pointer' || !HAS_MOUSE.matches;
+  $('#tool-speed').value = toolSpeed;
+  $('#tool-speed-out').textContent = `${toolSpeed}×`;
   const opts = $('#tool-options');
-  if (opts) opts.hidden = !(state.tool === 'burr' || state.tool === 'aspirator' || (state.tool === 'craniotome' && !state.compete));
+  if (opts) opts.hidden = [...opts.children].every((row) => row.hidden);
   $('#tool-advanced').checked = state.advanced;
   syncTopbarScroll();
   const hint = $('#tool-hint'), help = $('#tool-help');
@@ -2619,7 +2659,7 @@ function toolDown(e, held = false) {
     controls.enabled = false;
     if (e.pointerType === 'touch' && !held) { holdTool(e); return; }
     toolDrag = {
-      id: e.pointerId, tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
+      ...steering(e), id: e.pointerId, tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
       began: performance.now(), contacts: new Map(), giving: [], torn: 0, lines: [], closed: [], off: 0, bit: 0, cutting: true,
     };
     pointer.x = e.clientX; pointer.y = e.clientY;
@@ -2655,7 +2695,7 @@ function toolDown(e, held = false) {
   controls.enabled = false;
   if (e.pointerType === 'touch' && !held) { holdTool(e); return; }
   toolDrag = {
-    id: e.pointerId, tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
+    ...steering(e), id: e.pointerId, tool: state.tool, pts: [[e.clientX, e.clientY]], last: null, timer: 0, moved: 0, depth: null, at: null, push: 0,
     kerf, lifted: false, blocked: false, cutting: false, began: performance.now(), contacts: new Map(), giving: [], torn: 0,
   };
   pointer.x = e.clientX; pointer.y = e.clientY;
@@ -2706,23 +2746,27 @@ function dropTip() {
 
 function onToolMove(e) {
   if (!toolDrag || e.pointerId !== toolDrag.id) return;
-  pointer.x = e.clientX; pointer.y = e.clientY;
+  const [fx, fy] = toolDrag.tip, [x, y] = steer(e);
+  pointer.x = x; pointer.y = y;
   const [lx, ly] = toolDrag.pts[toolDrag.pts.length - 1];
   if (toolDrag.tool === 'burr') {
     toolDrag.moved = performance.now();
-    burrAt(e.clientX, e.clientY);
+    // Going further than the hand, it takes a long move in steps, or a fast drag would leave dots and no groove.
+    const n = toolDrag.speed === 1 ? 1 : Math.min(12, Math.ceil(Math.hypot(x - fx, y - fy) * mmPerPixel(toolDrag.depth || camera.position.distanceTo(controls.target)) / (2 * state.burrRadius)));
+    for (let k = 1; k < n && toolDrag; k++) burrAt(fx + (x - fx) * k / n, fy + (y - fy) * k / n);
+    burrAt(x, y);
   } else if (toolDrag.tool === 'aspirator') {
     toolDrag.moved = performance.now();
-    cusaAt(e.clientX, e.clientY);
+    cusaAt(x, y);
   } else if (toolDrag.tool === 'bipolar') {
-    bipolarAt(e.clientX, e.clientY);
+    bipolarAt(x, y);
   } else if (toolDrag.tool === 'knife') {
-    knifeTo(e.clientX, e.clientY);
+    knifeTo(x, y);
   } else if (toolDrag.kerf) {
-    if (toolDrag.cutting) kerfTo(e.clientX, e.clientY);
-    else if (!toolDrag.lifted) kerfSeek(e.clientX, e.clientY);
-  } else if (Math.hypot(e.clientX - lx, e.clientY - ly) > 3) {
-    toolDrag.pts.push([e.clientX, e.clientY]);
+    if (toolDrag.cutting) kerfTo(x, y);
+    else if (!toolDrag.lifted) kerfSeek(x, y);
+  } else if (Math.hypot(x - lx, y - ly) > 3) {
+    toolDrag.pts.push([x, y]);
     drawLasso();
   }
 }
@@ -2735,6 +2779,7 @@ function onToolEnd(e) {
   const drag = toolDrag;
   toolDrag = null;
   clearInterval(drag.timer);
+  endSteering(drag);
   if (!touchHold) controls.enabled = !anim;
   lassoPath.setAttribute('d', '');
   if (drag.kerf) {
@@ -4362,12 +4407,13 @@ function cusaAt(clientX, clientY) {
   drag.depth = hit.t;
   drag.at = [clientX, clientY];
   const c = hit.c, dir = hit.dir, last = drag.last;
-  if (hooks.tool) hooks.tool('aspirator', r, c, null, !!last && last.distanceTo(c) < 4 * r);
+  const along = 4 * r * drag.speed; // mm: a move no longer than this is one stroke, filled in between
+  if (hooks.tool) hooks.tool('aspirator', r, c, null, !!last && last.distanceTo(c) < along);
   if (last) {
     const gap = last.distanceTo(c);
     // Nor does it take what lies on the way if there is pia between here and there.
     const tip = dir.clone().multiplyScalar(r - CUSA_BITE), to = hit.p;
-    if (gap < 4 * r && !piaBetween(piaParts(), tip.add(last), to.x, to.y, to.z) && !seamBetween(piaParts(), tip, to.x, to.y, to.z)) {
+    if (gap < along && !piaBetween(piaParts(), tip.add(last), to.x, to.y, to.z) && !seamBetween(piaParts(), tip, to.x, to.y, to.z)) {
       for (let k = 1, n = Math.floor(gap / (0.5 * r)); k < n; k++) {
         // Drawn quickly over a vessel or the choroid plexus, it does not take what is under that either.
         const x = from[0] + (clientX - from[0]) * k / n, y = from[1] + (clientY - from[1]) * k / n, over = vesselUnder(x, y, r, hit.t);

@@ -438,6 +438,11 @@
           <input type="range" id="cusa-size" min="0" max="3" step="1" value="1" aria-label="Aspirator tip size">
           <output id="cusa-size-out">3 mm</output>
         </div>
+        <div class="topbar-mod-slider" id="tool-speed-row" hidden title="How far the tool travels for each movement of the mouse or trackpad while you press. At 1× it stays under the cursor.">
+          <span class="topbar-mod-label">Speed</span>
+          <input type="range" id="tool-speed" min="1" max="4" step="0.5" value="2" aria-label="Tool speed">
+          <output id="tool-speed-out">2×</output>
+        </div>
       </div>
     </div>
 
@@ -496,7 +501,7 @@
         <div id="loading"><div class="bar"><i id="loading-bar"></i></div><span id="loading-text">Loading anatomy</span></div>
         <div id="tooltip" hidden></div>
         <div id="train-note" role="status" hidden></div>
-        <svg id="tool-overlay"><path d=""/><circle r="0" visibility="hidden"/></svg>
+        <svg id="tool-overlay"><path d=""/><circle r="0" visibility="hidden"/><g id="tool-tip" visibility="hidden"><path d="M-9 0H9M0-9V9"/><path d="M-9 0H9M0-9V9"/></g></svg>
         <svg id="arrow-overlay" aria-hidden="true"></svg>
 
         <div id="info" class="stage-card" hidden>
