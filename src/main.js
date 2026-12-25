@@ -855,6 +855,8 @@ function warmSectionShaders() {
   try {
     state.section.on = true;
     applySectionMode();
+    // Prepare the cut-outline geometry too, without changing the user's selection.
+    setHighlight(highlight.selected, parts.find(p => p.capKey === 'bone' && p.mesh.visible && boxSideOfClip(p.mesh.geometry.boundingBox) === 0));
     renderHighlightMask(true);
     // A render target would compile different output-color/tone-mapping variants.
     renderer.render(scene, camera);
@@ -862,6 +864,8 @@ function warmSectionShaders() {
     state.section.on = on;
     canvas.style.visibility = visibility;
     applySectionMode();
+    updateHighlightCut();
+    renderHighlightMask();
     // Restore the requested view before yielding, even if C was pressed during load.
     renderer.render(scene, camera);
   }
