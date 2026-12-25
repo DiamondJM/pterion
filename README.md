@@ -476,6 +476,7 @@ Only the owner can read either, signed in, on My Account (`src/compete/owner.js`
                          the brainstem and cerebellum, and white matter that lies bare in the Sylvian fissure
     tools/build_sella.py  lays the dura of the sella and the dorsum on the bone, and seats the pituitary in it
     tools/build_optic.py  makes the optic nerves, chiasm and tracts one body, still in its six named parts
+    tools/build_carotid.py  bores the carotid canals, after open CT scans, and leads the internal carotids through them
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
@@ -506,9 +507,10 @@ some minutes. Run it in this order:
     python3 tools/build_seams.py data
     python3 tools/build_sella.py data
     python3 tools/build_optic.py data
+    python3 tools/build_carotid.py data
     python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py`, `build_choroidal.py`, `build_seams.py`, `build_sella.py` and `build_optic.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py`, `build_choroidal.py`, `build_seams.py`, `build_sella.py`, `build_optic.py` and `build_carotid.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
 worked out again at the end, from the finished brain.
 
@@ -561,6 +563,9 @@ Scientific Data 2024;11:1329, https://doi.org/10.5281/zenodo.13893419), scan P12
 The courses of the anterior choroidal artery and the inferior choroid vein were drawn after the 7-tesla angiograms and
 vein scans of three people in StudyForrest (OpenNeuro ds000113, https://openneuro.org/datasets/ds000113). None of their
 data is in here.
+
+The course of the carotid canal was measured on six CT scans from two CC BY 4.0 datasets: skulls A0031 to A0035 of MUG500+ (above),
+and "CT Dataset of a Human Head" (https://doi.org/10.5281/zenodo.3374839), 0.625 mm slices. None of their data is in here.
 
 Things to know about the data:
 
@@ -739,6 +744,16 @@ Things to know about the data:
   below), set against the labyrinth: over the cochlea, under the lateral semicircular canal and
   over the oval window. The facial canal itself is not bored, so inside the bone the nerve shows
   only once the bone over it is drilled away or the skull is made see-through.
+- In the dataset the internal carotid artery came into the skull between the petrous bone and the clivus, as if through the
+  foramen lacerum, and cut through the edge of the petrous bone on the way. The carotid canal was only a pit in the underside of
+  that bone. `build_carotid.py` bores it on from the pit as a canal 5.2 mm wide: up in front of the jugular foramen, then
+  forward and medially below and in front of the cochlea, to the apex, 22 mm in all. The artery goes through it, passes over the
+  foramen lacerum, and joins its old course at the entrance to the cavernous sinus. The course is the mean of ten
+  canals on six thin CT scans (0.625 and 0.75 mm) laid on this skull; it is 2.3 mm from each of them on average, and
+  its horizontal part runs 68 degrees from the midline. Two more sides could not be traced among air cells. The canal is
+  the same on both sides, since the arteries are mirror images. The dataset's artery is thin, 3 mm; it is now 4 mm in the canal
+  (5.8 in men and 5.3 in women on 100 CTs: Gibelli et al., World Neurosurg 2019;121:e419) and narrows to what it was
+  below the skull base and at the cavernous sinus. The venous plexus and the sympathetic nerves round it are not modelled.
 - The dataset has no inner ear. `tools/labyrinth.py` adds one: the fluid space of the cochlea,
   the vestibule and the semicircular canals from a micro-CT of a real right temporal bone, as
   three parts in the CN VIII group, hollowed out of each temporal bone (the left is the right

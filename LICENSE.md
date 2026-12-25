@@ -38,6 +38,9 @@ in `data/`) come from two datasets of CT scans licensed under
 - the ethmoid cells, from the NasalSeg dataset, scan P126 (Zhang et al., Scientific Data 2024;11:1329),
   [doi:10.5281/zenodo.13893419](https://doi.org/10.5281/zenodo.13893419).
 
+The course of the carotid canals was measured on skulls A0031 to A0035 of MUG500+ (above) and on "CT Dataset of a Human Head"
+([doi:10.5281/zenodo.3374839](https://doi.org/10.5281/zenodo.3374839)), both CC BY 4.0. None of their data is included.
+
 The scans were moved, turned, scaled and bent to fit this skull, and the air in them was made into surfaces, smoothed and
 held inside its bones (`tools/build_sinuses.py`).
 
