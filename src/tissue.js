@@ -14,8 +14,8 @@ const FINISH = {
   pia: { ...MOIST, color: 0xce9e92, roughness: 0.46, clearcoat: 0.7, clearcoatRoughness: 0.12 },
   dura: { color: 0xcfc9c4, roughness: 0.62, clearcoat: 0.12, clearcoatRoughness: 0.35 },
   artery: { ...MOIST, color: 0xa5322d, roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.17 },
-  vein: { ...MOIST, color: 0x65585f, roughness: 0.44, clearcoat: 0.48, clearcoatRoughness: 0.18 },
-  sinus: { ...MOIST, color: 0x555e69, roughness: 0.46, clearcoat: 0.42, clearcoatRoughness: 0.2 },
+  vein: { ...MOIST, color: 0x3460cc, roughness: 0.44, clearcoat: 0.48, clearcoatRoughness: 0.18 },
+  sinus: { ...MOIST, color: 0x3f86e0, roughness: 0.46, clearcoat: 0.42, clearcoatRoughness: 0.2 },
   nerve: { color: 0xe7d296, roughness: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.32 },
 };
 
