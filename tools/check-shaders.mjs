@@ -9,6 +9,7 @@ registerHooks({ resolve(specifier, context, next) {
 const THREE = await import('three');
 const tissue = await import('../src/tissue.js');
 const carve = await import('../src/carve.js');
+const { LightingEnvironment } = await import('../src/lighting.js');
 
 // Construct the production materials without starting the app. Checking this section
 // directly catches later hook assignments and clones that bypass detail or lose masks.
@@ -59,4 +60,20 @@ const extension = new THREE.MeshStandardMaterial();
 extension.customProgramCacheKey = () => 'existing-extension';
 tissue.applyTissue(extension, 'bone');
 assert.ok(extension.customProgramCacheKey().startsWith('existing-extension|'));
+
+// The HDR panels must face the sampling origin, retain linear values above one,
+// share geometry and release the temporary bake resources exactly once.
+const room = new LightingEnvironment();
+let released = 0;
+room.panelGeometry.addEventListener('dispose', () => released++);
+assert.equal(room.children.length, 3);
+for (const panel of room.children) {
+  assert.strictEqual(panel.geometry, room.panelGeometry);
+  assert.equal(panel.material.toneMapped, false);
+  assert.ok(Math.max(...panel.material.color.toArray()) > 1, 'HDR panel radiance');
+  assert.ok(new THREE.Vector3(0, 0, 1).applyQuaternion(panel.quaternion).dot(panel.position.clone().normalize()) < -0.999, 'panel faces patient');
+  panel.material.addEventListener('dispose', () => released++);
+}
+room.dispose();
+assert.equal(released, 4);
 console.log(`Shader composition passed: ${entries.length} materials, ${programs.size} program identities, ${detailed} detailed surfaces; GPU compilation still requires the browser.`);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createLighting } from './lighting.js';
 import { tissueOptions, applyTissue } from './tissue.js';
 import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, injectUnderside, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole } from './carve.js';
 import { MeshBVH } from './bvh.js';
@@ -67,7 +67,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 0.95;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(32, 1, 5, 5000);
@@ -79,18 +79,8 @@ const VESSEL_LAYER = 1;
 camera.layers.enable(VESSEL_LAYER);
 scene.add(camera);
 
-// Studio lighting fixed to the patient, not the camera, so shading and shadows shift as
-// the head turns. A soft camera-mounted fill keeps whatever faces the viewer readable.
-let environmentTarget;
-function makeEnvironment() {
-  environmentTarget?.dispose();
-  const room = new RoomEnvironment(), pmrem = new THREE.PMREMGenerator(renderer);
-  environmentTarget = pmrem.fromScene(room, 0.04);
-  room.dispose();
-  pmrem.dispose();
-  return environmentTarget.texture;
-}
-scene.environment = makeEnvironment();
+const lighting = createLighting(renderer, scene, LOW_POWER);
+const keyLight = lighting.key;
 
 // The browser can take the graphics context away: on a phone when graphics memory runs short, or
 // when the graphics process restarts. three.js asks for it back. When it comes back, everything
@@ -132,28 +122,12 @@ canvas.addEventListener('webglcontextrestored', () => {
     FULL_DPR = 1;
     renderer.shadowMap.enabled = false;
   }
-  scene.environment = makeEnvironment();
+  lighting.rebuildEnvironment();
   fitView();
   invalidateShadows();
   hlDirty = true;
   requestRender();
 });
-const keyLight = new THREE.DirectionalLight(0xfff3e8, 2.4);
-keyLight.position.set(-260, 430, 360); // above, in front, toward the patient's right
-keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(LOW_POWER ? 1024 : 2048, LOW_POWER ? 1024 : 2048);
-Object.assign(keyLight.shadow.camera, { left: -240, right: 240, top: 240, bottom: -280, near: 100, far: 1300 });
-keyLight.shadow.bias = -0.0001;
-keyLight.shadow.normalBias = 0.3;
-keyLight.shadow.radius = 5;
-scene.add(keyLight);
-const rimLight = new THREE.DirectionalLight(0xd9e4ff, 0.65);
-rimLight.position.set(320, 140, -380); // behind, toward the patient's left
-scene.add(rimLight);
-const fillLight = new THREE.DirectionalLight(0xffffff, 0.6);
-fillLight.position.set(0.25, 0.3, 1);
-camera.add(fillLight);
-
 let dirty = true;
 const requestRender = () => { dirty = true; };
 const invalidateShadows = () => { renderer.shadowMap.needsUpdate = true; };
@@ -1581,12 +1555,12 @@ function setSizes(keys, on) {
   }
 }
 // Bone stops casting shadows when it is see-through (no solid shadow on the vessels inside)
-// and when a cut is open (no hard shadow edge across the exposed interior). The camera fill
+// and when a cut is open (no hard shadow edge across the exposed interior). The front fill
 // comes up with the cut so the inside of the skull stays readable from any side.
 function syncBoneShadows() {
   const cast = state.boneOpacity >= 1 && !state.section.on;
   for (const p of parts) if (p.kind === 'bone') p.mesh.castShadow = cast;
-  fillLight.intensity = state.section.on ? 1.5 : 0.6;
+  lighting.setSection(state.section.on);
   invalidateShadows();
 }
 

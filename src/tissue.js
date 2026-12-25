@@ -2,19 +2,20 @@ import * as THREE from 'three';
 
 // Display finishes, not additional anatomy. All tissues remain nonmetallic; a thin
 // clearcoat supplies the moist highlight without transmission or another draw pass.
+const MOIST = { ior: 1.33, specularIntensity: 0.8, envMapIntensity: 0.7 };
 const FINISH = {
   bone: { color: 0xe4d9c4, roughness: 0.72, envMapIntensity: 0.45 },
   tooth: { color: 0xeee8d9, roughness: 0.28, clearcoat: 0.24, clearcoatRoughness: 0.2 },
-  grey: { color: 0xc8a99d, roughness: 0.48, clearcoat: 0.28, clearcoatRoughness: 0.26 },
-  white: { color: 0xe6d8c4, roughness: 0.52, clearcoat: 0.2, clearcoatRoughness: 0.3 },
-  limbic: { color: 0xd6b8a9, roughness: 0.48, clearcoat: 0.25, clearcoatRoughness: 0.26 },
-  nucleus: { color: 0xb49289, roughness: 0.52, clearcoat: 0.2, clearcoatRoughness: 0.3 },
-  plexus: { color: 0xb66c70, roughness: 0.4, clearcoat: 0.3, clearcoatRoughness: 0.24 },
-  pia: { color: 0xce9e92, roughness: 0.4, clearcoat: 0.3, clearcoatRoughness: 0.24 },
+  grey: { ...MOIST, color: 0xc8a99d, roughness: 0.48, clearcoat: 0.65, clearcoatRoughness: 0.13 },
+  white: { ...MOIST, color: 0xe6d8c4, roughness: 0.52, clearcoat: 0.5, clearcoatRoughness: 0.18 },
+  limbic: { ...MOIST, color: 0xd6b8a9, roughness: 0.48, clearcoat: 0.6, clearcoatRoughness: 0.15 },
+  nucleus: { ...MOIST, color: 0xb49289, roughness: 0.52, clearcoat: 0.55, clearcoatRoughness: 0.17 },
+  plexus: { ...MOIST, color: 0xb66c70, roughness: 0.46, clearcoat: 0.6, clearcoatRoughness: 0.16 },
+  pia: { ...MOIST, color: 0xce9e92, roughness: 0.46, clearcoat: 0.7, clearcoatRoughness: 0.12 },
   dura: { color: 0xcfc9c4, roughness: 0.62, clearcoat: 0.12, clearcoatRoughness: 0.35 },
-  artery: { color: 0xad332c, roughness: 0.32, clearcoat: 0.38, clearcoatRoughness: 0.2 },
-  vein: { color: 0x65516f, roughness: 0.34, clearcoat: 0.34, clearcoatRoughness: 0.22 },
-  sinus: { color: 0x625a81, roughness: 0.38, clearcoat: 0.28, clearcoatRoughness: 0.24 },
+  artery: { ...MOIST, color: 0xa5322d, roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.17 },
+  vein: { ...MOIST, color: 0x65585f, roughness: 0.44, clearcoat: 0.48, clearcoatRoughness: 0.18 },
+  sinus: { ...MOIST, color: 0x555e69, roughness: 0.46, clearcoat: 0.42, clearcoatRoughness: 0.2 },
   nerve: { color: 0xe7d296, roughness: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.32 },
 };
 
@@ -83,9 +84,20 @@ vec3 tissueGradient = sign(tissueDet)
 normal = normalize(normal - uTissueDetail.x * tissueGradient / max(abs(tissueDet), 1e-8));
 `;
 
+const COAT = /* glsl */`
+#ifdef USE_CLEARCOAT
+// Reuse broad mottling for a gently uneven liquid film, without stippling its glint.
+// Preserve Three's geometric roughness floor as silhouettes become subpixel.
+float tissueCoatDetail = 1.0 - smoothstep(0.35, 0.9, tissuePixel * 0.13);
+material.clearcoatRoughness = clamp(material.clearcoatRoughness
+  + 0.6 * uTissueDetail.z * tissueMottle * tissueCoatDetail,
+  min(1.0, 0.0525 + geometryRoughness), 1.0);
+#endif
+`;
+
 /** Shader identity, separate from uniform values so soft tissues share programs. */
 function tissueProgramKey(key) {
-  return !DETAIL[key] ? '' : key === 'bone' ? 'tissue-bone-v1' : 'tissue-soft-v1';
+  return !DETAIL[key] ? '' : key === 'bone' ? 'tissue-bone-v2' : 'tissue-soft-v2';
 }
 
 /**
@@ -104,7 +116,8 @@ function injectTissue(shader, key) {
     .replace('#include <common>', `#include <common>\n${PARS}`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${COLOR}`)
     .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + uTissueDetail.z * tissueGrain, 0.2, 1.0);')
-    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BUMP}`);
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BUMP}`)
+    .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${COAT}`);
   if (key !== 'bone') return;
   // Intrinsic bone concavity only: removing another structure cannot leave a baked
   // shadow behind. Occlude ambient light, rather than painting crevices black.
