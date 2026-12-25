@@ -142,11 +142,9 @@ function frame(now) {
 /** Show the head as it was at `w.at`. */
 function draw(now) {
   if (w.t !== w.at) {
-    const { carve } = atlas, size = carve.bounds.clone();
     const cut = bone(w.at);
-    if (cut) w.progress = progressOf(w.op, carve, done(), atlas.resect, w.run.rules).progress;
-    // The walls of the cut are drawn inside a box round all that is gone: it has to grow along.
-    if (cut && (cut === 'stroke' || !size.equals(carve.bounds))) atlas.syncCarve(); else if (cut) atlas.redraw();
+    if (cut) w.progress = progressOf(w.op, atlas.carve, done(), atlas.resect, w.run.rules).progress;
+    if (cut === 'stroke') atlas.syncCarve(); else if (cut) atlas.redraw();
     w.t = w.at;
   }
   if (w.follow && atlas.flying) follow(false); // one of the view buttons was used

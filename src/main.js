@@ -1189,9 +1189,19 @@ function bonePutBack(what) {
   log.add('restore', { what });
 }
 
+// The walls of a cut are looked for only in a box round all that is gone. What the box was when the walls were last
+// brought up to date: a stroke that goes on past it would leave a hole that can be seen through (see syncWalls).
+const brainWalled = new THREE.Box3(), boneWalled = new THREE.Box3();
+/** Before a frame: let the walls follow a stroke that has gone further, whichever tool makes it, live or in a replay. */
+function syncWalls() {
+  if (carve && !carve.bounds.equals(boneWalled)) syncCarve();
+  else if (resect && !resect.bounds.equals(brainWalled)) syncResect();
+}
+
 /** Show or hide the walls of brain taken away, and keep their box current. */
 function syncResect() {
   if (!resect) return;
+  brainWalled.copy(resect.bounds);
   const show = resect.active && state.layers.brain && parts.some((p) => p.kind === 'brain' && p.shown);
   if (show) {
     const b = resect.boundsBox();
@@ -1213,6 +1223,7 @@ const carveBoxPad = new THREE.Box3();
 /** Show or hide the passes that draw the walls of holes, and keep their bounds current. */
 function syncCarve() {
   if (!carve) return;
+  boneWalled.copy(carve.bounds);
   const show = carve.active && state.boneOpacity >= 1;
   if (show) {
     const b = carve.boundsBox();
@@ -5086,6 +5097,7 @@ function syncUndersides() {
 const drawScene = renderer.render.bind(renderer), sealed = [];
 renderer.render = (s, cam) => {
   if (duraEdge) duraEdge.sync(VOXEL);
+  if (s === scene) syncWalls();
   flushVolumes();
   if (s === scene) {
     syncUndersides();
