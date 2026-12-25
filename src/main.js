@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createLighting } from './lighting.js';
+import { tissueOptions, applyTissue } from './tissue.js';
 import { VOXEL, LOW_POWER, emptyVolume, flushVolumes, uploadTimes, CarveVolume, injectCarve, injectTorn, tornUniforms, wallMaterial, wallUniforms, resectUniforms, injectResect, injectUnderside, brainWallMaterial, brainWallUniforms, pialUniforms, pialWhole } from './carve.js';
 import { MeshBVH } from './bvh.js';
 import { BoneGrid } from './bonegrid.js';
@@ -66,7 +67,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 0.95;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(32, 1, 5, 5000);
@@ -78,10 +79,8 @@ const VESSEL_LAYER = 1;
 camera.layers.enable(VESSEL_LAYER);
 scene.add(camera);
 
-// Studio lighting fixed to the patient, not the camera, so shading and shadows shift as
-// the head turns. A soft camera-mounted fill keeps whatever faces the viewer readable.
-const makeEnvironment = () => new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environment = makeEnvironment();
+const lighting = createLighting(renderer, scene, LOW_POWER);
+const keyLight = lighting.key;
 
 // The browser can take the graphics context away: on a phone when graphics memory runs short, or
 // when the graphics process restarts. three.js asks for it back. When it comes back, everything
@@ -123,28 +122,13 @@ canvas.addEventListener('webglcontextrestored', () => {
     FULL_DPR = 1;
     renderer.shadowMap.enabled = false;
   }
-  scene.environment = makeEnvironment();
+  lighting.rebuildEnvironment();
   fitView();
+  if (loaded) warmSectionShaders();
   invalidateShadows();
   hlDirty = true;
   requestRender();
 });
-const keyLight = new THREE.DirectionalLight(0xfff0dc, 1.9);
-keyLight.position.set(-260, 430, 360); // above, in front, toward the patient's right
-keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(LOW_POWER ? 1024 : 2048, LOW_POWER ? 1024 : 2048);
-Object.assign(keyLight.shadow.camera, { left: -240, right: 240, top: 240, bottom: -280, near: 100, far: 1300 });
-keyLight.shadow.bias = -0.0008;
-keyLight.shadow.normalBias = 1.2;
-keyLight.shadow.radius = 5;
-scene.add(keyLight);
-const rimLight = new THREE.DirectionalLight(0xbdd3ff, 1.0);
-rimLight.position.set(320, 140, -380); // behind, toward the patient's left
-scene.add(rimLight);
-const fillLight = new THREE.DirectionalLight(0xffffff, 1.05);
-fillLight.position.set(0.25, 0.3, 1);
-camera.add(fillLight);
-
 let dirty = true;
 const requestRender = () => { dirty = true; };
 const invalidateShadows = () => { renderer.shadowMap.needsUpdate = true; };
@@ -222,7 +206,10 @@ let barrierShown = false; // whether any of them is dura or brain
 // ---------------------------------------------------------------- materials
 
 const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
-const NO_CLIP = [];
+// Keep one plane in every toggleable material: Section changes a uniform, not the
+// shader's plane count. The idle plane is placed below all anatomy once it loads.
+const keepAllPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const SECTION_CLIP = [clipPlane], KEEP_ALL_CLIP = [keepAllPlane];
 
 // The black line around a highlighted bone is found in image space. Whenever a bone is
 // hovered or selected the scene is drawn a second time into an off-screen "mask", with every
@@ -240,15 +227,17 @@ function injectMask(shader, id) {
       'if (uMaskOn > 0.5) { gl_FragColor = vec4(uMaskId, 0.0, 0.0, 1.0); return; }\n#include <map_fragment>');
 }
 
-function materialSet(hex, roughness, envMapIntensity = 0.6, glass = 0) {
-  const base = new THREE.MeshStandardMaterial({
+function materialSet(hex, roughness, envMapIntensity = 0.6, glass = 0, tissue = null) {
+  const finish = tissueOptions(tissue);
+  const Material = finish.clearcoat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+  const base = new Material({
     color: hex, roughness, metalness: 0, side: THREE.FrontSide, envMapIntensity,
-    shadowSide: THREE.FrontSide, clipShadows: true,
+    shadowSide: THREE.FrontSide, clipShadows: true, ...finish,
   });
   // See-through: both sides drawn (three draws the far side first), nothing hidden behind it.
   if (glass) Object.assign(base, { transparent: true, opacity: glass, depthWrite: false, side: THREE.DoubleSide });
   const hover = base.clone();
-  hover.emissive = new THREE.Color(hex).multiplyScalar(0.3);
+  hover.emissive.copy(base.color).multiplyScalar(0.3);
   const sel = base.clone();
   sel.color.lerp(new THREE.Color(0xffa914), 0.6);
   sel.emissive.set(0x5a3300);
@@ -257,11 +246,11 @@ function materialSet(hex, roughness, envMapIntensity = 0.6, glass = 0) {
 }
 function plainShader(shader) { injectMask(shader, this.userData.maskId || 0); }
 const mats = {
-  bone: materialSet(0xead5ae, 0.66, 0.55),
-  tooth: materialSet(0xf4f0e6, 0.28, 0.9),
-  artery: materialSet(0xc62f28, 0.34, 0.9),
-  vein: materialSet(0x3460cc, 0.36, 0.9),
-  sinus: materialSet(0x3f86e0, 0.36, 0.9),
+  bone: materialSet(0xead5ae, 0.66, 0.55, 0, 'bone'),
+  tooth: materialSet(0xf4f0e6, 0.28, 0.9, 0, 'tooth'),
+  artery: materialSet(0xc62f28, 0.34, 0.9, 0, 'artery'),
+  vein: materialSet(0x3460cc, 0.36, 0.9, 0, 'vein'),
+  sinus: materialSet(0x3f86e0, 0.36, 0.9, 0, 'sinus'),
 };
 // Brain, ventricles, dura and nerves. Each part's tissue (from the data) picks its surface
 // colour and the colour of its cut face. The cut fills are painted in `order`, later over
@@ -285,87 +274,11 @@ const TISSUE = {
   // The fluid spaces of the inner ear, hollowed out of the temporal bone (tools/labyrinth.py).
   labyrinth: { color: 0x9fd3ea, rough: 0.3, cut: 0x4c9cc2, order: 0 },
 };
-for (const [key, t] of Object.entries(TISSUE)) mats[key] = materialSet(t.color, t.rough, 0.7, t.glass);
+for (const [key, t] of Object.entries(TISSUE)) mats[key] = materialSet(t.color, t.rough, 0.7, t.glass, key);
 // Thin, branching structures. They are left out of the outline mask (see VESSEL_LAYER) and
 // are not outlined themselves.
 const THREADLIKE = new Set(['artery', 'vein', 'sinus', 'nerve']);
 
-// Bone surface: mottled colour and fine grain from a small tileable 3D noise texture sampled in
-// patient space (hardware trilinear filtering replaces hundreds of per-pixel hashes), screen-space
-// derivative bump relief, and per-vertex concavity darkening (see computeCavity).
-const boneNoiseTex = (() => {
-  const N = 64, data = new Uint8Array(N * N * N);
-  for (let z = 0, i = 0; z < N; z++) {
-    const pz = ((z * 0.3183099 + 0.3) % 1) * 17;
-    for (let y = 0; y < N; y++) {
-      const py = ((y * 0.3183099 + 0.2) % 1) * 17;
-      for (let x = 0; x < N; x++, i++) {
-        const px = ((x * 0.3183099 + 0.1) % 1) * 17;
-        const h = (px * py * pz * (px + py + pz)) % 1;
-        data[i] = Math.floor((h < 0 ? h + 1 : h) * 255);
-      }
-    }
-  }
-  const tex = new THREE.Data3DTexture(data, N, N, N);
-  tex.format = THREE.RedFormat;
-  tex.type = THREE.UnsignedByteType;
-  tex.minFilter = tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = tex.wrapT = tex.wrapR = THREE.RepeatWrapping;
-  tex.unpackAlignment = 1;
-  tex.needsUpdate = true;
-  return tex;
-})();
-const BONE_PARS = /* glsl */`
-uniform highp sampler3D uBoneNoise;
-varying vec3 vBonePos;
-varying float vCavity;
-float bNoise(vec3 x) { return texture(uBoneNoise, x * (1.0 / 64.0)).r; }
-float bFbm(vec3 p) {
-  return 0.60 * bNoise(p) + 0.28 * bNoise(p * 2.03 + 11.7) + 0.12 * bNoise(p * 4.13 + 23.4);
-}
-`;
-const BONE_COLOR = /* glsl */`
-float bonePx = length(fwidth(vBonePos));                 // millimetres per pixel
-float boneFine = 1.0 - smoothstep(0.45, 1.3, bonePx);    // fade grain out before it aliases
-float boneBlotch = 0.65 * bNoise(vBonePos * 0.05) + 0.35 * bNoise(vBonePos * 0.105 + 11.7);
-float boneGrain = 0.47;
-if (boneFine > 0.001) {
-  boneGrain = bFbm(vBonePos * 0.5);
-  float bonePore = smoothstep(0.64, 0.76, bNoise(vBonePos * 1.7)) * boneFine;
-  diffuseColor.rgb *= 1.0 + (boneGrain - 0.47) * 0.22 * boneFine;
-  diffuseColor.rgb *= 1.0 - 0.12 * bonePore;
-}
-diffuseColor.rgb *= mix(vec3(1.0), vec3(0.90, 0.81, 0.66), smoothstep(0.32, 0.72, boneBlotch));
-float boneHollow = smoothstep(0.5, 1.0, vCavity);
-float boneRidge = smoothstep(0.5, 0.0, vCavity);
-diffuseColor.rgb *= mix(vec3(1.0), vec3(0.46, 0.36, 0.25), boneHollow) * (1.0 + 0.12 * boneRidge);
-`;
-const BONE_BUMP = /* glsl */`
-if (boneFine > 0.001) {
-  vec3 vPos = -vViewPosition;
-  vec3 dPosX = dFdx(vPos), dPosY = dFdy(vPos);
-  vec3 r1 = cross(dPosY, normal), r2 = cross(normal, dPosX);
-  float det = dot(dPosX, r1);
-  if (abs(det) > 1e-8) {
-    vec3 surfGrad = sign(det) * (dFdx(boneGrain) * r1 + dFdy(boneGrain) * r2);
-    normal = normalize(abs(det) * normal - surfGrad * (0.38 * boneFine));
-  }
-}
-`;
-function boneShader(shader) {
-  shader.uniforms.uBoneNoise = { value: boneNoiseTex };
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute float cavity;\nvarying vec3 vBonePos;\nvarying float vCavity;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBonePos = position;\nvCavity = cavity;');
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\n${BONE_PARS}`)
-    .replace('#include <color_fragment>', `#include <color_fragment>\n${BONE_COLOR}`)
-    .replace('#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (boneGrain - 0.47) * 0.6 - 0.15 * boneRidge + 0.2 * boneHollow, 0.3, 1.0);')
-    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BONE_BUMP}`);
-  injectCarve(shader);
-  injectMask(shader, this.userData.maskId || 0);
-}
 function carveShader(shader) { injectCarve(shader); }
 // Where a venous sinus runs in the dura, its outer face shows it as a faint blue band. The atlas has how
 // strongly at each vertex (tools/build_layers.py); see syncBand for the second number, which lights it up.
@@ -394,7 +307,7 @@ for (const key of Object.keys(mats)) {
   mats[key].sel.userData.maskId = MASK.selected;
 }
 for (const key of ['bone', 'tooth']) {
-  for (const m of Object.values(mats[key])) m.onBeforeCompile = key === 'bone' ? boneShader : litShader;
+  for (const m of Object.values(mats[key])) m.onBeforeCompile = litShader;
 }
 // Through an opening the far face of the dura shows from behind, so both sides are drawn.
 for (const m of Object.values(mats.dura)) { m.onBeforeCompile = duraShader; m.side = THREE.DoubleSide; }
@@ -408,6 +321,14 @@ const duraEdgeMat = mats.dura.base.clone();
 duraEdgeMat.color.lerp(new THREE.Color(0.42, 0.05, 0.06), 0.3); // as the faces redden toward it (injectTorn)
 duraEdgeMat.emissive.copy(duraEdgeMat.color).multiplyScalar(0.22); // a narrow face, half of it turned from the light: never black
 duraEdgeMat.onBeforeCompile = (shader) => injectMask(shader, 0);
+// Compose material detail with the anatomical clipping/mask hooks. Cache by shader
+// family, not by structure or selection, so every tissue reuses the same programs.
+for (const [key, set] of [...Object.entries(mats), ['pia', { underside }], ['dura', { duraEdgeMat }]]) {
+  for (const m of Object.values(set)) {
+    m.clippingPlanes = KEEP_ALL_CLIP;
+    applyTissue(m, key);
+  }
+}
 // Shadows have to respect removed bone too, or a craniotomy would let no light in. The same for dura.
 const duraDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 duraDepthMat.onBeforeCompile = (shader) => injectTorn(shader);
@@ -558,9 +479,8 @@ const carvePass = {
 };
 carvePass.back.onBeforeCompile = carveShader;
 carvePass.front.onBeforeCompile = carveShader;
-// Not clipped until a cross-section is switched on (see applySectionMode); left clipped, the count
-// would miss every hole on the hidden side of the idle plane and those walls would not be drawn.
-carvePass.back.clippingPlanes = carvePass.front.clippingPlanes = NO_CLIP;
+// Keep all bone until Section is on; the idle cut must not hide craniotomy walls.
+carvePass.back.clippingPlanes = carvePass.front.clippingPlanes = KEEP_ALL_CLIP;
 wallUniforms.uKeyDir.value.copy(keyLight.position).normalize();
 const carveClear = new THREE.Mesh(
   new THREE.PlaneGeometry(2, 2),
@@ -899,6 +819,7 @@ async function load() {
       addPart(m, `${m.id}-L`, m.mirrorName, mpos, midx);
     }
   }
+  keepAllPlane.constant = 1 - modelBox.min.y;
   const skull = new THREE.Box3();
   for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
   carve = new CarveVolume(skull);
@@ -921,8 +842,33 @@ async function load() {
   refreshVisibility();
   planeFromSliders();
   syncCarve();
-  $('#loading').remove();
   loaded = true;
+  $('#loading-text').textContent = 'Preparing cross-sections';
+  warmSectionShaders();
+  $('#loading').remove();
+}
+
+/** Prepare the first section while loading, using the actual display shader variants. */
+function warmSectionShaders() {
+  const on = state.section.on, visibility = canvas.style.visibility;
+  canvas.style.visibility = 'hidden';
+  try {
+    state.section.on = true;
+    applySectionMode();
+    // Prepare the cut-outline geometry too, without changing the user's selection.
+    setHighlight(highlight.selected, parts.find(p => p.capKey === 'bone' && p.mesh.visible && boxSideOfClip(p.mesh.geometry.boundingBox) === 0));
+    renderHighlightMask(true);
+    // A render target would compile different output-color/tone-mapping variants.
+    renderer.render(scene, camera);
+  } finally {
+    state.section.on = on;
+    canvas.style.visibility = visibility;
+    applySectionMode();
+    updateHighlightCut();
+    renderHighlightMask();
+    // Restore the requested view before yielding, even if C was pressed during load.
+    renderer.render(scene, camera);
+  }
 }
 
 // ---------------------------------------------------------------- visibility, selection
@@ -1641,12 +1587,12 @@ function setSizes(keys, on) {
   }
 }
 // Bone stops casting shadows when it is see-through (no solid shadow on the vessels inside)
-// and when a cut is open (no hard shadow edge across the exposed interior). The camera fill
-// comes up with the cut so the inside of the skull stays readable from any side.
+// and when a cut is open (no hard shadow edge across the exposed interior). The front fill
+// comes up with the cut to help illuminate the exposed interior.
 function syncBoneShadows() {
   const cast = state.boneOpacity >= 1 && !state.section.on;
   for (const p of parts) if (p.kind === 'bone') p.mesh.castShadow = cast;
-  fillLight.intensity = state.section.on ? 1.7 : 1.05;
+  lighting.setSection(state.section.on);
   invalidateShadows();
 }
 
@@ -1779,17 +1725,11 @@ function applySectionMode() {
   for (const [key, set] of Object.entries(mats)) {
     const clipped = s.on && (!(key === 'artery' || key === 'vein' || key === 'sinus') || s.cutVessels);
     for (const m of Object.values(set)) {
-      m.clippingPlanes = clipped ? [clipPlane] : NO_CLIP;
-      m.needsUpdate = true;
+      m.clippingPlanes = clipped ? SECTION_CLIP : KEEP_ALL_CLIP;
     }
   }
-  for (const m of [carvePass.back, carvePass.front]) {
-    m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
-    m.needsUpdate = true;
-  }
-  for (const m of [duraEdgeMat, underside]) { // the cut edge of the dura and the inner side of the pia, which are none of `mats`
-    m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
-    m.needsUpdate = true;
+  for (const m of [carvePass.back, carvePass.front, duraEdgeMat, underside]) {
+    m.clippingPlanes = s.on ? SECTION_CLIP : KEEP_ALL_CLIP;
   }
   wallUniforms.uClipOn.value = s.on ? 1 : 0;
   syncClipCulling();
@@ -5019,11 +4959,11 @@ window.addEventListener('keydown', (e) => {
 const isHighlightBone = (p) => !!p && p.solid && p.mesh.visible;
 const maskHidden = [outline, gizmo, highlight.selected.line, highlight.hovered.line, edgePass];
 
-/** Draw the id mask the outline pass reads (see MASK). Skipped when no bone is highlighted. */
-function renderHighlightMask() {
+/** Draw the id mask; `prepare` also initializes its shaders before the first highlight. */
+function renderHighlightMask(prepare = false) {
   const needed = isHighlightBone(state.selected) || isHighlightBone(state.hovered);
   edgePass.visible = false;
-  if (!needed) return;
+  if (!needed && !prepare) return;
   const was = maskHidden.map((o) => o.visible);
   for (const o of maskHidden) o.visible = false;
   const sNeed = renderer.shadowMap.needsUpdate;
@@ -5038,7 +4978,7 @@ function renderHighlightMask() {
   maskUniforms.uMaskOn.value = 0;
   renderer.shadowMap.needsUpdate = sNeed;
   maskHidden.forEach((o, i) => { o.visible = was[i]; });
-  edgePass.visible = true;
+  edgePass.visible = needed;
 }
 
 // ---------------------------------------------------------------- what a phone need not draw

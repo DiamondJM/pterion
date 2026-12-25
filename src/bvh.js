@@ -137,9 +137,10 @@ export class MeshBVH {
   /**
    * Every crossing of the ray with the mesh, as sorted distances. Used to tell which stretches
    * of a line lie inside a closed mesh (between an odd crossing and the next).
+   * An optional output array is cleared and reused.
    */
-  crossings(ox, oy, oz, dx, dy, dz, tMax = Infinity) {
-    const out = [];
+  crossings(ox, oy, oz, dx, dy, dz, tMax = Infinity, out = []) {
+    out.length = 0;
     this.anyHit(ox, oy, oz, dx, dy, dz, tMax, (t) => { out.push(t); return false; });
     return out.sort((a, b) => a - b);
   }

@@ -107,21 +107,32 @@ export async function loadOperation(id) {
   ]);
   const [nx, ny, nz] = op.grid.size;
   const label = new Uint8Array(nx * ny * nz);
+  // Index zone cells while decoding the runs. Scanning this entire volume once per zone
+  // used to visit over 200 million cells just to open the orbitozygomatic's lobby tab.
+  const zones = new Map();
+  for (const z of op.zones) {
+    z.at = new Uint32Array(z.cells);
+    const entries = zones.get(z.label) || [];
+    entries.push({ zone: z, count: 0 });
+    zones.set(z.label, entries);
+  }
   let at = 0;
   for (const run of new Uint32Array(bin)) {
-    const n = run >>> 8;
-    if (run & 255) label.fill(run & 255, at, at + n);
-    at += n;
+    const n = run >>> 8, value = run & 255, end = at + n;
+    if (!n || end > label.length) throw new Error(`${id}.bin does not fit its grid`);
+    if (value) label.fill(value, at, end);
+    for (const entry of zones.get(value) || []) {
+      if (entry.count + n > entry.zone.at.length) throw new Error(`${id}.bin does not fit its zones`);
+      for (let i = at; i < end; i++) entry.zone.at[entry.count++] = i;
+    }
+    at = end;
   }
   if (at !== label.length) throw new Error(`${id}.bin does not fit its grid`);
   op.label = label;
   // The cells of each zone, and for a zone judged by looking through it, which line each is on.
-  for (const z of op.zones) {
-    const cells = new Uint32Array(z.cells);
-    let k = 0;
-    for (let i = 0; i < label.length; i++) if (label[i] === z.label) cells[k++] = i;
-    z.at = cells;
-    if (z.view) z.line = linesOf(cells, z.view, nx, ny);
+  for (const entries of zones.values()) for (const { zone: z, count } of entries) {
+    if (count !== z.cells) throw new Error(`${id}.bin does not fit its zones`);
+    if (z.view) z.line = linesOf(z.at, z.view, nx, ny);
   }
   return op;
 }

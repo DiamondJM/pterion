@@ -32,7 +32,7 @@ export class DuraEdge {
       mesh.visible = false;
       mesh.raycast = () => {};
       part.mesh.add(mesh);
-      return { part, mesh, boxes: null, strips: new Map() };
+      return { part, mesh, strips: new Map() };
     });
     torn.onChange = (b) => {
       if (!b) { this.all = true; this.box = null; return; }
@@ -62,24 +62,25 @@ export class DuraEdge {
   follow(s, lo, hi) {
     const g = s.part.mesh.geometry, bb = g.boundingBox;
     if (bb.min.x > hi[0] || bb.min.y > hi[1] || bb.min.z > hi[2] || bb.max.x < lo[0] || bb.max.y < lo[1] || bb.max.z < lo[2]) return false;
-    const P = g.attributes.position.array, N = g.attributes.normal, I = g.index.array, n = I.length / 3;
-    if (!s.boxes) {
-      s.boxes = new Float32Array(6 * n);
-      for (let t = 0; t < n; t++) {
-        for (let c = 0; c < 3; c++) {
-          const a = P[3 * I[3 * t] + c], b = P[3 * I[3 * t + 1] + c], d = P[3 * I[3 * t + 2] + c];
-          s.boxes[6 * t + c] = Math.min(a, b, d);
-          s.boxes[6 * t + 3 + c] = Math.max(a, b, d);
-        }
-      }
-    }
-    const B = s.boxes, bvh = this.bvhOf(s.part), point = (i) => {
+    const P = g.attributes.position.array, N = g.attributes.normal, I = g.index.array;
+    const bvh = this.bvhOf(s.part), point = (i) => {
       const x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2];
       return [x, y, z, N.getX(i), N.getY(i), N.getZ(i), this.torn.sample(x, y, z)];
     };
+    // The thickness rays already need this BVH. Reuse its spatial index instead of keeping
+    // another six floats per triangle and scanning the entire sheet after every small cut.
+    const triangles = [];
+    bvh.inBox([...lo, ...hi], (t) => triangles.push(t));
+    triangles.sort((a, b) => a - b); // keep the strips' original insertion and drawing order
     let changed = false;
-    for (let t = 0, o = 0; t < n; t++, o += 6) {
-      if (B[o] > hi[0] || B[o + 1] > hi[1] || B[o + 2] > hi[2] || B[o + 3] < lo[0] || B[o + 4] < lo[1] || B[o + 5] < lo[2]) continue;
+    for (const t of triangles) {
+      const a = 3 * I[3 * t], b = 3 * I[3 * t + 1], c = 3 * I[3 * t + 2];
+      // A leaf may include neighbours of the query, so retain the exact triangle-box test.
+      let outside = false;
+      for (let k = 0; k < 3; k++) {
+        if (Math.min(P[a + k], P[b + k], P[c + k]) > hi[k] || Math.max(P[a + k], P[b + k], P[c + k]) < lo[k]) { outside = true; break; }
+      }
+      if (outside) continue;
       const out = [];
       this.divide(point(I[3 * t]), point(I[3 * t + 1]), point(I[3 * t + 2]), out, bvh);
       if (out.length) { s.strips.set(t, out); changed = true; } else if (s.strips.delete(t)) changed = true;
