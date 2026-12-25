@@ -510,7 +510,7 @@ rebuild that leaves the bone alone, put them back with `git checkout data/compet
 
 `src/tissue.js` shares one 32 KiB surface-detail volume across the anatomy. Bone stays matte; brain and vessels have a thin clearcoat. Detail fades below pixel size and changes shading only. The existing clipping, selection and tool geometry remain in use.
 
-`src/lighting.js` prefilters a compact HDR environment once. Patient-fixed panels provide broad reflections and a directional key casts shadows; camera movement shifts the wet highlights without idle animation or additional frame passes. Tissue colors and finishes are display approximations, not calibrated clinical measurements.
+`src/lighting.js` prefilters a compact HDR environment once. The light is kept flat, so that no region is dim from any side: most of it is ambient or travels with the camera, like a microscope's. The patient-fixed key casts the shadows and is weak, so they only model the surface; its strength sets how dark they get. The walls of cut bone and brain are lit by their own shaders (`light` in `src/carve.js`), kept in step by hand. Tissue colors and finishes are display approximations, not calibrated clinical measurements.
 
 Run `node tools/test-loading.mjs`, `node tools/check-grid.mjs`, `node tools/check-dura.mjs`, and `node tools/check-shaders.mjs` for CPU regression checks. Shader composition checks do not replace browser GPU and visual checks.
 
