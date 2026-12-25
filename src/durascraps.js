@@ -1,6 +1,6 @@
 import { VOXEL } from './carve.js';
 
-// Clearing up after the dural knife.
+// Clearing up after the dural knife, and after the burr where it has gone through dura with no bone on it.
 //
 // The knife opens dura along the cuts and under the flaps they make (knifeReflect in main.js). That can leave a piece
 // that is cut off all the way round, by cuts, by the edges of openings already there, or by both. Here the dura round the
@@ -12,6 +12,7 @@ const STEP = 0.55;   // mm between the points
 const LINK = 0.8;    // mm: points this near one another hold together. Less than the width of the knife's cut
 const REACH = 1.1;   // mm round a point that goes
 const PAD = 3;       // mm of dura looked at round the openings
+const AROUND = 10;  // mm
 const TOUCH = 1.4;   // mm from an opening within which a piece counts as cut
 const BLOCK = 3;     // cells to a side of the blocks that tell what lies beside an opening
 const OPEN = 0.5;
@@ -20,12 +21,19 @@ const FRAYED = 0.3;  // how far open dura may be and still hold. The knife's cut
 /**
  * Take away dura that hangs on nothing. `torn` must have an operation begun, if it is to be undone.
  * @param meshes the parts of the dura, each a MeshBVH
+ * @param around a box of cells of `torn`: look only within AROUND of it. A piece that runs on past that is left
  * @returns mm2 of dura that went (one face), roughly
  */
-export function clearDura(renderer, torn, meshes) {
+export function clearDura(renderer, torn, meshes, around = null) {
   if (!torn.active || torn.bounds.isEmpty()) return 0;
   const { min, max } = torn.bounds;
   const lo = [min.x - PAD, min.y - PAD, min.z - PAD], hi = [max.x + PAD, max.y + PAD, max.z + PAD];
+  if (around) {
+    ['x', 'y', 'z'].forEach((k, i) => {
+      lo[i] = Math.max(lo[i], torn.min[k] + around[`${k}0`] * VOXEL - AROUND);
+      hi[i] = Math.min(hi[i], torn.min[k] + (around[`${k}1`] + 1) * VOXEL + AROUND);
+    });
+  }
   const near = beside(torn), gone = [];
   let area = 0;
   for (const bvh of meshes) area += cutOff(bvh, lo, hi, torn, near, gone);

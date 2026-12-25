@@ -92,8 +92,8 @@ artery at the foramen magnum (`SPLIT` in `tools/build_data.py`); the general nec
 nerves IX to XII behave the same way.
 
 With a bone tool on, a drag that starts on the head uses the tool and a drag that starts off it
-turns the head. A stroke may start over dura or brain: the tool does nothing there and cuts once
-it is dragged onto bone, so leftover bits of bone can be painted away from inside an opening,
+turns the head. A stroke may start over dura or brain and be dragged onto bone: the tool does nothing to what
+it crosses on the way and cuts once it is there, so leftover bits of bone can be painted away from inside an opening,
 and a craniotomy can be extended with a half-moon loop that starts and ends over the dura. A two-finger drag on the trackpad also turns the head while a tool is on (pinch or
 Ctrl + scroll still zooms, Shift + scroll still moves the slice). The craniotome switches itself
 off after each flap; the burr stays on until you press B or Esc. Cut bone is not carved out of the meshes: it is recorded
@@ -137,8 +137,10 @@ The burr can open the dura. Taking the last of the bone off it does it no harm: 
 half its radius sunk into what it cuts, so it always comes through a little, and the dura gives.
 Pressed in more than half a millimetre further than that (`duraStands` in `src/main.js`: 2 mm for
 a 6 mm burr, 3 mm for a 10 mm one), it opens the dura right through, as wide as the ball is there,
-0.4 seconds later or when the stroke ends. Bare dura with no bone beside it is never drilled,
-however long the burr is held over it. The holes are kept in a second voxel volume and are undone,
+0.4 seconds later or when the stroke ends. Dura with no bone on it opens too (`duraPressed`): at a touch, when the burr is let go, or
+after a quarter of a second if it is held, and from then on wherever it is drawn. A stroke that stays on dura from start to end
+opens it all along. A touch that takes bone off beside the dura (3 mm³ or more) leaves it whole. Where there is bone for the ball beside it, where
+the stroke has come from bone, or where a great venous sinus is within the ball's reach, it takes half a second of holding still. The holes are kept in a second voxel volume and are undone,
 saved and put back with the bone. In training, dura whose layer is off has been held back and is not
 opened; in a Compete run it is there whether it is displayed or not. The craniotome does not open dura.
 
@@ -150,7 +152,8 @@ it makes a cruciate opening: the four triangles between the limbs are reflected.
 on itself removes what it encloses. A flap has to stand at least 3 mm off the line joining its ends
 (`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit; where that line is under 15 mm long, as in the
 sella, a fifth of its length is enough, down to 1.2 mm (`BOW`, `LEAST`). The blade goes straight through the dura, however
-slantwise it is seen. After each stroke, dura that is cut off all the way round goes, whether by cuts or by the edges of
+slantwise it is seen. It also cuts dura seen in section, at the edge of an opening: there it goes in along the line of sight, up to 5 mm
+(`EDGE_DEEP`), which takes off a narrow rim. After each stroke of the knife, and of the burr where it went through bare dura, dura that is cut off all the way round goes, whether by cuts or by the edges of
 openings already there (`src/durascraps.js`). The knife works on dura
 you can see, with no bone or brain in front of it. A stroke stays on the sheet it began on: it does not go through its own
 slit to dura behind, or off an edge to dura more than 10 mm further away (`KNIFE_DROP`). It cannot reach the brain or the cortical

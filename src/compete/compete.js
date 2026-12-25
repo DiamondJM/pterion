@@ -173,13 +173,13 @@ function harmNow(t) {
   const mine = all.slice(t.n0);
   if (t.drag && all.length === t.dragAt) mine.push(live(t.drag));
   const harm = damage(t.op, mine, RULES.pterional, NO_CAPS);
-  return { harm, known: Object.fromEntries(harm.items.map((h) => [known(h), h.points])) };
+  return { harm, known: pointsBy(harm.items) };
 }
 
 /** Name what was hurt just now, if anything was. */
 function feel(t) {
   const { harm, known: now } = harmNow(t), before = t.known;
-  const grew = (h) => h.points - (before[known(h)] || 0);
+  const grew = (h) => now[known(h)] - (before[known(h)] || 0);
   t.known = now;
   const more = harm.events.length > t.events;
   t.events = harm.events.length;
@@ -1056,6 +1056,12 @@ const live = (drag) => ({
 });
 
 const known = (h) => (h.heading.startsWith('stray') || h.heading === 'dura' ? h.heading : h.name); // these names carry an amount
+/** The points lost for each thing. One that both the burr and another tool have been in is listed twice. */
+function pointsBy(items) {
+  const by = {};
+  for (const h of items) by[known(h)] = (by[known(h)] || 0) + h.points;
+  return by;
+}
 
 /** Work out both bars as they stand now, show them, and end the run if there has been a critical event. */
 function weigh() {
@@ -1064,15 +1070,15 @@ function weigh() {
   const harm = run.harm = damage(run.op, all);
   const left = Math.min(run.left, unharmed(harm, run.stray)); // the health but for the time
   const health = healthAt(left, seconds(), run.op), bar = $('#hud-health');
-  const items = [...harm.items, ...run.stray.items];
+  const items = [...harm.items, ...run.stray.items], now = pointsBy(items);
   if (left < run.left - 0.2) {
     bar.classList.remove('hit'); void bar.offsetWidth; bar.classList.add('hit');
     // Name what was hurt just now, not the worst so far.
-    const grew = (h) => h.points - (run.known[known(h)] || 0);
+    const grew = (h) => now[known(h)] - (run.known[known(h)] || 0);
     const top = items.reduce((a, h) => (!a || grew(h) > grew(a) ? h : a), null);
     if (top) note(top.depth ? `${top.name}, ${top.depth.toFixed(1)} mm` : top.name, true);
   }
-  run.known = Object.fromEntries(items.map((h) => [known(h), h.points]));
+  run.known = now;
   if (left !== run.left) run.moves.hurt(ms(), left);
   run.left = left;
   if (!harm.critical) run.lastSafety = health;

@@ -106,7 +106,10 @@ held still sinks until the middle of the ball is level with the inner surface of
 smaller burrs near anything that matters. The dura stands up to a burr that comes through the
 last of the bone, to half the burr's radius and half a millimetre more (3 mm for a 10 mm burr,
 2 mm for a 6 mm one). Further in, it opens over the width of the ball, 0.4 seconds later or when
-you let go, and `dura_opened_mm2` in the report says how much went. The meningeal vessels on the dura go
+you let go, and `dura_opened_mm2` in the report says how much went. Dura with no bone on it opens too: at a press as short as a
+touch, or all along a stroke that stays on dura from start to end. So do not press again in a burr hole that is
+finished. A press that still takes bone off beside the dura leaves it whole, unless you hold still for half a second after the bone is gone, and a stroke that
+crosses dura on its way to bone does nothing to the dura. The meningeal vessels on the dura go
 with it there, along with what is distal to that, and are listed as `divided_with_dura`. Brain and the vessels on it
 cannot be harmed through dura that is whole, only where it is open. Where the dura is open, the burr also drills
 away the brain it touches. Dura and brain that are shown and lie in front of bone
@@ -140,7 +143,7 @@ dura in front of it, and it does nothing to anything else. `coagulated` in the r
 and gives its width in mm where you closed it.
 
 **Dural knife** (`temporal-lobectomy` only). Drag on exposed dura to cut it. A cut that curves round folds the dura
-inside it back as a flap, and `dura_reflected_mm2` says how much. Dura cut off all the way round goes too. A vessel on the dura is cut where the blade crosses it, and goes from there on (`divided_with_dura`). One that lies on the flap folds back with it, unharmed (`kept_on_flap`).
+inside it back as a flap, and `dura_reflected_mm2` says how much. It also cuts the edge of an opening seen in section, up to 5 mm in along your line of sight. Dura cut off all the way round goes too. A vessel on the dura is cut where the blade crosses it, and goes from there on (`divided_with_dura`). One that lies on the flap folds back with it, unharmed (`kept_on_flap`).
 
 **Aspirator** (`temporal-lobectomy` only). Press or drag on brain where the dura is open: it takes brain away
 slowly, a layer at a time, for as long as you hold it there. `brain_mm3` says how much of which part went, and `mm3` beside a deep

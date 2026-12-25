@@ -2461,13 +2461,13 @@ function syncToolUI() {
   const guide = state.tool === 'burr'
     ? {
       title: 'Burr',
-      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A vessel it gets into is cut through at once, and everything distal to that goes. A stroke may start on dura or brain and cuts once it reaches what it can cut.',
+      text: 'Press and drag on bone to drill it away; hold still to go deeper. Pressed too far past the bone, or on dura with no bone on it, it opens the dura. Dura in front of bone stops it, and so does brain behind dura that is whole. Where the dura is open the burr goes into the brain, fast. A vessel it gets into is cut through at once, and everything distal to that goes. A stroke may start on dura and be dragged onto bone: the dura it crosses is left whole.',
       controls: ['Drag on bone to drill', 'Hold still to deepen', TWO_FINGERS, 'Esc to inspect'],
     }
     : state.tool === 'knife'
       ? {
         title: 'Dural knife',
-        text: 'Drag across exposed dura to cut it; the cut is a slit about a millimetre wide. When you let go, a curved cut is joined end to end by a straight hinge and the flap between folds back. A straight cut stays a slit. Cuts that cross open a flap between each pair of neighbouring limbs: a second limb across a straight cut makes a cruciate opening.',
+        text: 'Drag across exposed dura to cut it; the cut is a slit about a millimetre wide. The cut edge of an opening can be trimmed too. When you let go, a curved cut is joined end to end by a straight hinge and the flap between folds back. A straight cut stays a slit. Cuts that cross open a flap between each pair of neighbouring limbs: a second limb across a straight cut makes a cruciate opening.',
         controls: ['Drag on dura to cut', 'Curve it for a flap', 'Cross cuts for a cruciate', 'Esc to inspect'],
       }
       : state.tool === 'aspirator'
@@ -2548,7 +2548,7 @@ function toolHover() {
     showBurrRing(null);
     return;
   }
-  const hit = burr ? burrTarget(pointer.x, pointer.y, null) : toolRunAt(pointer.x, pointer.y);
+  const hit = burr ? burrTarget(pointer.x, pointer.y, null) || duraAt(pointer.x, pointer.y) : toolRunAt(pointer.x, pointer.y);
   canvas.style.cursor = hit || overTissue(pointer.x, pointer.y) ? 'crosshair' : '';
   showBurrRing(burr && hit ? { tIn: hit.t } : null);
 }
@@ -2640,14 +2640,15 @@ function toolDown(e, held = false) {
     window.addEventListener('pointercancel', onToolEnd);
     return;
   }
-  // A stroke may begin on bone, or on dura or brain: there the tool is on but idle, and starts
+  // A stroke may begin on bone, or on dura or brain: there the tool is on but idle (the burr, let go
+  // on dura, opens it: see duraPressed), and starts
   // cutting when it is dragged onto bone. That is how leftover bits of bone are painted away
   // from inside an opening, and how a craniotomy is extended with a half-moon that starts and
   // ends over the dura. Off the head altogether, the drag is an ordinary camera drag.
   const kerf = state.tool === 'craniotome' && state.advanced;
   const hit = state.tool === 'burr' ? burrTarget(e.clientX, e.clientY, null) : toolRunAt(e.clientX, e.clientY);
   const entry = kerf ? entryNear(e.clientX, e.clientY) : null;
-  if (!hit && !entry && !overTissue(e.clientX, e.clientY)) return;
+  if (!hit && !entry && !overTissue(e.clientX, e.clientY) && !(state.tool === 'burr' && duraAt(e.clientX, e.clientY))) return;
   e.stopPropagation();
   e.preventDefault();
   controls.enabled = false;
@@ -2774,7 +2775,11 @@ function liftLoose() {
  * loose, then record the stroke. Returns the volume of bone that came loose, mm3.
  */
 function finishStroke(drag) {
+  if (drag.bareDura?.tap && onDuraOnly(state.burrRadius)) throughDura(drag, drag.bareDura.at, state.burrRadius);
+  else if (drag.overDura && !drag.boned && !drag.tookBrain && !drag.duraOpen) for (const at of drag.overDura) throughDura(drag, at, state.burrRadius);
   duraGives(drag, true);
+  // Bits of dura that it cut off all round go too, as they do for the knife.
+  if (drag.duraOpen && torn.op?.box) { drag.torn += clearDura(renderer, torn, parts.filter((p) => p.kind === 'dura').map(bvhOf), torn.op.box); duraTakes(drag); }
   for (const h of drag.orbit || []) h.due = 0;
   const freed = liftLoose();
   drag.brainFreed = drag.tookBrain ? liftLooseBrain(drag) : 0;
@@ -3383,6 +3388,57 @@ function burrTarget(clientX, clientY, drag) {
   return { t, brain, rim, c: new THREE.Vector3().copy(d).multiplyScalar(t - sink + push).add(o) };
 }
 
+// The burr opens dura that has no bone on it too. Pressed on bare dura it goes through where it is let go again or held for a moment, and from
+// then on wherever it is drawn. So that scraps of bone can still be painted away from over dura, a drag that crosses it on the way to bone
+// does nothing to it. One that met no bone at all opens it, all along, when it is let go. And
+// a touch that takes bone off beside it leaves it whole, and where there is such bone, or a great sinus within the ball's reach, it has to
+// be held for longer.
+const BARE_MS = 250, BARE_LONG = 500; // ms
+const BARE_BONE = 3; // mm³: with less bone than this coming off (or a tenth of the ball, if that is less), it is on the dura
+const boneSoFar = () => (carve.op?.box ? Object.values(grid.removed(carve.op)).reduce((a, b) => a + b, 0) : 0); // mm³, in this stroke
+const onDuraOnly = (r, since = 0) => boneSoFar() - since < Math.min(BARE_BONE, 0.1 * (4 / 3) * Math.PI * r ** 3);
+/** The burr is at a place with no bone straight ahead; `hit` is what else it works on there, if anything. Returns how far off the dura is, if that is all it is on, or 0. */
+function duraPressed(drag, clientX, clientY, r, hit) {
+  const was = drag.bareDura, now = performance.now();
+  drag.bareDura = null;
+  const at = duraAt(clientX, clientY);
+  if (!at) return 0;
+  at.way = raycaster.ray.direction.clone();
+  const { x, y, z } = at.point, sinus = parts.some((p) => BANDED.test(p.name) && !p.gone && bvhOf(p).nearest(x, y, z, r) < r);
+  const alone = !hit, slow = !alone || drag.boned || sinus;
+  if (drag.duraOpen && alone && !slow) { throughDura(drag, at, r); return at.t; }
+  if (alone && !slow && !drag.duraOpen && drag.last === null) {
+    const path = drag.overDura ||= [];
+    if (!path.length || path[path.length - 1].point.distanceTo(at.point) > r / 2) path.push(at);
+  }
+  const still = was && was.at.point.distanceTo(at.point) < Math.max(1, r / 2);
+  // A touch: on dura from the first moment, and not moved.
+  drag.bareDura = still ? { ...was, tap: was.tap && !sinus }
+    : { at, since: now, bone: hit ? boneSoFar() : 0, tap: !sinus && !was && !drag.boned && !drag.moved && !drag.duraOpen };
+  if (now - drag.bareDura.since >= (slow ? BARE_LONG : BARE_MS)) {
+    const reached = alone || onDuraOnly(r, drag.bareDura.bone); // while bone comes off beside it, the ball is on that
+    drag.bareDura = null;
+    if (reached) throughDura(drag, at, r);
+  }
+  return alone ? at.t : 0;
+}
+/** Take the burr through bare dura, as deep as opens it. What lies beneath is out of its reach until then, and for a moment after. */
+function throughDura(drag, at, r) {
+  const { way } = at, before = drag.giving.length, now = performance.now();
+  const c = at.point.clone().addScaledVector(way, Math.min(duraStands(r) + 0.15, r) - r); // no deeper than opens it
+  if (hooks.tool) hooks.tool('burr', r, c, null, false);
+  touch(drag, c, r, way);
+  if (drag.giving.length === before) { // seen in section, it is met by the side of the ball, and not so deep
+    bvhOf(at.part).nearest(at.point.x, at.point.y, at.point.z, 2 * DURA_THICK);
+    if (at.part.bvh.at) duraStrained(drag, at.part, c, r);
+  }
+  comeThrough(drag, c, r);
+  for (const h of drag.giving.slice(before)) h.due = now;
+  duraGives(drag);
+  drag.duraOpen = true;
+  drag.rest = now + DURA_HOLD;
+}
+
 /** Whether bone nearer than tMax lies within px of a point of the screen. */
 function rimmed(clientX, clientY, px, tMax) {
   for (let k = 0; k < 8; k++) {
@@ -3397,8 +3453,14 @@ function burrAt(clientX, clientY) {
   const drag = toolDrag, r = state.burrRadius;
   duraGives(drag);
   let hit = burrTarget(clientX, clientY, drag);
+  if (hit && hit.brain && drag.rest > performance.now()) hit = null; // it has only just come through the dura
   showBurrRing(hit && { tIn: hit.t });
+  if (!hit || hit.rim) {
+    const on = duraPressed(drag, clientX, clientY, r, hit);
+    if (on && !hit) { showBurrRing({ tIn: on }); drag.last = null; drag.push = 0; return; }
+  } else drag.bareDura = null;
   if (!hit) { drag.last = null; drag.push = 0; orbitPressed(drag, clientX, clientY, r); return; }
+  if (!hit.brain) drag.boned = true;
   if (hit.rim) orbitPressed(drag, clientX, clientY, r); else drag.bared = null;
   // Making no headway (same spot, same depth as the last tick): push further in next time.
   const stalled = drag.depth !== null && Math.abs(hit.t - drag.depth) < 0.05
@@ -4375,6 +4437,9 @@ let knifeLines = [];   // every cut so far: { pts: [[x, y, z], ...], n: [x, y, z
  * show and not behind bone. { a, b, mid, n }: the way straight through it from where the ray meets it, a little
  * beyond either face, its middle, and its outward normal; or null. `last` is the place a stroke has come from: it
  * does not go through its own slit to what lies behind, or drop off an edge to dura far beyond.
+ *
+ * What the ray meets can also be the edge of an opening, between the two faces (`edge`). Dura is then seen in section, and the blade goes
+ * on into it along the line of sight, up to EDGE_DEEP: `more` has the ways through it there, as [a, b].
  */
 function duraAt(clientX, clientY, last = null) {
   const r = canvas.getBoundingClientRect();
@@ -4392,10 +4457,13 @@ function duraAt(clientX, clientY, last = null) {
       const t0 = ts[k][0];
       if (best && t0 >= best.t0) break;
       const at = vRun.copy(d).multiplyScalar(t0).add(o);
-      if (!notClipped(at)) continue;
-      const cut = torn.active && torn.sample(at.x, at.y, at.z) > 0.5; // what still shows can be cut
-      if (cut && !(last && at.distanceTo(last.mid) < KNIFE_GAP)) continue;
-      best = { t0, part: p, triIndex: ts[k][1], cut };
+      const shown = notClipped(at), cut = torn.active && torn.sample(at.x, at.y, at.z) > 0.5; // what still shows can be cut
+      if (shown && !cut) { best = { t0, part: p, triIndex: ts[k][1] }; break; }
+      if (shown && last && !last.edge && at.distanceTo(last.mid) < KNIFE_GAP) { best = { t0, cut }; break; }
+      if (shown && !torn.removedBefore(at)) continue; // the stroke's own slit
+      const wall = edgeAlong(o, d, t0, ts[k + 1][0]);
+      if (!wall || (best && wall.t0 >= best.t0)) continue;
+      best = { ...wall, part: p };
       break;
     }
   }
@@ -4408,6 +4476,7 @@ function duraAt(clientX, clientY, last = null) {
     const brain = brainRun();
     if (brain && brain.t < best.t0 - 0.2) return null; // brain in front: the falx or tentorium seen through an opening
   }
+  if (best.t1) return throughEdge(best, o, d);
   const n = triNormalOf(best.part.mesh, best.triIndex);
   if (n.dot(d) > 0) n.negate();
   // Straight through the dura, however slantwise it is looked at: along the line of sight the far face could be out of reach.
@@ -4417,8 +4486,40 @@ function duraAt(clientX, clientY, last = null) {
     a: at.clone().addScaledVector(n, 0.4),
     b: at.clone().addScaledVector(n, -deep - 0.4),
     mid: at.clone().addScaledVector(n, -deep / 2),
-    n, t: best.t0,
+    n, t: best.t0, point: at, part: best.part, tri: best.triIndex,
   };
+}
+
+const EDGE_DEEP = 5;    // mm: how far the blade goes into dura that is seen in section, along the line of sight
+const EDGE_STEP = 0.2;  // mm
+const EDGE_LEAST = 0.6; // mm: less than this is the fringe of an opening, not dura
+/**
+ * The dura left between its two faces, from t0 to t1 along a ray, where the first is open: { t0, t1 } of the first stretch of it, or null.
+ * As it was before the stroke in progress: drawn along an edge, the knife does not go deeper with every point.
+ */
+function edgeAlong(o, d, t0, t1) {
+  let from = -1;
+  for (let t = t0 + EDGE_STEP; t < t1; t += EDGE_STEP) {
+    const p = vEdge.copy(d).multiplyScalar(t).add(o), there = notClipped(p) && !torn.removedBefore(p);
+    if (there && from < 0) from = t;
+    if (from >= 0 && (!there || t - from >= EDGE_DEEP)) { if (t - from >= EDGE_LEAST) return { t0: from, t1: t }; from = -1; }
+  }
+  return from >= 0 && t1 - from >= EDGE_LEAST ? { t0: from, t1: Math.min(t1, from + EDGE_DEEP) } : null;
+}
+const vEdge = new THREE.Vector3();
+/** duraAt for an edge that edgeAlong found. */
+function throughEdge({ part, t0, t1 }, o, d) {
+  const bvh = bvhOf(part), point = new THREE.Vector3().copy(d).multiplyScalar(t0).add(o);
+  bvh.nearest(point.x, point.y, point.z, 2 * DURA_THICK);
+  const tri = bvh.hit, n = triNormalOf(part.mesh, tri);
+  const face = (p, s) => bvh.crossings(p.x, p.y, p.z, s * n.x, s * n.y, s * n.z, DURA_THICK)[0] ?? DURA_THICK / 2;
+  const ways = [];
+  for (let t = t0; t <= t1; t += 1.6 * SLIT) {
+    const p = new THREE.Vector3().copy(d).multiplyScalar(t).add(o);
+    ways.push([p.clone().addScaledVector(n, face(p, 1) + 0.4), p.clone().addScaledVector(n, -face(p, -1) - 0.4)]);
+  }
+  const [a, b] = ways[0];
+  return { a, b, mid: a.clone().add(b).multiplyScalar(0.5), n, t: t0, point, part, tri, edge: true, more: ways.slice(1) };
 }
 
 /** Carry a knife stroke on to this point of the screen, cutting the dura along the way. */
@@ -4447,13 +4548,20 @@ function knifeAt(clientX, clientY) {
   if (hooks.tool) hooks.tool('knife', SLIT, hit.a, hit.b, joined);
   if (!joined) drag.lines.push({ pts: [], n: [0, 0, 0] });
   const cur = drag.lines[drag.lines.length - 1];
+  // Into an edge, as far as it goes. That trims it, and is no part of the outline of a flap.
+  const ways = [[hit.a, hit.b], ...(hit.more || [])];
+  (hit.more || []).forEach(([a, b], k) => {
+    const [c, e] = (joined && last.more?.[k]) || [a, b], steps = Math.max(1, Math.ceil(Math.max(c.distanceTo(a), e.distanceTo(b)) / (0.8 * SLIT)));
+    for (let i = 1; i <= steps; i++) torn.capsule(renderer, vKerfA.lerpVectors(c, a, i / steps), vKerfB.lerpVectors(e, b, i / steps), SLIT);
+  });
+  if (hit.edge && joined) drag.trimmed = (drag.trimmed || 0) + last.mid.distanceTo(hit.mid);
   if (joined) {
     const steps = Math.max(1, Math.ceil(Math.max(last.a.distanceTo(hit.a), last.b.distanceTo(hit.b)) / (0.8 * SLIT)));
     for (let k = 1; k <= steps; k++) torn.capsule(renderer, vKerfA.lerpVectors(last.a, hit.a, k / steps), vKerfB.lerpVectors(last.b, hit.b, k / steps), SLIT);
   } else {
     torn.capsule(renderer, hit.a, hit.b, SLIT);
   }
-  if (!cur.pts.length || vRun.fromArray(cur.pts[cur.pts.length - 1]).distanceTo(hit.mid) >= 0.4) {
+  if (!hit.edge && (!cur.pts.length || vRun.fromArray(cur.pts[cur.pts.length - 1]).distanceTo(hit.mid) >= 0.4)) {
     cur.pts.push(hit.mid.toArray().map((v) => Math.round(v * 100) / 100));
     cur.n[0] += hit.n.x; cur.n[1] += hit.n.y; cur.n[2] += hit.n.z;
   }
@@ -4463,15 +4571,17 @@ function knifeAt(clientX, clientY) {
   // made lifting the dura off them, so they do not count.
   const probe = { contacts: new Map(), giving: [], torn: 0 }, told = hooks.contact;
   hooks.contact = null;
-  touch(probe, hit.mid, 0.8, raycaster.ray.direction, true);
+  for (const [a, b] of ways) touch(probe, vEdge.copy(a).add(b).multiplyScalar(0.5).clone(), 0.8, raycaster.ray.direction, true);
   hooks.contact = told;
   // Cut through the middle of a wide sinus, the blade is nowhere near its walls: the way through the dura tells.
-  const way = vRun.copy(hit.b).sub(hit.a), deep = Math.max(way.length(), SINUS_CUT);
-  way.normalize();
+  const meets = (p, [a, b]) => {
+    const way = vRun.copy(b).sub(a), deep = Math.max(way.length(), SINUS_CUT);
+    way.normalize();
+    return bvhOf(p).anyHit(a.x, a.y, a.z, way.x, way.y, way.z, deep, () => true);
+  };
   for (const p of parts) {
     if (!BANDED.test(p.name)) continue;
-    const [a, d] = [hit.a, way];
-    if (p.gone || !bvhOf(p).anyHit(a.x, a.y, a.z, d.x, d.y, d.z, deep, () => true)) { probe.contacts.delete(p); continue; }
+    if (p.gone || !ways.some((w) => meets(p, w))) { probe.contacts.delete(p); continue; }
     probe.contacts.set(p, { depth: 1, samples: 1, shown: p.shown });
   }
   for (const [p, h] of probe.contacts) {
@@ -4614,7 +4724,7 @@ function finishKnife(drag) {
   if (drag.cut) opened += clearDura(renderer, torn, parts.filter((p) => p.kind === 'dura').map(bvhOf));
   duraTakes(drag, true);
   const holes = torn.end();
-  let length = 0;
+  let length = drag.trimmed || 0;
   for (const l of mine) for (let k = 1; k < l.pts.length; k++) length += Math.hypot(...l.pts[k].map((v, i) => v - l.pts[k - 1][i]));
   let event = null;
   if (holes || drag.contacts.size) {
