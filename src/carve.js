@@ -7,9 +7,25 @@ import * as THREE from 'three';
 // a staircase. The same array is read on the CPU for picking and for the tools themselves.
 
 export const VOXEL = 0.8; // mm
+
+// Phones and tablets have far less memory, for the page and for its graphics, than a computer, and
+// a graphics chip that gives up on a long shader. There the canvas is drawn at fewer pixels, the
+// shadows are coarser, and the cut walls are looked for in fewer, longer steps. The voxel grid stays
+// the same everywhere: runs in Compete are recorded and scored against it. ?quality=low or
+// ?quality=high overrides the guess.
+const QUALITY = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('quality') : null;
+const NAV = typeof navigator !== 'undefined' ? navigator : {};
+export const LOW_POWER = QUALITY === 'low' || (QUALITY !== 'high' && (
+  /Android|iPhone|iPad|iPod|Mobile/i.test(NAV.userAgent || '')
+  || (NAV.maxTouchPoints > 1 && /Macintosh/.test(NAV.userAgent || '')) // an iPad that says it is a Mac
+  || (NAV.deviceMemory > 0 && NAV.deviceMemory <= 4)));
+/** The most steps a cut-wall shader takes along a ray. */
+const MARCH = LOW_POWER ? 96 : 200;
+const MARCH_BRAIN = LOW_POWER ? 112 : 240;
 // A cell of bone that came away in a piece cut free, rather than drilled (255). It looks the same;
 // tools leave it as it is, and they never write it themselves.
 export const LIFTED = 254;
+const BARRED = 120; // see sphere
 
 export const carveUniforms = {
   uCarveTex: { value: null },
@@ -73,13 +89,85 @@ if (torn > 0.5) discard;`)
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.05, 0.06), 0.75 * smoothstep(0.02, 0.4, torn));`);
 }
 
+// Until a volume is first written to, the shaders read one empty cell in its place. Each volume
+// takes 14 MB of graphics memory (the brain's walls 28), which a phone cannot spare for tools that
+// have not been used yet: it is sent to the graphics card the first time it holds anything.
+const empties = new Map();
+/** A 3D texture of one cell holding nothing, in this format (RedFormat or RGFormat). */
+export function emptyVolume(format = THREE.RedFormat) {
+  if (!empties.has(format)) {
+    const t = new THREE.Data3DTexture(new Uint8Array(format === THREE.RGFormat ? 2 : 1), 1, 1, 1);
+    t.format = format;
+    t.type = THREE.UnsignedByteType;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+    empties.set(format, t);
+  }
+  return empties.get(format);
+}
+
+// A stroke changes a volume many times between two frames: the dural knife, a few hundred times a
+// second. The changes are gathered into one box per volume and sent once, just before the next
+// frame is drawn (flushVolumes, called from main.js). The tools read the arrays here, never the
+// textures, so nothing waits on that.
+const volumes = new Set();
+
+// The PowerVR driver of a Pixel 10 loses the graphics after some hundreds of changes to part of a 3D
+// texture. Measured on a Pixel 10 Pro (Android 17, Chrome 159), one change and one draw a frame:
+// a small box was lost after 155 to 398 changes in each of three runs, gl.finish() before each or
+// not, and whole slices after 343; the whole volume sent every time was never lost, in 1,857
+// changes over three runs. So there a volume that has changed is sent whole, once a frame.
+let sendWhole = null;
+function needsWhole(gl) {
+  if (sendWhole === null) {
+    if (gl.isContextLost()) return false; // it cannot say what it is just now
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    sendWhole = /PowerVR|Imagination/i.test(String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+  }
+  return sendWhole;
+}
+const wholeWaiting = new Map(); // texture -> renderer
+/** Write cells of a 3D texture that is already on the graphics card, one or two bytes to a cell. */
+function writeCells(renderer, tex, x, y, z, w, h, d, cells) {
+  const gl = renderer.getContext();
+  renderer.state.bindTexture(gl.TEXTURE_3D, renderer.properties.get(tex).__webglTexture);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texSubImage3D(gl.TEXTURE_3D, 0, x, y, z, w, h, d, tex.format === THREE.RGFormat ? gl.RG : gl.RED, gl.UNSIGNED_BYTE, cells);
+  renderer.state.unbindTexture();
+}
+const onCard = (renderer, tex) => { const p = renderer.properties.get(tex); return !!p.__webglTexture && tex.version === p.__version; };
+/**
+ * Send a box of a 3D texture's cells (inclusive), which `cells()` copies out of its array, or, where
+ * the driver cannot take part of a texture, the whole of it before the next frame.
+ */
+export function sendCells(renderer, tex, b, cells) {
+  if (!onCard(renderer, tex)) { renderer.initTexture(tex); return; }
+  if (needsWhole(renderer.getContext())) { wholeWaiting.set(tex, renderer); return; }
+  writeCells(renderer, tex, b.x0, b.y0, b.z0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, b.z1 - b.z0 + 1, cells());
+}
+/** When volume changes were last sent to the graphics card, for a report of a lost context. */
+export const uploadTimes = [];
+/** Send what every volume has gathered since the last frame. */
+export function flushVolumes() {
+  for (const v of volumes) v.flush();
+  for (const [tex, renderer] of wholeWaiting) {
+    const { data, width, height, depth } = tex.image;
+    if (onCard(renderer, tex)) writeCells(renderer, tex, 0, 0, 0, width, height, depth, data);
+    else renderer.initTexture(tex);
+  }
+  wholeWaiting.clear();
+}
+
 export class CarveVolume {
   /**
    * @param {THREE.Box3} box region of the model the tools may work in
    * @param uniforms the shader values this volume feeds: [texture, min, inverse size, on]
    * @param solid whether it also holds how much of each cell is bone (see solidUniforms)
+   * @param onLive called once, when the volume is first written to (see emptyVolume)
    */
-  constructor(box, { uniforms = Object.values(carveUniforms), solid = true } = {}) {
+  constructor(box, { uniforms = Object.values(carveUniforms), solid = true, onLive = null } = {}) {
     this.min = box.min.clone().addScalar(-3);
     const size = box.max.clone().addScalar(3).sub(this.min);
     this.nx = Math.ceil(size.x / VOXEL);
@@ -99,15 +187,20 @@ export class CarveVolume {
       this.solid.minFilter = this.solid.magFilter = THREE.LinearFilter;
       this.solid.unpackAlignment = 1;
       this.solid.needsUpdate = true;
-      solidUniforms.uSolidTex.value = this.solid;
+      solidUniforms.uSolidTex.value = emptyVolume();
     }
     this.active = false;          // anything removed at all
     this.bounds = new THREE.Box3(); // world box around everything removed so far
+    this.pending = null;          // index box changed since the last frame, not yet sent
+    volumes.add(this);
     this.op = null;               // undo record being filled
 
     const [tex, min, inv, on] = uniforms;
     this.on = on;
-    tex.value = this.texture;
+    this.texUniform = tex;
+    this.live = false;
+    this.onLive = onLive;
+    tex.value = emptyVolume();
     min.value.copy(this.min);
     inv.value.set(1 / (this.nx * VOXEL), 1 / (this.ny * VOXEL), 1 / (this.nz * VOXEL));
   }
@@ -146,6 +239,21 @@ export class CarveVolume {
     return this.data[x + y * this.nx + z * this.nx * this.ny] > 127;
   }
 
+  /** Exact voxel index box (inclusive) covering `this.bounds`, or null if empty. */
+  boundsBox() {
+    if (this.bounds.isEmpty()) return null;
+    const lo = this.bounds.min, hi = this.bounds.max, m = this.min;
+    const b = {
+      x0: Math.max(1, Math.floor((lo.x - m.x) / VOXEL)),
+      y0: Math.max(1, Math.floor((lo.y - m.y) / VOXEL)),
+      z0: Math.max(1, Math.floor((lo.z - m.z) / VOXEL)),
+      x1: Math.min(this.nx - 2, Math.ceil((hi.x - m.x) / VOXEL) - 1),
+      y1: Math.min(this.ny - 2, Math.ceil((hi.y - m.y) / VOXEL) - 1),
+      z1: Math.min(this.nz - 2, Math.ceil((hi.z - m.z) / VOXEL) - 1),
+    };
+    return b.x0 > b.x1 || b.y0 > b.y1 || b.z0 > b.z1 ? null : b;
+  }
+
   /** Voxel index box (inclusive) covering a world box, kept off the outer layer of cells. */
   indexBox(minX, minY, minZ, maxX, maxY, maxZ) {
     const lo = (v, m) => Math.max(1, Math.floor((v - m) / VOXEL - 0.5) - 1);
@@ -157,7 +265,7 @@ export class CarveVolume {
     return b.x0 > b.x1 || b.y0 > b.y1 || b.z0 > b.z1 ? null : b;
   }
 
-  copyBox(b) {
+  copyBox(b, src = this.data) {
     const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1, dp = b.z1 - b.z0 + 1;
     const out = new Uint8Array(w * h * dp);
     const sl = this.nx * this.ny;
@@ -165,7 +273,7 @@ export class CarveVolume {
     for (let z = b.z0; z <= b.z1; z++) {
       for (let y = b.y0; y <= b.y1; y++) {
         const i = b.x0 + y * this.nx + z * sl;
-        out.set(this.data.subarray(i, i + w), o);
+        out.set(src.subarray(i, i + w), o);
         o += w;
       }
     }
@@ -250,14 +358,15 @@ export class CarveVolume {
         }
       }
       this.upload(renderer, b);
-    } else if (this.active || !hasTex) {
+    } else if (this.active || (!hasTex && this.live)) {
       this.data.fill(0);
       this.texture.needsUpdate = true;
-      renderer.initTexture(this.texture);
+      if (this.live) renderer.initTexture(this.texture);
     }
     this.active = false;
     this.bounds.makeEmpty();
     this.on.value = 0;
+    if (this.onChange) this.onChange(null);
   }
 
   // ---- keeping cuts between visits: only the part of the volume that has been cut is stored
@@ -286,23 +395,45 @@ export class CarveVolume {
     return true;
   }
 
-  /** Send a changed box of cells to the GPU without re-uploading the whole volume. */
+  /** Send a changed box of cells to a 3D texture without re-uploading the whole volume. */
+  uploadTex(renderer, tex, src, b) { sendCells(renderer, tex, b, () => this.copyBox(b, src)); }
+
+  /** Send a changed box of carved cells to the GPU without re-uploading the whole volume. */
   upload(renderer, b) {
-    const gl = renderer.getContext();
-    const props = renderer.properties.get(this.texture);
-    if (!props.__webglTexture || this.texture.version !== props.__version) renderer.initTexture(this.texture);
-    const handle = renderer.properties.get(this.texture).__webglTexture;
-    const sub = this.copyBox(b);
-    renderer.state.bindTexture(gl.TEXTURE_3D, handle);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texSubImage3D(gl.TEXTURE_3D, 0, b.x0, b.y0, b.z0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, b.z1 - b.z0 + 1,
-      gl.RED, gl.UNSIGNED_BYTE, sub);
-    renderer.state.unbindTexture();
+    this.goLive();
+    this.renderer = renderer;
+    if (this.onChange) this.onChange(b); // set by whatever follows the changes (DuraEdge)
+    const p = this.pending;
+    if (!p) { this.pending = { ...b }; return; }
+    p.x0 = Math.min(p.x0, b.x0); p.y0 = Math.min(p.y0, b.y0); p.z0 = Math.min(p.z0, b.z0);
+    p.x1 = Math.max(p.x1, b.x1); p.y1 = Math.max(p.y1, b.y1); p.z1 = Math.max(p.z1, b.z1);
   }
 
+  /** Send the cells gathered by upload() since the last frame, in one go. */
+  flush() {
+    const b = this.pending;
+    if (!b) return;
+    this.pending = null;
+    this.uploadTex(this.renderer, this.texture, this.data, b);
+    const now = performance.now();
+    uploadTimes.push(now);
+    while (uploadTimes.length && (uploadTimes.length > 400 || uploadTimes[0] < now - 2000)) uploadTimes.shift();
+  }
+
+  /** From now on the shaders read this volume itself, not an empty stand-in (see emptyVolume). */
+  goLive() {
+    if (this.live) return;
+    this.live = true;
+    this.texUniform.value = this.texture;
+    if (this.solid) solidUniforms.uSolidTex.value = this.solid;
+    if (this.onLive) this.onLive();
+  }
+
+  /** Send a changed box of bone occupancy cells to the GPU without re-uploading the whole volume. */
+  uploadSolid(renderer, b) { if (this.solid) this.uploadTex(renderer, this.solid, this.solid.image.data, b); }
+
   markChanged(b) {
+    this.goLive();
     this.active = true;
     this.on.value = 1;
     const m = this.min;
@@ -310,8 +441,12 @@ export class CarveVolume {
     this.bounds.expandByPoint(new THREE.Vector3(m.x + (b.x1 + 1) * VOXEL, m.y + (b.y1 + 1) * VOXEL, m.z + (b.z1 + 1) * VOXEL));
   }
 
-  /** Remove a ball of bone (the burr). Returns the changed index box, or null. */
-  sphere(renderer, c, r) {
+  /**
+   * Remove a ball of bone (the burr). Returns the changed index box, or null. `barred(x, y, z)`: whether something
+   * stands between the tool and that point. A cell there stays, but at just under half, so that what is taken
+   * reaches all the way to what bars it and no skin is left on it.
+   */
+  sphere(renderer, c, r, barred = null) {
     const pad = 2 * VOXEL;
     const b = this.indexBox(c.x - r - pad, c.y - r - pad, c.z - r - pad, c.x + r + pad, c.y + r + pad, c.z + r + pad);
     if (!b) return null;
@@ -324,7 +459,8 @@ export class CarveVolume {
         let i = b.x0 + y * this.nx + z * sl;
         for (let x = b.x0; x <= b.x1; x++, i++) {
           const dx = this.min.x + (x + 0.5) * VOXEL - c.x;
-          const v = 127.5 + (r - Math.sqrt(dx * dx + dy * dy + dz * dz)) * (127.5 / VOXEL);
+          let v = 127.5 + (r - Math.sqrt(dx * dx + dy * dy + dz * dz)) * (127.5 / VOXEL);
+          if (barred && v > BARRED && d[i] < v && barred(c.x + dx, c.y + dy, c.z + dz)) v = BARRED;
           if (v > d[i] && d[i] !== LIFTED) d[i] = v >= LIFTED ? 255 : v;
         }
       }
@@ -413,6 +549,32 @@ export class CarveVolume {
     }
     this.markChanged(box);
     this.upload(renderer, box);
+  }
+
+  /**
+   * Write a box of cells from a function of each cell's centre in viewer space, which gives the new
+   * value (0 to 255) or 0 to leave the cell as it is; a cell is only ever raised. Returns whether
+   * anything changed.
+   */
+  paint(renderer, b, value) {
+    this.remember(b);
+    const d = this.data, sl = this.nx * this.ny;
+    let wrote = false;
+    for (let z = b.z0; z <= b.z1; z++) {
+      const wz = this.min.z + (z + 0.5) * VOXEL;
+      for (let y = b.y0; y <= b.y1; y++) {
+        const wy = this.min.y + (y + 0.5) * VOXEL;
+        let i = b.x0 + y * this.nx + z * sl;
+        for (let x = b.x0; x <= b.x1; x++, i++) {
+          const v = value(this.min.x + (x + 0.5) * VOXEL, wy, wz);
+          if (v > d[i] && d[i] !== LIFTED) { d[i] = Math.min(255, v); wrote = true; }
+        }
+      }
+    }
+    if (!wrote) return false;
+    this.markChanged(b);
+    this.upload(renderer, b);
+    return true;
   }
 
   /**
@@ -665,7 +827,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         float t0 = max(max(tlo.x, tlo.y), max(tlo.z, 0.0));
         float t1 = min(min(thi.x, thi.y), thi.z);
         if (t1 <= t0) discard;
-        float stepLen = max(0.6, (t1 - t0) / 200.0);
+        float stepLen = max(0.6, (t1 - t0) / ${MARCH}.0);
         float t = t0;
         bool found = false;
         #ifdef BETWEEN
@@ -673,7 +835,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         // this bone the walk is over.
         float wall = 0.0, air = 0.0;
         bool bone = false;
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < ${MARCH}; i++) {
           t += stepLen;
           if (t > t1) break;
           vec3 q = vWorld + dir * t;
@@ -686,7 +848,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         }
         t = wall;
         #else
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < ${MARCH}; i++) {
           t += stepLen;
           if (t > t1) break;
           vec3 q = vWorld + dir * t;
@@ -728,6 +890,226 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         base = mix(base, uTint, uTintAmount);
         float light = 0.26 + 0.6 * max(dot(n, uKeyDir), 0.0) + 0.38 * max(dot(n, dir), 0.0);
         gl_FragColor = vec4(base * light, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// ---------------------------------------------------------------- brain taken away
+//
+// Brain taken with the aspirator or the burr is kept in a third volume on the same grid, and the
+// brain's own materials (and the ventricles') drop their fragments inside it, as bone and dura do.
+
+export const resectUniforms = {
+  uResectTex: { value: null },
+  uResectMin: { value: new THREE.Vector3() },
+  uResectInv: { value: new THREE.Vector3(1, 1, 1) },
+  uResectOn: { value: 0 },
+};
+
+// The pia is not brain: it stays when the brain under it is taken, until it is opened itself. Where it has been
+// is a fourth volume. uPialWhole is 0 where there is no pia to speak of (a Compete run).
+export const pialUniforms = {
+  uPialTex: { value: null },
+  uPialMin: { value: new THREE.Vector3() },
+  uPialInv: { value: new THREE.Vector3(1, 1, 1) },
+  uPialOn: { value: 0 },
+};
+export const pialWhole = { value: 1 };
+
+const SEAM = 1.2; // mm the underside of the pia is drawn past the edge of what was taken
+const GONE_PARS = /* glsl */`
+varying vec3 vResectPos;
+uniform highp sampler3D uResectTex, uPialTex;
+uniform vec3 uResectMin, uResectInv, uPialMin, uPialInv;
+uniform float uResectOn, uPialOn, uPialWhole;
+bool takenAt(vec3 p) { return uResectOn > 0.5 && texture(uResectTex, (p - uResectMin) * uResectInv).r > 0.5; }
+bool piaAt(vec3 p) { return uPialWhole > 0.5 && !(uPialOn > 0.5 && texture(uPialTex, (p - uPialMin) * uPialInv).r > 0.5); }
+// Whether brain has been taken from under the pia here, or right beside here (SEAM). The cut face of the brain is worked
+// out on the grid, and stops a little short of the brain's surface: the pia runs on behind it, or one could see out between them.
+// n points into the brain.
+bool baredAt(vec3 p, vec3 n) {
+  p += n * 0.6;
+  if (takenAt(p)) return true;
+  if (uResectOn < 0.5) return false;
+  vec3 a = normalize(abs(n.x) < 0.6 ? cross(n, vec3(1.0, 0.0, 0.0)) : cross(n, vec3(0.0, 1.0, 0.0))) * ${SEAM.toFixed(2)}, b = cross(n, a);
+  return takenAt(p + n * 0.7) || takenAt(p + a) || takenAt(p - a) || takenAt(p + b) || takenAt(p - b)
+    || takenAt(p + 0.7 * (a + b)) || takenAt(p - 0.7 * (a + b)) || takenAt(p + 0.7 * (a - b)) || takenAt(p - 0.7 * (a - b));
+}`;
+
+function injectGone(shader) {
+  Object.assign(shader.uniforms, resectUniforms, pialUniforms, { uPialWhole: pialWhole });
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vResectPos;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvResectPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${GONE_PARS}`);
+}
+
+/**
+ * Make a built-in material drop fragments of brain that has been taken away. The pia holds to the cortex, so from
+ * outside the two are one surface, a little whiter than what is under it (`pia`, from tools/build_pia.py: 1 where the
+ * pia looks out at open space, half in a fold between gyri, 0 or no such attribute where there is none). Where the
+ * brain has been taken from under pia that is whole, that surface stays.
+ */
+export function injectResect(shader) {
+  injectGone(shader);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float pia;\nvarying float vPia;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPia = pia;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vPia;')
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (takenAt(vResectPos) && !(vPia > 0.75 && piaAt(vResectPos))) discard;`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.90, 0.87), 0.3 * smoothstep(0.1, 0.45, vPia));`);
+}
+
+/**
+ * The pia seen from within: the inner side of the brain's surface, where the brain on it has been taken, or just beside that, and
+ * the pia has not been opened. For a material that draws back faces, on the brain's own mesh. The sheet of pia in the atlas is for the
+ * tools alone: it is a thinned copy in pieces, and one could see out through the cracks between them.
+ */
+export function injectUnderside(shader) {
+  injectGone(shader);
+  Object.assign(shader.uniforms, { uRBoxMin: brainWallUniforms.uRBoxMin, uRBoxMax: brainWallUniforms.uRBoxMax });
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float pia;\nvarying float vPia;\nvarying vec3 vSkinNormal;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPia = pia;\nvSkinNormal = normal;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 uRBoxMin, uRBoxMax;\nvarying float vPia;\nvarying vec3 vSkinNormal;')
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (vPia < 0.25 || any(lessThan(vResectPos, uRBoxMin)) || any(greaterThan(vResectPos, uRBoxMax))
+  || !piaAt(vResectPos) || !baredAt(vResectPos, -normalize(vSkinNormal))) discard;`);
+}
+
+/**
+ * Where the brain is, on the same grid (see BrainGrid): red is the share of the cell that is brain,
+ * green that share again weighted by how pale the tissue is (deep nuclei 0, cortex 0.4, hippocampus and amygdala 0.55, white matter 1).
+ * The box is the region the walls of what has been taken can be in.
+ */
+export const brainWallUniforms = {
+  uBrainTex: { value: null },
+  uRBoxMin: { value: new THREE.Vector3() },
+  uRBoxMax: { value: new THREE.Vector3() },
+};
+
+// Share of a cell that is brain from which the cut face is drawn. Less than half, or the face would stop short of the brain's
+// surface and leave a crack to see through along it.
+const BRAIN_EDGE = 0.3;
+
+/**
+ * The walls of a cavity in the brain, drawn by one box over everything taken. From the box's far
+ * side each ray is walked toward the eye, and the cut surface nearest the eye that has brain
+ * behind it is shaded there, coloured by the tissue it is cut into. Unlike the walls in bone this
+ * needs no count of faces: the brain is one solid, recorded cell by cell.
+ */
+export function brainWallMaterial(maskOn) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      ...resectUniforms,
+      ...brainWallUniforms,
+      uClip: wallUniforms.uClip,
+      uClipOn: wallUniforms.uClipOn,
+      uKeyDir: wallUniforms.uKeyDir,
+      uTexel: wallUniforms.uTexel,
+      uDeep: { value: new THREE.Color(0x8c5f5d) },
+      uGrey: { value: new THREE.Color(0xc4948a) },
+      uWhite: { value: new THREE.Color(0xeee3d2) },
+      uMaskOn: maskOn,
+    },
+    vertexShader: /* glsl */`
+      varying vec3 vWorld;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vWorld = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform mat4 projectionMatrix;
+      uniform highp sampler3D uResectTex;
+      uniform highp sampler3D uBrainTex;
+      uniform vec3 uResectMin, uResectInv, uRBoxMin, uRBoxMax, uKeyDir, uDeep, uGrey, uWhite;
+      uniform vec4 uClip;
+      uniform float uClipOn, uTexel, uMaskOn;
+      varying vec3 vWorld;
+      float cutAt(vec3 p) { return texture(uResectTex, (p - uResectMin) * uResectInv).r; }
+      vec2 brainAt(vec3 p) { return texture(uBrainTex, (p - uResectMin) * uResectInv).rg; }
+      float rHash(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float rNoise(vec3 x) {
+        vec3 i = floor(x), f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(rHash(i), rHash(i + vec3(1, 0, 0)), f.x), mix(rHash(i + vec3(0, 1, 0)), rHash(i + vec3(1, 1, 0)), f.x), f.y),
+          mix(mix(rHash(i + vec3(0, 0, 1)), rHash(i + vec3(1, 0, 1)), f.x), mix(rHash(i + vec3(0, 1, 1)), rHash(i + vec3(1, 1, 1)), f.x), f.y),
+          f.z);
+      }
+      bool kept(vec3 q) { return uClipOn < 0.5 || dot(uClip.xyz, q) + uClip.w >= 0.0; }
+      void main() {
+        vec3 dir = normalize(cameraPosition - vWorld);
+        // From this point on the box's far side back toward the eye, as far as the box goes.
+        vec3 inv = 1.0 / (dir + vec3(1e-6));
+        vec3 ta = (uRBoxMin - vWorld) * inv, tb = (uRBoxMax - vWorld) * inv;
+        vec3 thi = max(ta, tb);
+        float t1 = min(min(thi.x, thi.y), thi.z);
+        if (t1 <= 0.0) discard;
+        float stepLen = max(0.4, t1 / ${MARCH_BRAIN}.0);
+        float t = 0.0, wall = -1.0;
+        bool tissue = false;
+        for (int i = 0; i < ${MARCH_BRAIN}; i++) {
+          t += stepLen;
+          if (t > t1) break;
+          vec3 q = vWorld + dir * t;
+          if (!kept(q)) { tissue = false; continue; }
+          bool cut = cutAt(q) > 0.5;
+          if (tissue && cut) wall = t;          // brain behind, taken in front: a wall facing the eye
+          tissue = !cut && brainAt(q).r > ${BRAIN_EDGE.toFixed(2)};
+        }
+        if (wall < 0.0) discard;
+        float lo = wall - stepLen, hi = wall;
+        for (int i = 0; i < 6; i++) {
+          float mid = 0.5 * (lo + hi);
+          if (cutAt(vWorld + dir * mid) > 0.5) hi = mid; else lo = mid;
+        }
+        vec3 p = vWorld + dir * (0.5 * (lo + hi));
+        vec2 behind = brainAt(p - dir * 0.4);
+        if (behind.r < ${(BRAIN_EDGE - 0.1).toFixed(2)} || !kept(p)) discard;
+        // The grid is only so fine: at the brain's own surface the wall may come out just in front of it. Set back
+        // there, it leaves that surface (the pia, if it is whole) in view. The same from within, where next to nothing is left on it.
+        float skin = brainAt(p + dir * 0.8).r < 0.5 ? 0.9 : brainAt(p - dir * 0.9).r < 0.35 ? 0.6 : 0.0;
+        vec4 c = projectionMatrix * viewMatrix * vec4(p - dir * skin, 1.0);
+        gl_FragDepth = 0.5 * c.z / c.w + 0.5;
+        if (uMaskOn > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+        float e = uTexel;
+        vec3 n = normalize(vec3(
+          cutAt(p + vec3(e, 0, 0)) - cutAt(p - vec3(e, 0, 0)),
+          cutAt(p + vec3(0, e, 0)) - cutAt(p - vec3(0, e, 0)),
+          cutAt(p + vec3(0, 0, e)) - cutAt(p - vec3(0, 0, e))) + 1e-5 * dir);
+        // Tissue a little behind the face, softened over a cell or so: the grid's steps do not show.
+        vec2 soft = behind;
+        for (int k = 0; k < 6; k++) {
+          vec3 o = vec3(k == 0 ? 0.7 : k == 1 ? -0.7 : 0.0, k == 2 ? 0.7 : k == 3 ? -0.7 : 0.0, k == 4 ? 0.7 : k == 5 ? -0.7 : 0.0);
+          soft += brainAt(p - dir * 0.6 + o);
+        }
+        float tone = clamp(soft.g / max(soft.r, 0.01), 0.0, 1.0);
+        vec3 base = tone < 0.4 ? mix(uDeep, uGrey, tone / 0.4) : mix(uGrey, uWhite, (tone - 0.4) / 0.6);
+        // Fresh brain: faintly mottled, with a sheen.
+        base *= 0.93 + 0.12 * rNoise(p * 0.9);
+        // Darker down in a hole: how much brain still stands around the space in front of the wall.
+        float occ = 0.0;
+        for (int k = 0; k < 6; k++) {
+          vec3 o = vec3(k == 0 ? 1.0 : k == 1 ? -1.0 : 0.0, k == 2 ? 1.0 : k == 3 ? -1.0 : 0.0, k == 4 ? 1.0 : k == 5 ? -1.0 : 0.0);
+          vec3 q = p + normalize(n + o) * 3.0;
+          occ += (brainAt(q).r > 0.5 && cutAt(q) < 0.5) ? 1.0 : 0.0;
+        }
+        float ao = 1.0 - 0.11 * occ;
+        float light = 0.3 + 0.55 * max(dot(n, uKeyDir), 0.0) + 0.3 * max(dot(n, dir), 0.0);
+        float sheen = 0.12 * pow(max(dot(n, normalize(uKeyDir + dir)), 0.0), 24.0);
+        gl_FragColor = vec4(base * light * ao + sheen * ao, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

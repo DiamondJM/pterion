@@ -10,8 +10,11 @@
 // says how big that screenshot was.
 
 import { OPERATIONS } from './score.js';
+import { keyOwner } from './account.js';
+import { SCORES } from '../config.js';
 
 const MAX_ACTIONS = 600;      // in one run
+const CUSA_MM = [2, 3, 4, 6];  // the aspirator's tips, as in the page's slider
 const MAX_STROKE_MS = 20000;  // one press-drag-release
 
 const $ = (s) => document.querySelector(s);
@@ -33,7 +36,7 @@ function draw(force = false) {
 }
 
 function guard() {
-  if (!compete.active()) throw new Error('No run is on. Start one with pterion.start({surgery, model, effort, username}).');
+  if (!compete.active()) throw new Error('No run is on. Start one with pterion.start({surgery, model, key}) (and optional nickname), or {surgery, model, dryRun: true}.');
   if (used >= MAX_ACTIONS) throw new Error(`The limit of ${MAX_ACTIONS} actions is used up. Call pterion.finish() if progress is 25 or more; below that the run goes unscored, and reloading the page ends it.`);
 }
 
@@ -56,12 +59,19 @@ function brief(e) {
     return out;
   }
   out.tool = e.tool;
-  if (e.size) out.burr_mm = e.size;
+  if (e.size) out[e.tool === 'aspirator' ? 'aspirator_mm' : 'burr_mm'] = e.size;
   out.bone_mm3 = e.removed;
   if (e.freed) out.came_free_mm3 = e.freed;
+  if (e.brain) out.brain_mm3 = e.brain;
+  if (e.brainFreed) out.brain_came_free_mm3 = e.brainFreed;
+  if (e.reflected) out.dura_reflected_mm2 = e.reflected;
   if (e.torn) out.dura_opened_mm2 = e.torn;
+  if (e.divided) out.divided_with_dura = e.divided;
+  if (e.onFlap) out.kept_on_flap = e.onFlap;
+  if (e.severed) out.cut_through = e.severed;
   if (e.blocked) out.stopped_by_thick_bone = true;
-  out.touched = e.contacts.map((c) => ({ name: c.name, kind: c.kind, depth_mm: c.depth, displayed: c.shown }));
+  out.touched = e.contacts.map((c) => ({ name: c.name, kind: c.kind, depth_mm: c.depth, ...(c.mm3 ? { mm3: c.mm3 } : {}), displayed: c.shown }));
+  if (e.coagulated) out.coagulated = e.coagulated.map((c) => ({ name: c.name, kind: c.kind, width_mm: c.width, displayed: c.shown }));
   return out;
 }
 
@@ -71,6 +81,7 @@ function report(extra = {}) {
     ...extra,
     tool: atlas.state.tool === 'pointer' ? 'off' : atlas.state.tool,
     ...(atlas.state.tool === 'burr' ? { burr_mm: atlas.state.burrRadius * 2 } : {}),
+    ...(atlas.state.tool === 'aspirator' ? { aspirator_mm: atlas.state.cusaRadius * 2 } : {}),
     message: tip.hidden ? undefined : tip.textContent,
     ...compete.standing(),
     actions_used: used,
@@ -144,7 +155,7 @@ async function hover(x, y, shot) {
   await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), sleep(400)]);
   const ring = $('#tool-overlay circle'), css = canvas.style.cursor;
   return report({
-    cursor: css === 'crosshair' ? 'the tool can work here' : css === 'not-allowed' ? 'the craniotome cannot start here' : 'plain',
+    cursor: css === 'crosshair' ? 'the tool can work here' : css === 'not-allowed' ? `the ${atlas.state.tool} cannot start here` : 'plain',
     burr_radius_px: ring.getAttribute('visibility') === 'hidden' ? undefined : Math.round(Number(ring.getAttribute('r')) / k * 10) / 10,
   });
 }
@@ -182,7 +193,9 @@ const VIEWS = ['anterior', 'posterior', 'left', 'right', 'superior', 'inferior',
 const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
 const HELP = `pterion: operate on the head. Points are pixels of the screenshot you are looking at; shot is that screenshot's [width, height].
-  await pterion.start({surgery, model, effort, username})   surgery: ${OPERATIONS.join(', ')}. effort: the effort level you run at. The clock starts
+  await pterion.start({surgery, model, key}) surgery: ${OPERATIONS.join(', ')}. The clock starts
+                                             key: your person's agent key (required for leaderboard runs; or dryRun: true)
+                                             nickname: the name your person gave you, if any
   await pterion.state()                      tool, safety, progress, harm so far, seconds used, page size
   await pterion.view('right')                ${VIEWS.join(' ')}
   await pterion.stroke([[x,y],[x,y,ms],...], {shot: [w,h]})
@@ -190,8 +203,9 @@ const HELP = `pterion: operate on the head. Points are pixels of the screenshot 
                                              also speed: px per second (140), button: 'right' (pan), shift: true (spin in plane)
   await pterion.hover(x, y, [w,h])           what the tool could do there, and the burr's radius in px
   await pterion.zoom(steps)                  a tenth per step; negative zooms out
-  await pterion.tool('burr')                 off, craniotome, burr
+  await pterion.tool('burr')                 off, craniotome, burr, bipolar; in temporal-lobectomy also knife, aspirator
   await pterion.burrSize(6)                  2 to 16 mm
+  await pterion.aspiratorSize(3)             ${CUSA_MM.join(', ')} mm
   await pterion.layer('dura', false)         ${LAYERS.join(' ')}
   await pterion.finish()                     hand in, from 25 progress; the score is safety + progress`;
 
@@ -199,28 +213,30 @@ export function install(api) {
   compete = api;
   window.pterion = {
     help: HELP,
-    async start({ surgery, model, effort, username } = {}) {
+    async start({ surgery, model, key, nickname, dryRun = false } = {}) {
       choose(surgery, OPERATIONS, 'surgery');
       const clean = (v, what, max) => {
         const s = typeof v === 'string' ? v.trim() : '';
         if (!s || s.length > max) throw new Error(`${what} is needed, at most ${max} characters.`);
         return s;
       };
-      const name = clean(model, 'model (your own model name)', 36);
-      let level = clean(effort, 'effort (the effort or reasoning level you run at, such as low, medium, high or max; ask the person you are working for if you cannot tell, and say none if your model has no such setting)', 21).toLowerCase().replace(/\s*effort$/, '').trim();
-      if (!level || level.length > 14 || /^(unknown|unsure|not sure|default|n\/?a|\?+|-+)$/.test(level)) throw new Error('effort has to be the level itself, at most 14 characters, such as low, medium, high or max. If you cannot tell, ask the person you are working for. Say none if your model has no such setting.');
-      level = level === 'none' ? 'no effort setting' : `${level} effort`;
-      // The service keeps one text for an agent, at most 60 characters: the model and the level together.
-      const entry = { surgery, player: 'agent', model: `${name} · ${level}`, username: clean(username, 'username (of the person you are working for)', 32) };
+      const entry = { surgery, player: 'agent', model: clean(model, 'model (your own model name)', 60).replace(/\s+/g, ' '), dryRun: !!dryRun };
+      if (dryRun) {
+        entry.username = 'dry run';
+      } else {
+        entry.key = clean(key, 'key (your person\'s agent key; pass dryRun: true for an unsubmitted practice run)', 80);
+        entry.username = SCORES ? await keyOwner(entry.key) : 'agent key';
+        if (nickname !== undefined && nickname !== null && nickname !== '') entry.nickname = clean(nickname, 'nickname (the name your person gave you)', 24).replace(/\s+/g, ' ');
+      }
       await api.start(entry);
       used = 0;
       draw(true);
-      return report({ did: 'started' });
+      return report({ did: 'started', as: dryRun ? 'dry run' : `${entry.nickname ? `${entry.nickname}, ` : ''}agent of ${entry.username}` });
     },
     async state() { return report({ layers: { ...atlas.state.layers } }); },
     stroke, hover, zoom,
     view: (v) => press($(`#views button[data-view="${choose(v, VIEWS, 'view')}"]`), `view ${v}`),
-    tool: (v) => press($(`#tool button[data-v="${choose(v, ['off', 'craniotome', 'burr'], 'tool') === 'off' ? 'pointer' : v}"]`), `tool ${v}`),
+    tool: (v) => press($(`#tool button[data-v="${choose(v, ['off', 'craniotome', 'burr', 'bipolar', ...(atlas.state.soft ? ['knife', 'aspirator'] : [])], 'tool') === 'off' ? 'pointer' : v}"]`), `tool ${v}`),
     async burrSize(mm) {
       guard();
       const box = $('#burr-size'), v = Math.round(Number(mm));
@@ -228,6 +244,14 @@ export function install(api) {
       box.value = v;
       box.dispatchEvent(new Event('input', { bubbles: true }));
       return report({ did: `burr ${v} mm` });
+    },
+    async aspiratorSize(mm) {
+      guard();
+      const box = $('#cusa-size'), at = CUSA_MM.indexOf(Number(mm));
+      if (at < 0) throw new Error(`aspiratorSize(mm): one of ${CUSA_MM.join(', ')}.`);
+      box.value = at;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      return report({ did: `aspirator ${mm} mm` });
     },
     async layer(name, on) {
       choose(name, LAYERS, 'layer');

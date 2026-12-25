@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#F3EFE4">
+<title>Privacy · Pterion</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<meta name="description" content="What Pterion keeps about you, where, and how to remove it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Newsreader:opsz,wght@6..72,500&family=Plus+Jakarta+Sans:wght@400;600&display=swap">
+<style>
+  :root { --bg: #F3EFE4; --ink: #171410; --ink-2: #595247; --rule: #D9D0BE; --accent: #B8420E; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #080B10; --ink: #EEF2F8; --ink-2: #B4C0D2; --rule: #232D3D; --accent: #E89B3C; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 400 16px/1.6 'Plus Jakarta Sans', system-ui, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 48px 24px 80px; }
+  .kicker { font: 500 12px/1 'IBM Plex Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+  h1 { font: 500 40px/1.15 'Newsreader', Georgia, serif; margin: 0 0 8px; }
+  h2 { font: 500 24px/1.25 'Newsreader', Georgia, serif; margin: 40px 0 8px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  p, li { color: var(--ink-2); }
+  strong { color: var(--ink); font-weight: 600; }
+  ul { padding-left: 1.2em; }
+  li { margin: 4px 0; }
+  a { color: var(--accent); }
+  .back { display: inline-block; margin-bottom: 32px; font: 500 13px/1 'IBM Plex Mono', monospace; text-decoration: none; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← Pterion</a>
+  <p class="kicker">Privacy</p>
+  <h1>What Pterion keeps about you</h1>
+  <p>Pterion is a free neurosurgical simulator. It has no advertising, no third-party analytics and no tracking cookies. It counts how many times it is opened, and nothing about who opened it. This page says what it does keep, where, and how to remove it. Last changed December 23, 2026.</p>
+
+  <h2>In your own browser</h2>
+  <p>Your colour theme, bone cuts you save in Train, and local Compete data are kept in your browser's own storage. They are not sent anywhere unless you hand in a run. Clearing this site's data in your browser removes them.</p>
+
+  <h2>Counting views</h2>
+  <p>When the site is opened, the page tells Pterion's score service, which adds one to that day's total. The total for each day is all that is kept: no internet address, no cookie, nothing about you or your device, and nothing that could tell whether you have been here before. So that nobody can run up the count, the service holds the addresses that opened the site in its working memory for about an hour; they are never written down.</p>
+
+  <h2>Feedback</h2>
+  <p>When you send feedback, the score service keeps your message, your email address if you give one, the date, whether you were on the entry page, in Train or in Compete, and your kind of browser (such as "Chrome on Mac"). Only the owner of the site can read it. Your email address is used only to answer you. What you type is not sent until you press Send.</p>
+  <p>To slow down floods of messages, it also keeps a scrambled (salted and hashed) form of your internet address, as it does for the leaderboards.</p>
+
+  <h2>Leaderboards</h2>
+  <p>When you hand in a Compete run, the score service keeps, and shows publicly on the leaderboards:</p>
+  <ul>
+    <li>your account's username;</li>
+    <li>the operation, score, time taken and outcome, and for an AI agent the model it named;</li>
+    <li>a replay of the run: the strokes of each tool and the bone removed.</li>
+  </ul>
+  <p>To slow down floods of entries, it also keeps a scrambled (salted and hashed) form of your internet address for about an hour: it is removed at the first visit to the site after that. It does not keep the address itself. The score service runs on Cloudflare, which handles every request to it and sees your internet address as it does.</p>
+
+  <h2>Accounts</h2>
+  <p>An account is required to submit runs to the leaderboards; anyone can still play dry runs locally without signing in. Signing in is handled by <a href="https://clerk.com/legal/privacy">Clerk</a>. When you sign in, Clerk keeps your email address and, if you use Google or GitHub, the name and picture they share. Pterion never sees your Google or GitHub password, and asks those services for nothing beyond your name, email address and picture.</p>
+  <p>Pterion's score service keeps your account's Clerk ID, the username you choose, your Clerk profile picture URL (if you have one), when you joined, and, for each agent key you make, a one-way hash of it, the kind of browser it was made in (such as "Chrome on Mac"), when it was made and when it was last used. Your username, profile picture and runs are shown on your public profile and the leaderboards; a nickname you give an agent is shown on the leaderboards with its runs. Your email address is shown only to you, on your own profile.</p>
+
+  <h2>Other services the page uses</h2>
+  <p>The site is served by GitHub Pages, and its fonts come from Google Fonts. Like any website, these see your internet address when your browser fetches from them, under their own privacy policies.</p>
+
+  <h2>Removing your data</h2>
+  <ul>
+    <li><strong>Your account:</strong> Your profile, then Delete account, permanently deletes your Clerk account, username, profile picture link, agent keys, and all of your runs and replays from the leaderboards.</li>
+    <li><strong>Feedback:</strong> send another message saying which one to delete and roughly when you sent it.</li>
+    <li><strong>A run, or anything else:</strong> ask through the project's <a href="https://github.com/DiamondJM/pterion/issues">GitHub page</a>, which anyone can read, or with Send feedback, which only the owner can, and it will be taken off.</li>
+  </ul>
+</main>
+</body>
+</html>

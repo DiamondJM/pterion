@@ -1,5 +1,6 @@
 import { VOXEL } from './carve.js';
 import { MeshBVH } from './bvh.js';
+import { columnIndex, interiorCrossings } from './grid-columns.js';
 
 // Which cells of the carve volume are bone, and which bone.
 //
@@ -27,11 +28,11 @@ const SCRAP_LIMIT = 4000;
 const SUTURE_HOLD = 0.5;
 /** The most removed cells followed from a cut looking for a hole wide enough (see room). */
 const ROOM_LIMIT = 200000;
-// A crossing that lands exactly on an edge between two triangles can be counted twice or not
-// at all, so the lines are nudged off the cell centres, and nudged again if the count is odd.
-const NUDGE = [[0.013, 0.007], [-0.021, 0.017], [0.009, -0.023]];
 /** Where in a cell, across y and z, the lines go that measure how much of it is bone (see showSolid). */
 const SUB = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
+/** Edge length (in voxels) of each lazy tile for carve.solid (8 voxels = 6.4 mm). */
+const SOLID_TILE = 8;
+const NO_COLUMNS = [];
 
 export class BoneGrid {
   constructor(carve) {
@@ -41,7 +42,15 @@ export class BoneGrid {
     this.filled = new Uint8Array(carve.ny * carve.nz);  // columns worked out so far
     this.next = 0;                                      // where fill() has got to
     this.bones = [];
-    this.shown = false;                                 // whether the shaders have this grid (see showSolid)
+    this.columns = () => NO_COLUMNS;
+    this.crossings = [];
+    this.bonesKey = '';
+    this.solidKey = '';                                 // bone set currently held in carve.solid
+    this.txN = Math.ceil(carve.nx / SOLID_TILE);
+    this.tyN = Math.ceil(carve.ny / SOLID_TILE);
+    this.tzN = Math.ceil(carve.nz / SOLID_TILE);
+    this.solidDone = new Uint8Array(this.txN * this.tyN * this.tzN);
+    this.solidRow = new Float32Array(carve.nx);
     this.mark = new Uint8Array(n);                      // scratch for freePieces
     this.queue = new Int32Array(LIMIT + 8);
   }
@@ -49,67 +58,109 @@ export class BoneGrid {
   /** @param parts the bone parts the tools can work on (each with name, mesh and a lazily built bvh) */
   setBones(parts) {
     this.bones = parts.slice(0, 250);
+    this.columns = columnIndex(this.bones, this.carve, VOXEL);
+    this.bonesKey = this.bones.map((p) => p.id).join();
     this.owner.fill(0);
     this.filled.fill(0);
     this.next = 0;
-    this.shown = false;
-  }
-
-  /** Give the shaders that draw cut walls the whole grid, if they do not have it yet. */
-  showSolid() {
-    if (this.shown) return;
-    this.shown = true;
-    const c = this.carve, to = c.solid.image.data;
-    to.fill(0);
-    for (const p of this.bones) {
-      if (!p.share) p.share = this.shareOf(p);
-      const { cells, amount } = p.share;
-      for (let k = 0; k < cells.length; k++) to[cells[k]] = Math.min(255, to[cells[k]] + amount[k]);
-    }
-    c.solid.needsUpdate = true;
   }
 
   /**
-   * How much of each cell one bone fills (255 = all of it), for the cells it touches. Not a yes
-   * or no: with the texture's filtering, the half-way level then follows the real surface instead
-   * of the blocks of the grid. Along x the share is exact; across y and z it is taken from a few
-   * lines through the cell. Kept with the bone, so showing and hiding bones does not repeat it.
+   * Populate carve.solid lazily for the 8³-voxel tiles overlapping `box` (or the whole volume if
+   * omitted), building BVHs and casting sub-rays only for bones whose bounding boxes touch those
+   * tiles, and uploading only the newly filled region via texSubImage3D.
    */
-  shareOf(p) {
-    const c = this.carve, g = p.mesh.geometry, bb = g.boundingBox;
-    if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
-    const cell = (v, m) => Math.floor((v - m) / VOXEL);
-    const x0 = Math.max(1, cell(bb.min.x, c.min.x)), x1 = Math.min(c.nx - 2, cell(bb.max.x, c.min.x));
-    const y0 = Math.max(1, cell(bb.min.y, c.min.y)), y1 = Math.min(c.ny - 2, cell(bb.max.y, c.min.y));
-    const z0 = Math.max(1, cell(bb.min.z, c.min.z)), z1 = Math.min(c.nz - 2, cell(bb.max.z, c.min.z));
-    const row = new Float32Array(Math.max(0, x1 - x0 + 1)), cells = [], amount = [];
-    const part = 255 / SUB.length, ox = c.min.x - 1;
-    for (let z = z0; z <= z1; z++) {
-      for (let y = y0; y <= y1; y++) {
-        row.fill(0);
-        for (const [sy, sz] of SUB) {
-          const ts = this.inside(p, ox, c.min.y + (y + 0.5 + sy) * VOXEL, c.min.z + (z + 0.5 + sz) * VOXEL);
-          for (let k = 0; k < ts.length; k += 2) {
-            // in cells from the edge of the volume
-            const f0 = Math.max(x0, (ts[k] - 1) / VOXEL), f1 = Math.min(x1 + 1, (ts[k + 1] - 1) / VOXEL);
-            for (let i = Math.floor(f0); i < f1; i++) row[i - x0] += part * (Math.min(i + 1, f1) - Math.max(i, f0));
+  showSolid(renderer = null, box = null) {
+    const c = this.carve;
+    if (!c.solid) return;
+    const to = c.solid.image.data;
+    if (this.solidKey !== this.bonesKey) {
+      this.solidKey = this.bonesKey;
+      this.solidDone.fill(0);
+      to.fill(0);
+      c.solid.needsUpdate = true;
+    }
+    const pad = 3; // covers uBoxMin/Max ±1.5 mm + wall shader 0.3 mm step + trilinear margin
+    const bx0 = box ? Math.max(1, box.x0 - pad) : 1;
+    const by0 = box ? Math.max(1, box.y0 - pad) : 1;
+    const bz0 = box ? Math.max(1, box.z0 - pad) : 1;
+    const bx1 = box ? Math.min(c.nx - 2, box.x1 + pad) : c.nx - 2;
+    const by1 = box ? Math.min(c.ny - 2, box.y1 + pad) : c.ny - 2;
+    const bz1 = box ? Math.min(c.nz - 2, box.z1 + pad) : c.nz - 2;
+    if (bx0 > bx1 || by0 > by1 || bz0 > bz1) {
+      if (renderer && c.solid.needsUpdate) renderer.initTexture(c.solid);
+      return;
+    }
+
+    const tx0 = (bx0 / SOLID_TILE) | 0, tx1 = (bx1 / SOLID_TILE) | 0;
+    const ty0 = (by0 / SOLID_TILE) | 0, ty1 = (by1 / SOLID_TILE) | 0;
+    const tz0 = (bz0 / SOLID_TILE) | 0, tz1 = (bz1 / SOLID_TILE) | 0;
+    const nx = c.nx, sl = nx * c.ny, ox = c.min.x - 1, part = 255 / SUB.length;
+    const row = this.solidRow, done = this.solidDone, txN = this.txN, tsl = txN * this.tyN;
+    let dx0 = nx, dy0 = c.ny, dz0 = c.nz, dx1 = -1, dy1 = -1, dz1 = -1;
+
+    for (let tz = tz0; tz <= tz1; tz++) {
+      const z0 = Math.max(1, tz * SOLID_TILE), z1 = Math.min(c.nz - 2, (tz + 1) * SOLID_TILE - 1);
+      const wz0 = c.min.z + (z0 - 1) * VOXEL, wz1 = c.min.z + (z1 + 2) * VOXEL;
+      for (let ty = ty0; ty <= ty1; ty++) {
+        const y0 = Math.max(1, ty * SOLID_TILE), y1 = Math.min(c.ny - 2, (ty + 1) * SOLID_TILE - 1);
+        const wy0 = c.min.y + (y0 - 1) * VOXEL, wy1 = c.min.y + (y1 + 2) * VOXEL;
+        const tBase = ty * txN + tz * tsl;
+        for (let tx = tx0; tx <= tx1;) {
+          if (done[tx + tBase]) { tx++; continue; }
+          const u0 = tx;
+          while (tx <= tx1 && !done[tx + tBase]) done[tx++ + tBase] = 1;
+          const u1 = tx - 1;
+          const rx0 = Math.max(1, u0 * SOLID_TILE), rx1 = Math.min(nx - 2, (u1 + 1) * SOLID_TILE - 1);
+          const wx0 = c.min.x + (rx0 - 1) * VOXEL, wx1 = c.min.x + (rx1 + 2) * VOXEL;
+          const hits = [];
+          for (let b = 0; b < this.bones.length; b++) {
+            const p = this.bones[b], bb = p.mesh.geometry.boundingBox;
+            if (bb.max.x >= wx0 && bb.min.x <= wx1 && bb.max.y >= wy0 && bb.min.y <= wy1 && bb.max.z >= wz0 && bb.min.z <= wz1) hits.push(p);
+          }
+          if (!hits.length) continue;
+          if (rx0 < dx0) dx0 = rx0; if (rx1 > dx1) dx1 = rx1;
+          if (y0 < dy0) dy0 = y0; if (y1 > dy1) dy1 = y1;
+          if (z0 < dz0) dz0 = z0; if (z1 > dz1) dz1 = z1;
+          for (let h = 0; h < hits.length; h++) {
+            const p = hits[h], g = p.mesh.geometry, bb = g.boundingBox;
+            if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
+            const py0 = Math.max(y0, Math.floor((bb.min.y - c.min.y) / VOXEL) - 1);
+            const py1 = Math.min(y1, Math.ceil((bb.max.y - c.min.y) / VOXEL) + 1);
+            const pz0 = Math.max(z0, Math.floor((bb.min.z - c.min.z) / VOXEL) - 1);
+            const pz1 = Math.min(z1, Math.ceil((bb.max.z - c.min.z) / VOXEL) + 1);
+            for (let z = pz0; z <= pz1; z++) {
+              for (let y = py0; y <= py1; y++) {
+                row.fill(0, rx0, rx1 + 1);
+                for (const [sy, sz] of SUB) {
+                  const ts = this.inside(p, ox, c.min.y + (y + 0.5 + sy) * VOXEL, c.min.z + (z + 0.5 + sz) * VOXEL);
+                  for (let k = 0; k < ts.length; k += 2) {
+                    const f0 = Math.max(rx0, (ts[k] - 1) / VOXEL), f1 = Math.min(rx1 + 1, (ts[k + 1] - 1) / VOXEL);
+                    for (let i = Math.floor(f0); i < f1; i++) row[i] += part * (Math.min(i + 1, f1) - Math.max(i, f0));
+                  }
+                }
+                const rowOff = y * nx + z * sl;
+                for (let i = rx0; i <= rx1; i++) {
+                  if (row[i] >= 0.5) to[rowOff + i] = Math.min(255, to[rowOff + i] + Math.round(row[i]));
+                }
+              }
+            }
           }
         }
-        const at = x0 + y * c.nx + z * c.nx * c.ny;
-        for (let i = 0; i < row.length; i++) if (row[i] >= 0.5) { cells.push(at + i); amount.push(Math.min(255, Math.round(row[i]))); }
       }
     }
-    return { cells: Int32Array.from(cells), amount: Uint8Array.from(amount) };
+
+    if (dx1 >= dx0) {
+      if (renderer) c.uploadSolid(renderer, { x0: dx0, y0: dy0, z0: dz0, x1: dx1, y1: dy1, z1: dz1 });
+      else c.solid.needsUpdate = true;
+    } else if (renderer && c.solid.needsUpdate) {
+      renderer.initTexture(c.solid);
+    }
   }
 
   /** Where a line along x from ox enters and leaves a bone, in pairs; empty if that cannot be told. */
   inside(p, ox, y, z) {
-    for (const [jy, jz] of NUDGE) {
-      const raw = p.bvh.crossings(ox, y + jy, z + jz, 1, 0, 0);
-      const ts = raw.filter((t, k) => k === 0 || t - raw[k - 1] > 1e-4);
-      if (ts.length % 2 === 0) return ts;
-    }
-    return []; // leave a pinhole here rather than risk a false streak of bone
+    return interiorCrossings(p.bvh, ox, y, z, this.crossings);
   }
 
   /** Work out one column of cells, if it has not been done. */
@@ -122,7 +173,7 @@ export class BoneGrid {
     const row = y * c.nx + z * c.nx * c.ny;
     const ox = c.min.x - 1;
     const cy = c.min.y + (y + 0.5) * VOXEL, cz = c.min.z + (z + 0.5) * VOXEL;
-    for (let b = 0; b < this.bones.length; b++) {
+    for (const b of this.columns(y, z)) {
       const p = this.bones[b], g = p.mesh.geometry, bb = g.boundingBox;
       if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
       if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
@@ -367,11 +418,15 @@ export class BoneGrid {
    * through; a narrow hole, a narrow groove, or a shallow dish with a pinhole in it has no such
    * cell. In space that never held bone (off an edge the skull has of its own) the room is
    * looked for straight out from the edge.
+   *
+   * With `long` more than `wide` the opening also has to be that long: two such cells are needed,
+   * long - wide apart across `axis` (the line the hole was drilled along, as near as it is known),
+   * so that a slot or a larger round hole will do and a round hole only `wide` across will not.
    */
-  room(p, away, wide) {
+  room(p, away, wide, long = wide, axis = null) {
     const c = this.carve, d = c.data, own = this.owner, mark = this.mark, queue = this.queue;
     const nx = c.nx, ny = c.ny, nz = c.nz, sl = nx * ny;
-    const R = (wide / 2 - 0.6) / VOXEL; // 0.6 mm of grace: the cells are 0.8 mm
+    const R = (wide / 2 - 0.3) / VOXEL; // 0.3 mm of grace, set by drilling holes of known size: the cells are 0.8 mm and a hole comes out a little wider than its burr
     if (!this.ball || this.ball.R !== R) {
       const o = [];
       const m = Math.ceil(R);
@@ -402,12 +457,24 @@ export class BoneGrid {
       const v = d[j] + (dx || dy || dz ? 0 : 256);
       if (d[j] > 127 && v > best) { best = v; start = j; }
     }
+    const span = long - wide;
     if (start < 0) {
-      for (let k = 3; k <= 8; k++) {
-        if (clear(Math.floor((p.x + away.x * k - c.min.x) / VOXEL), Math.floor((p.y + away.y * k - c.min.y) / VOXEL), Math.floor((p.z + away.z * k - c.min.z) / VOXEL))) return true;
-      }
+      const out = (k) => clear(Math.floor((p.x + away.x * k - c.min.x) / VOXEL), Math.floor((p.y + away.y * k - c.min.y) / VOXEL), Math.floor((p.z + away.z * k - c.min.z) / VOXEL));
+      for (let k = 3; k <= 8; k++) if (out(k) && (span <= 0 || out(k + Math.ceil(span)))) return true;
       return false;
     }
+    // Cells clear all round, kept to see whether two of them are far enough apart.
+    const roomy = [];
+    const apart = (x, y, z) => {
+      if (span <= 0) return true;
+      for (let k = 0; k < roomy.length; k += 3) {
+        let dx = (x - roomy[k]) * VOXEL, dy = (y - roomy[k + 1]) * VOXEL, dz = (z - roomy[k + 2]) * VOXEL;
+        if (axis) { const a = dx * axis.x + dy * axis.y + dz * axis.z; dx -= a * axis.x; dy -= a * axis.y; dz -= a * axis.z; }
+        if (dx * dx + dy * dy + dz * dz >= span * span - 1e-6) return true;
+      }
+      if (roomy.length < 600) roomy.push(x, y, z);
+      return false;
+    };
 
     const STEP = [1, -1, nx, -nx, sl, -sl];
     let head = 0, tail = 0, found = false;
@@ -417,7 +484,7 @@ export class BoneGrid {
       const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / sl) | 0;
       if (x < 1 || y < 1 || z < 1 || x > nx - 2 || y > ny - 2 || z > nz - 2) continue;
       if (!this.filled[y + z * ny]) this.column(y, z);
-      if (own[i] !== 0 && clear(x, y, z)) { found = true; break; }
+      if (own[i] !== 0 && clear(x, y, z) && apart(x, y, z)) { found = true; break; }
       if (tail > ROOM_LIMIT) continue;
       for (let s = 0; s < 6; s++) {
         const j = i + STEP[s];

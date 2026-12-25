@@ -69,7 +69,10 @@
       <span>Perform timed approaches against human surgeons and AI agents.</span>
     </a>
   </nav>
-  <p class="small">For study only, not for clinical use. Anatomy: BodyParts3D, &copy; The Database Center for Life Science, CC BY-SA 2.1 Japan.</p>
+  <footer>
+  <p class="small">For study only, not for clinical use. Anatomy: BodyParts3D, &copy; The Database Center for Life Science, CC BY-SA 2.1 Japan. Inner ear: Wuerzburg inner ear CT dataset and OpenEar, CC BY 4.0. Air sinuses: MUG500+ and NasalSeg, CC BY 4.0.</p>
+  <button class="feedback-open feedback-link" type="button">Send feedback</button>
+  </footer>
 </div>
 
 <div id="lobby">
@@ -85,19 +88,16 @@
         </span>
         <span class="topbar-wordmark">
           <span class="topbar-title">Pterion</span>
-          <span class="topbar-sub">COMPETE</span>
+          <span class="topbar-sub">CRANIAL ATLAS</span>
         </span>
       </a>
-    </div>
-
-    <div class="topbar-center">
-      <nav class="seg mode-switch" aria-label="Mode">
-        <a href="#train">Train</a>
-        <a href="#compete" class="on" aria-current="page">Compete</a>
-      </nav>
+      <button id="lobby-menu-toggle" class="icon-btn" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="lobby-drawer" title="Open menu">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+      </button>
     </div>
 
     <div class="topbar-right">
+      <div class="account-slot" id="account-slot" hidden></div>
       <div class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M5 5l1.6 1.6M17.4 17.4 19 19M2.5 12h2.2M19.3 12h2.2M5 19l1.6-1.6M17.4 6.6 19 5"/></svg>
@@ -111,11 +111,24 @@
     </div>
   </header>
 
-  <div class="lobby-main">
+  <button id="lobby-backdrop" class="drawer-backdrop lobby-backdrop" type="button" aria-label="Close compete panel" hidden></button>
+  <aside id="lobby-drawer" aria-label="Compete panel" aria-hidden="true" inert>
+    <div class="section-head">
+      <span class="eyebrow">COMPETE</span>
+      <button id="lobby-drawer-close" class="icon-btn sm" type="button" aria-label="Close compete panel">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>
+      </button>
+    </div>
+    <nav class="lobby-drawer-body">
+      <div class="lobby-drawer-group" id="lobby-menu-account"></div>
+    </nav>
+  </aside>
+
+  <div class="lobby-main" id="lobby-home">
     <div class="lobby-head">
       <p class="eyebrow">TIMED SURGICAL CHALLENGES</p>
       <h1>Compete</h1>
-      <p class="lobby-deck">Perform a skull-base approach against the clock—manually or via an AI agent—and compare stroke-by-stroke replays.</p>
+      <p class="lobby-deck">Perform an approach against the clock—manually or via an AI agent—and compare stroke-by-stroke replays.</p>
     </div>
 
     <div id="ops" role="tablist" aria-label="Operation"></div>
@@ -123,6 +136,7 @@
     <section class="approach-card" aria-label="Approach preview">
       <div class="approach-stage" id="approach-stage" aria-hidden="true">
         <canvas id="approach-canvas" width="1200" height="600"></canvas>
+        <span class="approach-loading" id="approach-loading">Loading specimen&hellip;</span>
         <div class="stage-reticle"></div>
         <span class="approach-badge" id="approach-badge">RIGHT PTERIONAL</span>
       </div>
@@ -146,8 +160,11 @@
         </div>
         <div class="enter-card">
           <form id="enter-form">
-            <label for="username">Username</label>
-            <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
+            <div class="signed-as" id="signed-as" hidden></div>
+            <div class="nickname-row" id="nickname-row" hidden>
+              <label for="nickname">Agent nickname <span class="optional">optional</span></label>
+              <input type="text" id="nickname" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Shown on the leaderboard before its model">
+            </div>
             <div class="line" id="enter-human">
               <button class="btn" id="dry-run" type="button" title="Timed practice run with full local scoring; never sent to the leaderboard">Dry run</button>
               <button class="btn primary" id="start" type="submit">Start operating</button>
@@ -167,8 +184,8 @@
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>
           </summary>
           <div class="guide-body">
-            <p>Two bars run during the operation, and the score is the two added up when you hand in. Progress starts at 0 and reaches 50 as the bony work listed above is done; a run can be handed in from 25. In the pterional and the orbitozygomatic the flap, and the orbital bar, have to come away in pieces: bone ground down instead of cut free earns nothing there, except at the McCarty keyhole and the sphenoid ridge. Safety starts at 50 and loses 5 a minute, counted from the first second. Dura, brain, vessels, nerves and bone that should have stayed all cost safety too, more the deeper the tool went. Drilling the last of the bone off the dura is free. Press the burr further in and the dura opens, and only then can what lies under it be hurt.</p>
-            <p>Open the carotid, a vertebral or the basilar artery and the run is over, with a score of zero on the leaderboard. Bone cannot be put back. If safety reaches 0, by harm or by time, the run is over in the same way, with a score of zero. Ten minutes empty it by themselves.</p>
+            <p>Two bars run during the operation, and the score is the two added up when you hand in. Progress starts at 0 and reaches 50 as the work listed above is done; a run can be handed in from 25. In the pterional and the orbitozygomatic the flap, and the orbital bar, have to come away in pieces: bone ground down instead of cut free earns nothing there, except at the McCarty keyhole and the sphenoid ridge. Safety starts at 50 and loses 5 a minute, counted from the first second. Dura, brain, vessels, nerves and bone that should have stayed all cost safety too, more the deeper the tool went. Drilling the last of the bone off the dura is free. Press the burr further in and the dura opens, and only then can what lies under it be hurt.</p>
+            <p>Open the carotid, a vertebral or the basilar artery and the run is over, with a score of zero on the leaderboard. Bone cannot be put back. In the temporal lobectomy opening the dura is free and time takes 1 a minute; the points are for the brain listed above, back to 4 cm from the temporal pole. Up to 5 cm is free, and further back costs safety. So do brain outside the temporal lobe and the deep nuclei, and the putamen, globus pallidus and optic tract end the run. If safety reaches 0, by harm or by time, the run is over in the same way, with a score of zero. Ten minutes empty it by themselves (50 in the lobectomy).</p>
           </div>
         </details>
       </section>
@@ -191,8 +208,143 @@
         <p class="hint" id="board-note" hidden></p>
       </section>
     </div>
+    <footer class="lobby-foot"><button class="feedback-open feedback-link" type="button">Send feedback</button></footer>
+  </div>
+  <div class="lobby-main" id="me-page" hidden>
+    <div class="lobby-head me-head">
+      <div class="me-id">
+        <button class="me-avatar" id="me-avatar" type="button" title="Change profile picture" aria-label="Change profile picture" hidden></button>
+        <div>
+          <p class="eyebrow" id="me-eyebrow">MY ACCOUNT</p>
+          <h1 id="me-name"></h1>
+          <p class="lobby-deck" id="me-about"></p>
+        </div>
+      </div>
+      <div class="me-actions">
+        <a class="btn" id="me-back" href="#compete">&larr; Leaderboard</a>
+        <button class="btn" type="button" id="me-copy-link" hidden>Copy profile link</button>
+        <button class="btn" type="button" id="me-site" hidden>Views &amp; feedback</button>
+        <button class="btn me-own-only" type="button" id="me-rename">Change username</button>
+        <button class="btn me-own-only" type="button" id="me-manage">Profile &amp; sign-in</button>
+        <button class="btn me-own-only" type="button" id="me-signout">Sign out</button>
+      </div>
+    </div>
+
+    <div class="me-bar">
+      <div id="me-ops" class="ops" role="tablist" aria-label="Operation"></div>
+      <div class="seg" id="me-who">
+        <button type="button" data-v="human" class="on">You</button>
+        <button type="button" data-v="agent">Your agents</button>
+      </div>
+    </div>
+
+    <p class="hint me-status" id="me-status" hidden></p>
+    <div class="me-tiles" id="me-tiles"></div>
+
+    <section class="me-card">
+      <div class="me-card-head"><h2>Score over time</h2><span class="hint" id="me-chart-note"></span></div>
+      <div id="me-chart" class="me-chart"></div>
+    </section>
+
+    <div class="me-columns">
+      <section class="me-card">
+        <div class="me-card-head"><h2>Top runs</h2></div>
+        <div id="me-top" class="me-table"></div>
+      </section>
+      <section class="me-card">
+        <div class="me-card-head"><h2>Recent runs</h2></div>
+        <div id="me-recent" class="me-table"></div>
+      </section>
+    </div>
+
+    <section id="site" hidden>
+      <div class="me-card">
+        <div class="me-card-head"><h2>Views of the site</h2><span class="hint" id="site-sums"></span></div>
+        <div id="site-views"></div>
+        <p class="hint">Only you see this. One view is one opening of pterion.online; reloads and local copies are not counted, and nothing about visitors is kept, so someone who comes twice counts twice. Days run from midnight to midnight UTC.</p>
+      </div>
+      <div class="me-card">
+        <div class="me-card-head"><h2>Feedback</h2><span class="hint" id="site-messages"></span></div>
+        <div id="site-feedback"></div>
+      </div>
+    </section>
+
+    <section class="me-card" id="me-agent">
+      <div class="me-card-head"><h2>Agent keys</h2></div>
+      <p>An agent needs one of your keys to submit runs to the leaderboard under your account, as "agent of" you. Each browser you send agents from has its own key, and Copy prompt in the lobby puts this browser's into the prompt for you. Revoke a key and agents given it can no longer hand in runs.</p>
+      <div class="me-key-row">
+        <code id="me-key" class="me-key">No key in this browser yet</code>
+        <button class="btn" type="button" id="me-key-new">Make a key</button>
+        <button class="btn" type="button" id="me-key-copy" hidden>Copy</button>
+      </div>
+      <ul id="me-keys" class="me-keys"></ul>
+    </section>
+
+    <details class="fine me-danger">
+      <summary>Delete account</summary>
+      <p>Deleting your account permanently removes your profile, agent keys, and all of your runs and replays from the leaderboards, frees your username, and deletes your Clerk account.</p>
+      <button class="btn danger" type="button" id="me-forget">Delete my account</button>
+    </details>
   </div>
 </div>
+
+<dialog id="name-dialog" class="agent-dialog name-dialog" aria-labelledby="name-dialog-title">
+  <form method="dialog" class="agent-dialog-body" id="name-form">
+    <p class="dialog-eyebrow">YOUR ACCOUNT</p>
+    <h2 id="name-dialog-title">Choose your username</h2>
+    <p id="name-dialog-text">It is shown on the leaderboards, and nobody else can claim it. You can change it later.</p>
+    <input type="text" id="name-input" maxlength="32" minlength="2" autocomplete="nickname" spellcheck="false" required>
+    <p class="hint name-error" id="name-error" role="alert"></p>
+    <div class="line">
+      <button class="btn" type="button" id="name-cancel">Not now</button>
+      <button class="btn primary" type="submit" id="name-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="feedback-dialog" class="agent-dialog name-dialog feedback-dialog" aria-labelledby="feedback-title">
+  <form class="agent-dialog-body" id="feedback-form" novalidate>
+    <p class="dialog-eyebrow">FEEDBACK</p>
+    <h2 id="feedback-title">Send feedback</h2>
+    <p>Something that does not work, anatomy that looks wrong, or an idea. No account is needed.</p>
+    <label for="feedback-message">Your message <span class="hint" id="feedback-left" aria-live="polite"></span></label>
+    <textarea id="feedback-message" rows="6" maxlength="4000"></textarea>
+    <label for="feedback-contact">Your email <span class="hint">optional, if you would like an answer</span></label>
+    <input type="email" id="feedback-contact" maxlength="120" autocomplete="email" spellcheck="false">
+    <input class="feedback-trap" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <p class="hint">Sent with it: whether you were in Train or Compete, and your kind of browser (<span id="feedback-browser"></span>). <a href="privacy.html" target="_blank" rel="noopener">What is kept</a></p>
+    <p class="name-error" id="feedback-status" role="alert"></p>
+    <div class="line">
+      <button class="btn" type="button" id="feedback-cancel">Close</button>
+      <button class="btn primary" type="submit" id="feedback-send">Send</button>
+    </div>
+  </form>
+  <div class="agent-dialog-body feedback-sent" role="status">
+    <h2>Thank you</h2>
+    <p>Your message was sent.</p>
+    <div class="line"><button class="btn primary" type="button" id="feedback-done">Close</button></div>
+  </div>
+</dialog>
+
+<dialog id="scoring-dialog" class="agent-dialog" aria-labelledby="scoring-title">
+  <button id="scoring-close" class="dialog-close" type="button" aria-label="Close scoring">
+    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 2.5L11.5 11.5M11.5 2.5L2.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  </button>
+  <div class="agent-dialog-body">
+    <header class="participate-heading">
+      <p class="dialog-eyebrow">SCORING</p>
+      <h2 id="scoring-title"></h2>
+      <p id="scoring-text" role="status"></p>
+    </header>
+    <div id="scoring-score" class="participate-target sc-score" hidden></div>
+    <div id="scoring-detail" class="sc-detail"></div>
+    <p class="hint" id="scoring-rules"></p>
+    <div class="btn-row verdict-actions">
+      <button class="btn" id="scoring-watch" type="button">Watch the replay</button>
+      <button class="btn primary" id="scoring-done" type="button">Close</button>
+    </div>
+  </div>
+</dialog>
 
 <dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-dialog-title">
   <button id="agent-dialog-close" class="dialog-close" type="button" aria-label="Close agent instructions">
@@ -244,9 +396,6 @@
 <div id="app">
   <header id="topbar" class="app-topbar">
     <div class="topbar-left">
-      <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle anatomy panel" aria-expanded="true" aria-controls="sidebar" title="Show or hide anatomy layers and structures">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
-      </button>
       <a class="topbar-brand" href="#" title="Back to entry page">
         <span class="topbar-mark" aria-hidden="true">
           <svg class="wing" viewBox="34 35 128 145">
@@ -260,6 +409,9 @@
           <span class="topbar-sub">CRANIAL ATLAS</span>
         </span>
       </a>
+      <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle anatomy panel" aria-expanded="true" aria-controls="sidebar" title="Show or hide anatomy layers and structures">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+      </button>
     </div>
 
     <div class="topbar-center">
@@ -267,6 +419,9 @@
         <button type="button" data-v="pointer" class="on" title="Inspect mode: click selects, drag turns the head (Esc)">Inspect</button>
         <button type="button" data-v="craniotome" title="Craniotome: drag on exposed bone to cut a flap (K)">Craniotome</button>
         <button type="button" data-v="burr" title="Burr: press and drag on bone to drill it away (B)">Burr</button>
+        <button type="button" data-v="knife" data-train-only title="Dural knife: drag on exposed dura to cut it; a curved cut folds back as a flap (D)">Dural knife</button>
+        <button type="button" data-v="aspirator" data-train-only title="Ultrasonic aspirator: press and drag on brain where the dura is open to take it away (U)">Aspirator</button>
+        <button type="button" data-v="bipolar" title="Bipolar: press on an artery or vein to coagulate it; everything distal to that point goes too (P)">Bipolar</button>
       </div>
       <div class="topbar-tool-mod" id="tool-options" hidden>
         <label class="topbar-mod-check" id="tool-advanced-row" hidden title="The craniotome starts at a burr hole, an earlier cut or a natural bone edge and cuts a line as you drag. The flap lifts out only once it has been cut free all the way round.">
@@ -278,6 +433,11 @@
           <input type="range" id="burr-size" min="2" max="16" step="1" value="6" aria-label="Burr size">
           <output id="burr-size-out">6 mm</output>
         </div>
+        <div class="topbar-mod-slider" id="cusa-size-row" hidden>
+          <span class="topbar-mod-label"><span class="mod-label-full">Tip </span><span class="mod-size-word">size</span></span>
+          <input type="range" id="cusa-size" min="0" max="3" step="1" value="1" aria-label="Aspirator tip size">
+          <output id="cusa-size-out">3 mm</output>
+        </div>
       </div>
     </div>
 
@@ -288,10 +448,6 @@
         <span class="topbar-label">Section</span>
         <kbd>C</kbd>
       </label>
-
-      <a id="topbar-compete" class="topbar-link" href="#compete" title="Open timed Compete mode">
-        <span>Compete</span><span aria-hidden="true">&#8599;</span>
-      </a>
 
       <div id="theme-switch" class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
@@ -318,6 +474,7 @@
           <div class="gauge" id="hud-progress" role="meter" aria-label="Progress" aria-valuemin="0" aria-valuemax="50" aria-valuenow="0"><i></i><span>Progress 0.0</span></div>
           <div class="hud-actions">
             <button class="btn ghost sm" id="hud-leave" type="button">Leave</button>
+            <button class="btn primary sm" id="hud-scoring" type="button" title="What the run earned and lost its points for">Scoring</button>
             <button class="btn primary sm" id="hud-finish" type="button" title="Opens at 25 progress">Hand in</button>
           </div>
         </div>
@@ -338,7 +495,9 @@
 
         <div id="loading"><div class="bar"><i id="loading-bar"></i></div><span id="loading-text">Loading anatomy</span></div>
         <div id="tooltip" hidden></div>
+        <div id="train-note" role="status" hidden></div>
         <svg id="tool-overlay"><path d=""/><circle r="0" visibility="hidden"/></svg>
+        <svg id="arrow-overlay" aria-hidden="true"></svg>
 
         <div id="info" class="stage-card" hidden>
           <div id="info-body" hidden>
@@ -396,8 +555,8 @@
               <h2 id="verdict-title"></h2>
               <p id="verdict-text"></p>
             </header>
-            <div id="verdict-score" class="participate-target"></div>
-            <div id="verdict-detail"></div>
+            <div id="verdict-score" class="participate-target sc-score"></div>
+            <div id="verdict-detail" class="sc-detail"></div>
             <p class="hint" id="verdict-saved"></p>
             <div class="btn-row verdict-actions">
               <button class="btn ghost" id="verdict-look" type="button">Look at the head</button>
@@ -420,7 +579,7 @@
               <div class="panel-head">
                 <h2>Layers</h2>
                 <div class="major-inline">
-                  <button id="major-only" class="pill-toggle on" type="button" title="Show only major arteries, veins and cranial nerve trunks (M)">Major only <kbd>M</kbd></button>
+                  <button id="major-only" class="pill-toggle" type="button" title="Show only major arteries, veins and cranial nerve trunks (M)">Major only <kbd>M</kbd></button>
                 </div>
               </div>
 
@@ -452,7 +611,8 @@
                 </label>
                 <div class="pills">
                   <button id="layer-nerveLarge" type="button" class="pill on" title="The twelve cranial nerve trunks, the optic chiasm and tracts, and the three divisions of the trigeminal">Large</button>
-                  <button id="layer-nerveSmall" type="button" class="pill" title="All other nerve branches and the olfactory filaments">Small</button>
+                  <button id="layer-nerveSmall" type="button" class="pill on" title="Small nerves inside the skull: the olfactory filaments and the middle meningeal nerve">Small</button>
+                  <button id="layer-nerveExtra" type="button" class="pill" title="Small branches outside the skull: orbit, face, nose, jaw and neck">Extracranial</button>
                 </div>
               </div>
               <label class="row switch-row">
@@ -463,14 +623,16 @@
                 <span class="swatch artery"></span><span class="grow">Arteries</span>
                 <div class="pills">
                   <button id="layer-arteryLarge" type="button" class="pill on" title="Carotid, vertebral and basilar trunks, circle of Willis, A1 and A2, M1 and M2, P1 and P2, PICA and AICA trunks">Large</button>
-                  <button id="layer-arterySmall" type="button" class="pill" title="All other arterial branches">Small</button>
+                  <button id="layer-arterySmall" type="button" class="pill on" title="All other arteries inside the skull">Small</button>
+                  <button id="layer-arteryExtra" type="button" class="pill" title="Small arteries outside the skull: orbit, face and scalp">Extracranial</button>
                 </div>
               </div>
               <div class="row sub">
                 <span class="swatch vein"></span><span class="grow">Veins</span>
                 <div class="pills">
                   <button id="layer-veinLarge" type="button" class="pill on" title="Main dural sinuses, internal jugular, Galen, internal cerebral and basal veins">Large</button>
-                  <button id="layer-veinSmall" type="button" class="pill" title="All other veins and minor sinuses">Small</button>
+                  <button id="layer-veinSmall" type="button" class="pill on" title="All other veins inside the skull: cortical veins, small deep veins and minor sinuses">Small</button>
+                  <button id="layer-veinExtra" type="button" class="pill" title="Small veins outside the skull: orbit, face and scalp">Extracranial</button>
                 </div>
               </div>
             </section>
@@ -493,7 +655,7 @@
           </div>
 
           <footer class="credits">
-            Anatomy: BodyParts3D, &copy; DBCLS (CC BY-SA 2.1 JP). Left vessels &amp; tentorium mirrored. For study only.
+            Anatomy: BodyParts3D, &copy; DBCLS (CC BY-SA 2.1 JP); inner ear: Wuerzburg CT dataset and OpenEar (CC BY 4.0); air sinuses: MUG500+ and NasalSeg (CC BY 4.0); brain fitted to MRI from OpenNeuro (CC0). Left vessels &amp; tentorium mirrored. For study only.
           </footer>
         </aside>
 
@@ -562,7 +724,7 @@
               <div class="sec-checks">
                 <label class="check"><input type="checkbox" id="sec-vessels" checked> Cut vessels too</label>
                 <label class="check"><input type="checkbox" id="sec-outline" checked> Show plane outline</label>
-                <label class="check"><input type="checkbox" id="sec-wheel" checked> Scroll moves slice</label>
+                <label class="check desktop-only"><input type="checkbox" id="sec-wheel" checked> Scroll moves slice</label>
               </div>
               <p class="hint">Space-drag pans · Option/Alt-drag turns the cut · Pinch or Ctrl+scroll zooms · Arrow keys step 1 mm.</p>
             </div>
@@ -589,6 +751,7 @@
         </div>
         <button class="stage-btn on" id="player-skip" type="button" aria-pressed="true" title="Pass quickly over stretches in which nothing moves. The clock still shows the time they took">Skip pauses</button>
         <button class="stage-btn on" id="player-follow" type="button" aria-pressed="true" title="Look from where the surgeon was looking. Turning the head yourself switches this off">Surgeon's view</button>
+        <button class="stage-btn" id="player-scoring" type="button" title="What this run earned and lost its points for">Scoring</button>
         <button class="stage-btn" id="player-close" type="button">Leaderboard</button>
       </div>
 
@@ -606,20 +769,38 @@
         <div id="info-empty" class="stage-status-hint">Click structure to inspect &middot; Drag orbit &middot; Space-drag pan &middot; Shift-drag roll</div>
 
         <div class="stage-bar-actions">
+          <button id="btn-arrows-clear" class="stage-btn" type="button" hidden title="Delete every arrow">Clear arrows</button>
+          <button id="btn-arrow" class="stage-btn" type="button" aria-pressed="false" title="Teaching arrows: drag from the tail to the tip; click an arrow to delete it (A)">Arrow <kbd>A</kbd></button>
           <button id="btn-undo" class="stage-btn" type="button" disabled title="Undo last structure removal or bone cut (Z)">Undo <kbd>Z</kbd></button>
           <label class="stage-btn bar-check" id="click-removes-wrap" title="Clicking a structure immediately hides it">
             <input type="checkbox" id="click-removes"><span>Click removes</span>
           </label>
-          <button id="carve-reset" class="stage-btn accent-btn" type="button" disabled title="Put back all bone removed with the craniotome and burr">Restore bone</button>
+          <button id="carve-reset" class="stage-btn accent-btn" type="button" disabled title="Put back all bone, dura and brain taken with the tools">Restore anatomy</button>
           <button id="log-toggle" class="stage-btn" type="button" aria-expanded="false" aria-controls="log-popover" title="Show surgical tool log">
             <span>Log</span><span id="log-badge" class="badge" hidden>0</span>
           </button>
+          <button id="btn-feedback" class="stage-btn feedback-open" type="button" title="Tell us what does not work, or what could be better">Feedback</button>
         </div>
       </footer>
     </div>
   </div>
 </div>
 
+<div id="gpu-note" role="status" hidden>
+  <div><span></span><small></small></div>
+  <button class="btn primary sm" type="button" onclick="location.reload()" title="Reload the page. Bone cuts are kept; the view and removed structures are not.">Reload</button>
+</div>
+<div id="gpu-fail" role="alert" hidden>
+  <div class="gpu-fail-card">
+    <h2>3D graphics are turned off for this page</h2>
+    <p>The browser would not give the page any 3D graphics. Chrome does this to a site after its graphics have crashed there. To get them back, close Chrome completely (swipe it away in the app switcher), then open the page again.</p>
+    <p class="gpu-fail-last"></p>
+    <div class="gpu-fail-actions">
+      <button class="btn primary sm" type="button" onclick="location.reload()">Try again</button>
+      <a class="btn ghost sm" href="./">Main menu</a>
+    </div>
+  </div>
+</div>
 <div id="update-note" hidden>
   <span>A newer version of the atlas is ready.</span>
   <button class="btn primary sm" id="update-reload" type="button" title="Reload the page. Bone cuts are kept; the view and removed structures are not.">Reload</button>
@@ -628,6 +809,8 @@
 <script type="module">
   import './src/main.js';
   import './src/compete/compete.js';
+  import './src/feedback.js';
+  import './src/views.js';
 
   // Lightly check whether a newer build has been published, without blocking boot on extra fetches.
   const note = document.getElementById('update-note');

@@ -1,29 +1,39 @@
 // Where finished runs go and where the leaderboards come from.
 //
 // A run is { id, surgery, rules, player: 'human' | 'agent', username, model, score, health,
-// seconds, outcome, at }. A run with outcome 'critical' scores 0; its health is what safety it had
-// left when a great artery was opened, or 0 if the bar itself ran out. With a score service set in src/config.js they are shared by everyone;
+// seconds, outcome, at }. A run with outcome 'critical' scores 0; its health is what safety it had left when a great
+// artery was opened, or 0 if the bar itself ran out. With a score service set in src/config.js they are shared by everyone;
 // without one, or when it cannot be reached, they are kept in this browser. So are those made on
 // a copy of the site on someone's own computer: trying things out should not reach the real board.
 
 import { SCORES } from '../config.js';
-import { RULES } from './score.js';
+import { RULES, BOARD_FROM, listed } from './score.js';
 import { still } from './film.js';
 
 const KEY = 'pterion-runs';
-const LOCAL = /^(|localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(location.hostname); // empty for a file
+export const LOCAL = /^(|localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(location.hostname); // empty for a file
 export const shared = !!SCORES && !LOCAL;
+/**
+ * Where views are counted and feedback goes (src/views.js, src/feedback.js), or '' for nowhere: a copy on someone's own
+ * computer uses the service only if that runs there too.
+ */
+export const SERVICE = !LOCAL || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(SCORES) ? SCORES : '';
 /** Why runs are kept here, when they are. */
 export const unshared = SCORES ? 'This is a local copy, so runs made here stay in this browser.' : 'The shared leaderboard is not open yet. These are the runs made in this browser.';
 
 function kept() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
 }
-export async function keep(run, evidence) {
-  const row = { id: crypto.randomUUID(), at: new Date().toISOString(), ...run };
+export async function keep(run, evidence, account = null) {
+  const row = { id: crypto.randomUUID(), at: new Date().toISOString(), ...run, account };
   try { await shelf('readwrite', (s) => s.put(evidence, row.id)); row.film = true; } catch (err) { console.warn('The recording could not be kept', err); }
   try { localStorage.setItem(KEY, JSON.stringify([...kept(), row].slice(-500))); } catch (err) { console.warn('The run could not be kept', err); }
   return row;
+}
+
+/** The runs kept in this browser that were made under an account, newest first. */
+export function keptBy(account) {
+  return kept().filter((r) => account && r.account === account).reverse();
 }
 
 /** The recordings of runs kept in this browser, by run id. */
@@ -60,12 +70,16 @@ const BOARD = 10; // runs a leaderboard shows
 
 /** The best runs of one operation, at most BOARD of them. `player` is 'human', 'agent' or 'both'. */
 export async function leaderboard(surgery, player = 'both') {
-  const local = () => kept().filter((r) => r.surgery === surgery && r.rules === RULES[surgery] && (player === 'both' || r.player === player));
+  const local = () => kept().filter((r) => r.surgery === surgery && listed(r) && (player === 'both' || r.player === player));
   if (!SCORES) return local().sort(order).slice(0, BOARD);
   try {
-    const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: RULES[surgery] })}`);
-    if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
-    const remote = (await res.json()).runs.slice(0, BOARD).map((r) => ({ ...r, film: true }));
+    // The service lists one rules at a time, best first; the best of them all are among the best of each.
+    const lists = await Promise.all(Array.from({ length: RULES[surgery] - BOARD_FROM[surgery] + 1 }, async (_, i) => {
+      const res = await fetch(`${SCORES}/runs?${new URLSearchParams({ surgery, player, rules: BOARD_FROM[surgery] + i })}`);
+      if (!res.ok) throw new Error(`The leaderboard answered ${res.status}`);
+      return (await res.json()).runs;
+    }));
+    const remote = lists.flat().sort(order).slice(0, BOARD).map((r) => ({ ...r, film: true }));
     if (shared) return remote;
     const seen = new Set(remote.map((r) => r.id));
     return [...remote, ...local().filter((r) => !seen.has(r.id))].sort(order).slice(0, BOARD);
@@ -78,13 +92,16 @@ export async function leaderboard(surgery, player = 'both') {
 /**
  * Put a run on the leaderboard. `evidence` (the tool log and the bone that was removed) goes with
  * it, so that a score can be checked or worked out again later. Returns the row as stored.
+ * `as` puts it under an account: { token } for the signed-in person, { key } for an agent with
+ * its person's key, and { id } for whose it is when it is kept here instead.
  */
-export async function submit(run, evidence) {
-  if (!shared) return keep(run, evidence);
+export async function submit(run, evidence, as = {}) {
+  if (!shared) return keep(run, evidence, as.id || null);
   let packed = await pack(evidence);
   if (packed.length > ROOM) packed = await pack(still(evidence)); // better without its movement than not at all
   const res = await fetch(`${SCORES}/runs`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(as.token ? { Authorization: `Bearer ${as.token}` } : as.key ? { Authorization: `Agent ${as.key}` } : {}) },
     body: JSON.stringify({ ...run, evidence: packed }),
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `The leaderboard answered ${res.status}`);

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pterion section benchmark</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; font: 14px system-ui; background: #f5f3ec; color: #242424; }
+  header { padding: 12px 16px; border-bottom: 1px solid #ccc; }
+  button { font: inherit; padding: 7px 12px; margin-right: 8px; }
+  p { margin: 8px 0 0; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 34%); min-height: 0; }
+  iframe { width: 100%; height: 100%; border: 0; }
+  pre { margin: 0; padding: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+</style>
+<header>
+  <button id="measure" disabled>Measure Section</button><button id="reload">Reload specimen</button>
+  <span id="status" role="status">Loading anatomy…</span>
+  <p>Three off/on cycles; timings are milliseconds. Reload before comparing first activations. Browser/driver caches may persist.</p>
+</header>
+<main><iframe id="specimen" title="Pterion benchmark specimen"></iframe><pre id="output">Waiting for atlas.ready and a rendered frame.</pre></main>
+<script type="module">
+const frame = document.querySelector('#specimen'), measure = document.querySelector('#measure');
+const reload = document.querySelector('#reload'), status = document.querySelector('#status'), output = document.querySelector('#output');
+let atlas, pageRun = 0;
+const nextFrame = () => new Promise(resolve => frame.contentWindow.requestAnimationFrame(resolve));
+const show = result => { window.sectionProfile = result; output.textContent = JSON.stringify(result, null, 2); };
+frame.addEventListener('load', async () => {
+  measure.disabled = true;
+  try {
+    atlas = frame.contentWindow.atlas;
+    if (!atlas) throw new Error('The same-origin page did not expose window.atlas. Serve this repository over HTTP.');
+    await atlas.ready;
+    await nextFrame();
+    pageRun = 0;
+    status.textContent = 'Ready — first activation has not been measured.';
+    measure.disabled = false;
+  } catch (error) { status.textContent = 'Loading failed'; show({ error: String(error) }); }
+});
+reload.onclick = () => {
+  measure.disabled = true;
+  status.textContent = 'Reloading anatomy…';
+  frame.contentWindow.location.reload();
+};
+measure.onclick = async () => {
+  measure.disabled = reload.disabled = true;
+  frame.style.pointerEvents = 'none';
+  status.textContent = 'Measuring…';
+  const gl = atlas.renderer.getContext(), initialSection = atlas.state.section.on;
+  const result = { url: frame.contentWindow.location.href, pageRun: ++pageRun, userAgent: navigator.userAgent,
+    canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight], dpr: atlas.renderer.getPixelRatio(),
+    selected: atlas.state.selected?.id || null, hovered: atlas.state.hovered?.id || null,
+    programsBefore: atlas.renderer.info.programs.length, samples: [] };
+  const methods = ['createProgram', 'compileShader', 'linkProgram', 'getProgramParameter', 'getUniformLocation'];
+  const saved = new Map();
+  let phase;
+  function timed(action) {
+    const record = { ms: 0, gl: {} };
+    phase = record;
+    const start = performance.now();
+    try { action(); } finally { record.ms = performance.now() - start; phase = null; }
+    return record;
+  }
+  try {
+    // Drain the ordinary view first. Do not yield between setSection and its measured render.
+    atlas.setSection(false); atlas.renderNow(); gl.finish();
+    for (const name of methods) {
+      const original = gl[name];
+      saved.set(name, Object.getOwnPropertyDescriptor(gl, name));
+      Object.defineProperty(gl, name, { configurable: true, writable: true, value: function(...args) {
+        if (!phase) return Reflect.apply(original, this, args);
+        const stat = phase.gl[name] ||= { calls: 0, ms: 0 };
+        stat.calls++;
+        const start = performance.now();
+        try { return Reflect.apply(original, this, args); } finally { stat.ms += performance.now() - start; }
+      } });
+    }
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      await nextFrame();
+      const sample = { cycle, off: {}, on: {} };
+      for (const [name, on] of [['off', false], ['on', true]]) {
+        sample[name].setSection = timed(() => atlas.setSection(on));
+        sample[name].renderNow = timed(() => atlas.renderNow());
+        sample[name].gpuDrain = timed(() => gl.finish());
+        sample[name].programs = atlas.renderer.info.programs.length;
+      }
+      result.samples.push(sample);
+      show(result);
+    }
+    result.programsAfter = atlas.renderer.info.programs.length;
+    status.textContent = 'Complete — JSON is also available as window.sectionProfile.';
+  } catch (error) { result.error = String(error); status.textContent = 'Measurement failed'; }
+  finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(gl, name, descriptor); else delete gl[name];
+    }
+    atlas.setSection(initialSection);
+    frame.style.pointerEvents = '';
+    measure.disabled = reload.disabled = false;
+    show(result);
+  }
+};
+frame.src = '../index.html#train';
+</script>
+</html>

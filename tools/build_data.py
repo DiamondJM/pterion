@@ -20,6 +20,10 @@ import re
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves this folder off the path
+import facial  # noqa: E402  the internal acoustic canal, and CN VII and VIII through it
+import labyrinth  # noqa: E402  the cochlea, vestibule and semicircular canals
+
 ORIGIN = (0.0, -85.0, 1530.0)  # BodyParts3D mm; roughly the centre of the cranium
 
 # Skull: the dataset carries two near-identical generations; this is the complete one.
@@ -90,9 +94,32 @@ GROUP_ORDER = [
     'Dural venous sinuses', 'Deep cerebral veins', 'Jugular and neck veins',
     'Cortical veins', 'Face, scalp and orbit veins',
 ]
-DEFAULT_OFF = {'Cortical veins', 'Face, scalp and orbit veins', 'Cervical spine',
-               'Neck arteries', 'Jugular and neck veins',
+DEFAULT_OFF = {'Cervical spine', 'Neck arteries', 'Jugular and neck veins',
                'Hypothalamic nuclei', 'Spinal cord', 'Cranial nerves in the neck'}
+
+# Which side of the skull a small vessel or nerve is on. The viewer opens with the small ones inside the
+# skull showing and the rest not; an operation may ask for those in the orbit too (tools/build_compete.py).
+INSIDE_GROUPS = {'CN I Olfactory', 'Circle of Willis', 'Internal carotid artery', 'Anterior cerebral artery',
+                 'Middle cerebral artery', 'Posterior cerebral artery', 'Vertebrobasilar system',
+                 'Dural venous sinuses', 'Deep cerebral veins', 'Cortical veins'}
+ORBIT_GROUPS = {'CN III Oculomotor', 'CN V1 Ophthalmic division', 'Ophthalmic artery'}
+INSIDE_NAMES = re.compile(r'(trunk of|frontal branch of|parietal branch of) (left|right) middle meningeal artery|'
+                          r'posterior meningeal artery|superior tympanic artery|middle meningeal nerve', re.I)
+ORBIT_NAMES = re.compile(r'orbital branch of (left|right) (middle meningeal artery|maxillary nerve)|zygomatic nerve$|'
+                         r'central retinal vein|ophthalmic vein|lacrimal vein|nasofrontal vein', re.I)
+OUTSIDE_NAMES = re.compile(r'neck part|nasal (branch|nerve)', re.I)   # the ends of V1 in the nose
+
+
+def zone(name, group):
+    """'skull', 'orbit' or 'outside'."""
+    if OUTSIDE_NAMES.search(name):
+        return 'outside'
+    if group in INSIDE_GROUPS or INSIDE_NAMES.search(name):
+        return 'skull'
+    if group in ORBIT_GROUPS or ORBIT_NAMES.search(name):
+        return 'orbit'
+    return 'outside'
+
 
 
 # The "large vessel" set: the trunks that feed and form the circle of Willis, and the
@@ -290,9 +317,9 @@ def classify_vessel(name):
                  r'external carotid|maxillary|facial|lingual|alveolar|palatine|infra-orbital|sphenopalatine|'
                  r'buccal|masseteric|mental|mylohyoid|submental|sublingual|infrahyoid|angular artery|'
                  r'lateral nasal|labial|pterygoid|pterygomeningeal|posterior meningeal|tympanic|'
-                 r'stylomastoid|auricular|ascending pharyngeal|(?<!lateral )(?<!medial )occipital artery', n):
+                 r'stylomastoid|auricular|ascending pharyngeal|(?<!lateral )(?<!medial )(?<!parieto-)occipital artery', n):
         return 'artery', 'External carotid artery'
-    if re.search(r'lateral occipital|medial occipital|calcarine|splenial|thalamo|'
+    if re.search(r'lateral occipital|medial occipital|parieto-occipital|calcarine|splenial|thalamo|'
                  r'posterior medial choroidal|collicular|posterior cerebral artery|postcommunicating', n) \
             and 'precommunicating' not in n:
         return 'artery', 'Posterior cerebral artery'
@@ -359,18 +386,21 @@ CNS_SIDED = {
     'Pharyngeal nerve': '{S} pharyngeal nerve',
 }
 # The "large nerve" set: the twelve cranial nerve trunks (the olfactory and optic pathways for
-# I and II) and the three divisions of the trigeminal. Everything else is a branch.
+# I and II) and the three divisions of the trigeminal. Everything else is a branch, but for those of the
+# oculomotor nerve to the muscles: the trochlear and abducens nerves run to theirs in one mesh each.
 MAJOR_NERVE = re.compile(
     r'^(left|right) (olfactory tract|optic nerve|optic tract|half of optic chiasm|oculomotor nerve|'
     r'trochlear nerve|trigeminal nerve|ophthalmic nerve|maxillary nerve|mandibular nerve|abducens nerve|'
     r'facial nerve|vestibulocochlear nerve|glossopharyngeal nerve|vagus nerve|accessory nerve|'
-    r'hypoglossal nerve)$', re.I)
+    r'hypoglossal nerve)$|^(superior|inferior) branch of (left|right) oculomotor nerve$|'
+    r'^nerve to (left|right) (superior rectus|medial rectus|inferior rectus|inferior oblique|levator palpebrae superioris)$', re.I)
+OCULOMOTOR_BRANCH = re.compile(r'branch of (left|right) oculomotor nerve$|^nerve to (left|right) ', re.I)
 CNS_MIRROR = {'FJ7446'}   # right half of the tentorium
 CNS_FLOOR_Z = 1380.0      # nothing is kept below this (the vagus runs on into the chest)
 NECK_NERVES = {'CN IX Glossopharyngeal', 'CN X Vagus', 'CN XI Accessory', 'CN XII Hypoglossal'}
 
 # (pattern, kind, group, tissue), first match wins. Tissue picks the viewer's material and
-# cut colour: grey, white, nucleus, csf, plexus, dura, nerve.
+# cut colour: grey, white, nucleus, limbic, csf, plexus, dura, nerve.
 CNS_RULES = [(re.compile(p, re.I), k, g, t) for p, k, g, t in [
     (r'cervical nerve|thoracic nerve|phrenic|long thoracic|great auricular|lesser occipital|'
      r'transverse cervical|subclavian', None, None, None),
@@ -409,7 +439,7 @@ CNS_RULES = [(re.compile(p, re.I), k, g, t) for p, k, g, t in [
     (r'cerebell', 'brain', 'Cerebellum', 'grey'),
     (r'thalam|geniculate|habenula|pineal|hypothalamus|tuber cinereum|mammill|pituitary|subthalamic',
      'brain', 'Thalamus and hypothalamus', 'nucleus'),
-    (r'hippocampus|amygdala', 'brain', 'Limbic lobe and insula', 'nucleus'),
+    (r'hippocampus|amygdala', 'brain', 'Limbic lobe and insula', 'limbic'),
     (r'cingulate|parahippocampal|insula', 'brain', 'Limbic lobe and insula', 'grey'),
     (r'frontal gyrus|precentral|orbital gyrus|straight gyrus', 'brain', 'Frontal lobe', 'grey'),
     (r'postcentral|parietal lobule|supramarginal|angular gyrus|precuneus', 'brain', 'Parietal lobe', 'grey'),
@@ -492,6 +522,11 @@ def cns_parts(raw):
             verts, faces, did = reroute_hypoglossal(verts, faces, HYPOGLOSSAL[fj])
             print('  canal %-8s %s: rootlets leaned %.1f mm, %.1f mm of new nerve %.1f mm thick%s'
                   % (fj, name, did['shift'], did['length'], 2 * did['girth'][1],
+                     ', NOT CLOSED' if did['open'] else ''))
+        if fj in facial.NERVES:
+            verts, faces, did = facial.reroute(verts, faces, facial.NERVES[fj])
+            print('  IAC   %-8s %s: %.1f mm of new nerve, %.1f to %.1f mm thick%s'
+                  % (fj, name, did['length'], 2 * did['girth'][0], 2 * did['girth'][1],
                      ', NOT CLOSED' if did['open'] else ''))
         group = q['group']
         if group == 'Spinal cord':
@@ -869,13 +904,17 @@ def improve(pts, tris, fixed, longest, make):
     swap_all()
 
 
-def drill(verts, faces, a, b, radius, grain=0.5):
+def drill(verts, faces, a, b, radius, grain=0.5, blind=False):
     """Bore a round hole through a closed mesh.
 
     Everything within `radius` of the straight line from a to b is taken out and the hole is
     lined with the wall of that cylinder, so the result is still one closed surface. Both a
     and b must lie out in the open, more than the radius clear of the mesh, with the mesh
     crossing the cylinder twice: once going in and once coming out.
+
+    With blind=True the hole stops at b instead, which must lie inside the mesh with the
+    whole end of the cylinder buried: the mesh crosses the cylinder once, and the hole is
+    closed there with a shallow cone (the internal acoustic canal, tools/facial.py).
 
     The surface is first divided finer where the cylinder meets it (edges of `grain` mm), then
     cut exactly along the cylinder. The wall is flattened to a plane (angle round the axis
@@ -1065,11 +1104,25 @@ def drill(verts, faces, a, b, radius, grain=0.5):
             raise ValueError('canal: a cut outline does not close')
         turn = sum(wrap(angle(ring[(k + 1) % len(ring)]) - angle(ring[k])) for k in range(len(ring)))
         loops.append((int(round(turn / (2 * math.pi))), ring))
-    if sorted(n for n, _ in loops) != [-1, 1]:
-        raise ValueError('canal: expected one way in and one way out, found outlines winding %s'
-                         % sorted(n for n, _ in loops))
-    ring_a = next(r for n, r in loops if n == 1)
-    ring_b = next(r for n, r in loops if n == -1)
+    windings = sorted(n for n, _ in loops)
+    if windings != [-1, 1] and not (blind and windings in ([-1], [1])):
+        raise ValueError('canal: expected one way in%s, found outlines winding %s'
+                         % ('' if blind else ' and one way out', windings))
+    if blind:
+        # The far end is buried: stand in a ring round the end of the cylinder, running the
+        # other way round from the way in, for the wall to end on.
+        n_in, ring_in = loops[0]
+        end_ring = []
+        steps = max(12, int(2 * math.pi * radius / grain))
+        for k in range(steps):
+            theta = -n_in * 2 * math.pi * k / steps
+            pol[len(pts)] = (length, math.cos(theta) * radius, math.sin(theta) * radius)
+            end_ring.append(len(pts))
+            pts.append(on_wall(theta, length))
+        ring_a, ring_b = (ring_in, end_ring) if n_in == 1 else (end_ring, ring_in)
+    else:
+        ring_a = next(r for n, r in loops if n == 1)
+        ring_b = next(r for n, r in loops if n == -1)
 
     # Join the two outlines where they come closest, and walk: round one, across, back round
     # the other, and across again. Unrolled, that is one simple polygon.
@@ -1147,6 +1200,16 @@ def drill(verts, faces, a, b, radius, grain=0.5):
         pts.append(pts[i])
     ids = [twin.get(i, i) for i in ids]
     kept += [(ids[i], ids[j], ids[k]) for i, j, k in wall]
+    if blind:
+        # Close the far end: a fan from the wall's own copies of the end ring to a point a
+        # little further on, each triangle running against the wall triangle it shares an edge with.
+        rim = [twin[i] for i in end_ring]
+        walled = {(f[x], f[(x + 1) % 3]) for f in kept[-len(wall):] for x in range(3)}
+        tip = len(pts)
+        pts.append(v_add(a, axis, length + 0.35 * radius))
+        for k in range(len(rim)):
+            p, q = rim[k], rim[(k + 1) % len(rim)]
+            kept.append((q, p, tip) if (p, q) in walled else (p, q, tip))
 
     # 5. Drop vertices nothing uses any more.
     out_f = [f for f, _ in far] + kept
@@ -1348,8 +1411,8 @@ def side_name(name, side):
     return out
 
 
-def main():
-    raw, out = sys.argv[1], sys.argv[2]
+def collect(raw):
+    """Every part of the atlas, read from the .obj files in raw, in BodyParts3D coordinates."""
     ids = sorted(f[:-4] for f in os.listdir(raw) if f.endswith('.obj'))
     parts = []
     kept = {'artery': [], 'vein': []}  # (name, dilated cell set) of vessels already kept
@@ -1375,6 +1438,18 @@ def main():
                 print('  canal %-8s %s: %.1f mm long, %d wall triangles%s'
                       % (fj, name, did['span'][1] - did['span'][0], did['wall'],
                          ', NOT CLOSED' if closed_surface(verts, faces) else ''))
+            for a, b, r in facial.CANALS.get(fj, ()):
+                verts, faces, did = drill(verts, faces, raw_point(a), raw_point(b), r, blind=True)
+                print('  blind %-8s %s: %.1f mm of wall, %d wall triangles%s'
+                      % (fj, name, did['span'][1] - did['span'][0], did['wall'],
+                         ', NOT CLOSED' if closed_surface(verts, faces) else ''))
+            hollow = labyrinth.shell(fj)
+            if hollow:  # the labyrinth's wall, as an inner surface: the bone is hollow there
+                base = len(verts)
+                verts = verts + hollow[0]
+                faces = faces + [(a + base, b + base, c + base) for a, b, c in hollow[1]]
+                print('  inner %-8s %s: the labyrinth, %d triangles%s'
+                      % (fj, name, len(hollow[1]), ', NOT CLOSED' if closed_surface(verts, faces) else ''))
         elif name.lower().endswith('tooth'):
             kind, group, mirror = 'bone', 'Teeth', False
         elif re.search(r'\b(bone|vertebra|maxilla|mandible|atlas|axis|ethmoid|vomer|concha)$', name, re.I):
@@ -1433,7 +1508,13 @@ def main():
                           verts=verts, faces=faces))
 
     parts += cns_parts(raw)
+    parts += labyrinth.parts()
     tuck_under_dura(parts)
+    return parts
+
+
+def write(parts, out):
+    """Pack the parts into out/atlas.bin and out/atlas.json."""
     parts.sort(key=lambda p: (GROUP_ORDER.index(p['group']), p['name']))
     blob = bytearray()
     meta = []
@@ -1455,6 +1536,8 @@ def main():
                      vOff=voff, vCount=len(p['verts']), iOff=ioff, iCount=len(tri))
         if p['major']:
             entry['major'] = 1
+        if p['kind'] in ('artery', 'vein', 'nerve') and (not p['major'] or OCULOMOTOR_BRANCH.search(name)):
+            entry['zone'] = zone(name, p['group'])   # small ones, and the branches among the large
         if p.get('tissue'):
             entry['tissue'] = p['tissue']
         if p['mirror']:
@@ -1469,7 +1552,9 @@ def main():
         f.write(blob)
     with open(os.path.join(out, 'atlas.json'), 'w') as f:
         json.dump(dict(units='mm', groups=GROUP_ORDER, defaultOff=sorted(DEFAULT_OFF),
-                       source='BodyParts3D 4.3, (c) The Database Center for Life Science, CC BY-SA 2.1 Japan',
+                       source='BodyParts3D 4.3, (c) The Database Center for Life Science, CC BY-SA 2.1 Japan; '
+                              'inner ear: Wuerzburg inner ear CT dataset (doi:10.5281/zenodo.8277159) and OpenEar '
+                              '(doi:10.5281/zenodo.1473724), CC BY 4.0; brain fitted to MRI from OpenNeuro (ds000224, ds002872, ds004835, ds004894), CC0',
                        parts=meta), f, separators=(',', ':'))
 
     print('%d parts, %.1f MB' % (len(meta), len(blob) / 1e6))
@@ -1479,6 +1564,10 @@ def main():
         for m in ps:
             print('   %s %s%s%s' % (m['id'], m['name'], '  [+mirror]' if 'mirrorName' in m else '',
                                     '  [MAJOR]' if m.get('major') else ''))
+
+
+def main():
+    write(collect(sys.argv[1]), sys.argv[2])
 
 
 if __name__ == '__main__':

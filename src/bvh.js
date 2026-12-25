@@ -67,6 +67,13 @@ export class MeshBVH {
       count[node] = 0;
       stack.push(left, start, i, left + 1, i, end);
     }
+    // Room was made for the most nodes a tree can have, about four times what it uses: keep only
+    // those used. Across all the brain, dura and vessels that is some 75 MB less, which a phone needs.
+    if (nodes < cap) {
+      this.box = box.slice(0, nodes * 6);
+      this.first = first.slice(0, nodes);
+      this.count = count.slice(0, nodes);
+    }
   }
 
   /**
@@ -130,9 +137,10 @@ export class MeshBVH {
   /**
    * Every crossing of the ray with the mesh, as sorted distances. Used to tell which stretches
    * of a line lie inside a closed mesh (between an odd crossing and the next).
+   * An optional output array is cleared and reused.
    */
-  crossings(ox, oy, oz, dx, dy, dz, tMax = Infinity) {
-    const out = [];
+  crossings(ox, oy, oz, dx, dy, dz, tMax = Infinity, out = []) {
+    out.length = 0;
     this.anyHit(ox, oy, oz, dx, dy, dz, tMax, (t) => { out.push(t); return false; });
     return out.sort((a, b) => a - b);
   }

@@ -1,10 +1,10 @@
 // Playing a finished run back on the head at the speed it was made: the camera goes where the
 // surgeon's did, the bone goes as the tool passes over it, and the clock and the two bars run as
-// they did. Whoever is watching can play it faster, pass over the pauses, go to any moment, and
-// turn the head themselves.
+// they did. Whoever is watching can play it faster, pass over the pauses, go to any moment, turn the head themselves,
+// and stop it to cut the head in cross-section as it is at that moment.
 
 import * as THREE from 'three';
-import { HEALTH, damage, strayBone, unharmed, healthAt, progressOf, evaluate, RULES } from './score.js';
+import { HEALTH, damage, strayBone, unharmed, healthAt, progressOf, evaluate, disaster, RULES } from './score.js';
 import { apply, read } from './film.js';
 import { Wear } from './wear.js';
 
@@ -21,14 +21,14 @@ let speed = 1, skipping = true;
 export const watching = () => !!w;
 const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-/** `show` is compete.js's: it draws the clock and the two bars. */
-export function open({ run, evidence, op, show, layers }) {
+/** `show` and `scoring` are compete.js's: one draws the clock and the two bars, the other opens the detailed scoring. */
+export function open({ run, evidence, op, show, layers, scoring }) {
   const film = read(evidence, atlas.carve);
   if (!film.cam.length) throw new Error('its movements were not recorded');
   const { steps } = film;
   // `k` strokes are done, `wear` is the one under way, `t` is the moment shown and `at` the one to show.
   w = {
-    run, op, show, names: layers, ...film, bars: film.health, k: 0, wear: null, t: -1, at: 0, end: Math.max(run.seconds * 1000, steps[steps.length - 1].to),
+    run, op, show, scoring, resume: false, told: false, names: layers, ...film, bars: film.health, k: 0, wear: null, t: -1, at: 0, end: Math.max(run.seconds * 1000, steps[steps.length - 1].to),
     follow: true, rejoin: null, playing: false, then: 0, left: HEALTH, progress: 0, verdict: '', shown: '', set: null, frame: 0,
   };
   w.pauses = pauses();
@@ -36,6 +36,10 @@ export function open({ run, evidence, op, show, layers }) {
   atlas.state.locked = true;
   atlas.carve.clear(atlas.renderer);
   atlas.torn.clear(atlas.renderer);
+  atlas.resect.clear(atlas.renderer);
+  atlas.pial.clear(atlas.renderer);
+  atlas.coag.clear();
+  atlas.refreshVisibility();
   atlas.syncCarve();
   const bar = $('#player-at');
   bar.max = w.end;
@@ -46,12 +50,20 @@ export function open({ run, evidence, op, show, layers }) {
   play(true);
   w.then = performance.now() + 600; // a moment to see the head whole
   w.frame = requestAnimationFrame(frame);
+  // On a cross-section the moment stands still and the camera is the viewer's.
+  atlas.hooks.section = (on) => {
+    if (!w || !on) return;
+    w.resume ||= w.follow;
+    play(false);
+    if (w.follow) follow(false);
+  };
 }
 
 export function close() {
   if (!w) return;
   cancelAnimationFrame(w.frame);
   w = null;
+  atlas.hooks.section = null;
   atlas.ring(null);
 }
 
@@ -70,6 +82,12 @@ function pauses() {
 }
 
 function play(on) {
+  if (on) {
+    // The cross-section was for the moment it was stopped at: go on with the whole head, from the surgeon's view if it was that.
+    if (atlas.state.section.on) atlas.setSection(false);
+    if (w.resume && !w.follow) follow(true);
+    w.resume = false;
+  }
   if (on && w.at >= w.end) w.at = 0;
   w.playing = on;
   w.then = performance.now();
@@ -109,11 +127,14 @@ function frame(now) {
   }
   try { draw(now); } catch (err) {
     console.error(err);
-    w.show({ seconds: w.at / 1000, health: healthAt(w.left, w.at / 1000), progress: w.progress, said: `This run cannot be played further: ${err.message}.` });
+    w.show({ seconds: w.at / 1000, health: healthAt(w.left, w.at / 1000, w.op, w.run.rules), progress: w.progress, said: `This run cannot be played further: ${err.message}.` });
     cancelAnimationFrame(w.frame);
     return;
   }
-  if (w.playing && w.at >= w.end) play(false);
+  if (w.playing && w.at >= w.end) {
+    play(false);
+    if (!w.told) { w.told = true; w.scoring(); } // played to the end, not dragged there; once is enough
+  }
 }
 
 // ---------------------------------------------------------------- the moment shown
@@ -123,7 +144,7 @@ function draw(now) {
   if (w.t !== w.at) {
     const { carve } = atlas, size = carve.bounds.clone();
     const cut = bone(w.at);
-    if (cut) w.progress = progressOf(w.op, carve, done()).progress;
+    if (cut) w.progress = progressOf(w.op, carve, done(), atlas.resect, w.run.rules).progress;
     // The walls of the cut are drawn inside a box round all that is gone: it has to grow along.
     if (cut && (cut === 'stroke' || !size.equals(carve.bounds))) atlas.syncCarve(); else if (cut) atlas.redraw();
     w.t = w.at;
@@ -137,13 +158,14 @@ function draw(now) {
 
 /** Bring bone and dura to time t. Says whether a stroke was begun or ended, or only went on. */
 function bone(t) {
-  const { carve, torn, renderer } = atlas, { steps } = w;
+  const { carve, torn, resect, pial, renderer } = atlas, { steps } = w;
   let k = 0;
   while (k < steps.length && steps[k].to <= t) k++;
-  let changed = '';
+  let changed = '', vessels = false;
   if (k !== w.k || (w.wear && t < steps[k].from)) {
     if (k < w.k) {
-      carve.clear(renderer); torn.clear(renderer);
+      carve.clear(renderer); torn.clear(renderer); resect.clear(renderer); pial.clear(renderer); atlas.coag.clear();
+      vessels = true;
       w.k = 0;
     } else if (w.wear && k === w.k) {
       w.wear.to(-1, renderer); // back to before the stroke
@@ -152,13 +174,18 @@ function bone(t) {
     const now = steps.slice(w.k, k);
     apply(carve, renderer, now.map((s) => s.cut));
     apply(torn, renderer, now.map((s) => s.dura));
+    apply(resect, renderer, now.map((s) => s.brain)); // brain the burr took: whole at the stroke's end, not as it went
+    apply(pial, renderer, now.map((s) => s.pia));
+    for (const s of now) if (s.closed.length) { atlas.coag.apply(s.closed); vessels = true; }
+    if (now.some((s) => s.dura)) atlas.duraTakes(); // what ran on the dura went with it
+    if (vessels) atlas.refreshVisibility();
     w.k = k;
     weigh();
     changed = 'stroke';
   }
   const s = steps[k];
   if (s && s.how && t >= s.from) {
-    if (!w.wear) w.wear = new Wear(s, carve, torn);
+    if (!w.wear) w.wear = new Wear(s, atlas);
     if (w.wear.to(t, renderer)) changed = changed || 'on';
   }
   return changed;
@@ -171,11 +198,11 @@ const done = () => w.strokes.slice(0, w.k ? w.steps[w.k - 1].n : 0);
 function weigh() {
   const { op, run, steps, k } = w;
   const harm = damage(op, done(), run.rules);
-  w.left = unharmed(harm, strayBone(op, atlas.carve, atlas.grid));
+  w.left = unharmed(harm, strayBone(op, atlas.carve, atlas.grid, atlas, run.rules));
   w.verdict = '';
   if (k < steps.length) return;
-  const r = evaluate(op, { carve: atlas.carve, grid: atlas.grid, strokes: w.strokes, seconds: run.seconds, outcome: run.outcome });
-  w.verdict = run.outcome === 'critical' ? (harm.critical ? `Critical bleeding: ${harm.critical.name}` : 'Safety ran out: score 0')
+  const r = evaluate(op, { carve: atlas.carve, grid: atlas.grid, resect: atlas.resect, brainGrid: atlas.brainGrid, strokes: w.strokes, seconds: run.seconds, outcome: run.outcome });
+  w.verdict = run.outcome === 'critical' ? (harm.critical ? disaster(harm.critical) : 'Safety ran out: score 0')
     : run.rules !== RULES[run.surgery] ? `Score ${run.score.toFixed(1)}, under earlier rules`
     : Math.abs(r.score - run.score) > ELSEWHERE ? `This recording works out to ${r.score.toFixed(1)}, not the ${run.score.toFixed(1)} handed in.`
       : `Score ${run.score.toFixed(1)}`;
@@ -195,7 +222,7 @@ function tell() {
     // During a stroke the harm is what was noted then; at the end of it stands what was worked out here.
     const h = upTo(w.bars, t, (r) => r[0]);
     if (h >= 0 && w.bars[h][0] >= s.from) left = Math.min(left, w.bars[h][1]);
-    said = s.tool === 'burr' ? `Burr, ${Math.round(s.r * 2)} mm` : 'Craniotome';
+    said = s.tool === 'burr' ? `Burr, ${Math.round(s.r * 2)} mm` : { bipolar: 'Bipolar', knife: 'Dural knife', aspirator: `Aspirator, ${Math.round(s.r * 2)} mm` }[s.tool] || 'Craniotome';
   } else if (t >= w.end) {
     said = w.verdict;
   } else if (w.playing && skipping) {
@@ -205,7 +232,7 @@ function tell() {
       said = `Passing over a ${s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s} s`} pause`;
     }
   }
-  let health = healthAt(left, t / 1000);
+  let health = healthAt(left, t / 1000, w.op, w.run.rules);
   if (t >= w.end && w.run.outcome === 'critical') health = progress = 0;
   const key = `${Math.floor(t / 1000)}|${health.toFixed(1)}|${progress.toFixed(1)}|${said}|${w.set}`;
   if (key !== w.shown) {
@@ -282,7 +309,8 @@ $('#player-skip').addEventListener('click', () => {
   btn.classList.toggle('on', skipping);
   btn.setAttribute('aria-pressed', String(skipping));
 });
-$('#player-follow').addEventListener('click', () => w && follow(!w.follow));
+$('#player-follow').addEventListener('click', () => { if (w) { w.resume = false; follow(!w.follow); } });
+$('#player-scoring').addEventListener('click', () => { if (w) { play(false); w.scoring(); } });
 // Turning or zooming the head is the viewer's: stop leading the camera.
 for (const type of ['pointerdown', 'wheel']) {
   $('#view').parentElement.addEventListener(type, (e) => {
