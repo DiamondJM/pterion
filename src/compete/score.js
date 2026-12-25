@@ -65,7 +65,11 @@
 //    nothing from 45 mm out and 5 nearer the midline. Earlier runs stay (2026-12-24)
 // 8 (temporal-lobectomy): the knife's blade through an artery of the dura costs DURAL_ARTERY_HIT for each branch, as the burr does, unless
 //    the bipolar has closed that one first. Before it was nothing. Earlier runs stay (2026-12-24)
-export const RULES = { 'pterional': 12, 'orbitozygomatic': 12, 'far-lateral': 10, 'temporal-lobectomy': 8 };
+// 13 (pterional, orbitozygomatic): the parts earn all their points at 80% opened, the sphenoid ridge and the McCarty keyhole at 60%. Before,
+//    it was between 50 and 75%. In the orbitozygomatic, flap, orbital bar and zygoma in one piece earn 6 (`whole`), taken from the parts
+//    that had 4 points and now have 3. The runs before were scored again for this, their safety as it was, and keep their rules
+//    number, which says what their harm goes by (2026-12-24)
+export const RULES = { 'pterional': 13, 'orbitozygomatic': 13, 'far-lateral': 10, 'temporal-lobectomy': 8 };
 /** For each operation, the earliest rules whose runs its board lists beside those under RULES. */
 export const BOARD_FROM = { 'pterional': 7, 'orbitozygomatic': 7, 'far-lateral': 6, 'temporal-lobectomy': 1 };
 /** Whether a run is one its operation's board lists. */
@@ -100,6 +104,7 @@ const CAPS = { dura: 8, brain: 30, vessels: 40, orbit: 20 };
 const TIME_PER_MIN = 5;       // health (an operation may have its own: `drain`), from the first second, until there is none left
 export const TIME_LIMIT = 3600; // seconds: a run is handed in by itself after this
 const OPEN = 0.9;             // share of a line of sight's bone that has to be gone for it to count as open
+export const WHOLE = 'Flap, orbital bar and zygoma in one piece';
 const LIFTED = 254;           // a cell of bone that came away in a piece (LIFTED in carve.js)
 const ELOQUENT = /\bmedulla\b|\bpons\b|midbrain|brainstem|spinal cord/i;
 
@@ -465,6 +470,38 @@ function opened(op, carve, resect) {
 
 const round = (v, n = 1) => Math.round(v * 10 ** n) / 10 ** n;
 
+/**
+ * How many of the parts that count lifted bone one piece holds, at most, of how many: a part is held from the share `held` of
+ * its cells on. Pieces are told apart by the cuts between them, which were drilled, so this can be asked of the volume alone.
+ */
+function inOnePiece(op, { data: d, nx, ny }) {
+  const parts = op.zones.filter((z) => z.lift), least = new Map(parts.map((z) => [z.label, op.whole.held * z.cells]));
+  let best = 0;
+  const seen = new Set(), steps = [1, -1, nx, -nx, nx * ny, -nx * ny];
+  for (const z of parts) for (const first of z.at) {
+    if (d[first] !== LIFTED || seen.has(first)) continue;
+    const queue = [first], count = new Uint32Array(256);
+    seen.add(first);
+    for (let q = 0; q < queue.length; q++) {
+      const i = queue[q];
+      count[op.label[i]]++;
+      for (const s of steps) if (d[i + s] === LIFTED && !seen.has(i + s)) { seen.add(i + s); queue.push(i + s); }
+    }
+    let held = 0;
+    for (const [label, n] of least) if (count[label] >= n) held++;
+    best = Math.max(best, held);
+  }
+  return { held: best, of: parts.length };
+}
+/** The last answer of inOnePiece, for as long as no more bone has come away: it is asked many times during a stroke. */
+let asked = null;
+function wholeOf(op, carve) {
+  let lifted = 0, sum = 0;
+  for (const z of op.zones) if (z.lift) for (const i of z.at) if (carve.data[i] === LIFTED) { lifted++; sum = (sum + i) % 4294967291; }
+  if (!asked || asked.op !== op || asked.lifted !== lifted || asked.sum !== sum) asked = { op, lifted, sum, ...inOnePiece(op, carve) };
+  return asked;
+}
+
 /** The share of a zone that has to be opened for all its points, under these rules. */
 export const fullAt = (op, z, rules = RULES[op.id]) => (FULL_WAS[op.id] && rules < FULL_WAS[op.id].until && FULL_WAS[op.id][z.id]) || z.full;
 const FULL_WAS = { 'temporal-lobectomy': { until: 6, lateral: 0.8, hippocampus: 0.8, parahippocampal: 0.8, uncus: 0.75, amygdala: 0.75 } };
@@ -487,6 +524,11 @@ export function progressOf(op, carve, strokes, resect = null, rules = RULES[op.i
   // Inside the brain: the dura opened, and the largest piece that came away whole, as far as it is of the temporal lobe.
   const add = (id, title, points, k) => { zones.push({ id, title, points, opened: round(k, 3), earned: points * Math.min(1, k) }); return points * Math.min(1, k); };
   let more = 0;
+  if (op.whole) { // all of it or nothing: the one piece is what it is for
+    const { held, of } = wholeOf(op, carve), earned = held === of ? op.whole.points : 0;
+    zones.push({ id: 'whole', title: WHOLE, points: op.whole.points, opened: round(held / of, 3), earned });
+    more += earned;
+  }
   if (op.dura) more += add('dura', 'Dura opened', op.dura.points, strokes.reduce((a, e) => a + (Number(e.torn) || 0) + (Number(e.reflected) || 0), 0) / 100 / op.dura.full_cm2);
   if (op.piece) {
     const largest = Math.max(0, ...strokes.map((e) => Number(e.brainPiece) || 0)) / 1000;

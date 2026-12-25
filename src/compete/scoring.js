@@ -74,6 +74,10 @@ function reach(z, op, rules) {
   const said = (share, text) => (Math.abs(z.points * Math.min(1, share) - z.earned) <= 0.11 ? text : ''); // not if it was scored otherwise then
   if (z.id === 'dura' && op.dura) return said(z.opened, `${(z.opened * op.dura.full_cm2).toFixed(1)} cm² opened, all points at ${op.dura.full_cm2} cm²`);
   if (z.id === 'piece' && op.piece) return said(z.opened, `${(z.opened * op.piece.full_cm3).toFixed(1)} cm³ in one piece, all points at ${op.piece.full_cm3} cm³`);
+  if (z.id === 'whole' && op.whole) {
+    const of = op.zones.filter((o) => o.lift).length;
+    return `the largest share in one piece was ${Math.round(z.opened * of)} of the ${of} parts, all points for all of them`;
+  }
   if (!now) return '';
   const full = fullAt(op, now, rules);
   const short = now.lift && z.earned < z.points - 0.05 ? '. Drilled bone counts only up to the amount lifted in a piece' : '';

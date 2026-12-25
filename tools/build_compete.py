@@ -120,11 +120,11 @@ def pterional_zones(H, weights):
     rest = out & ~key & ~low & ~front
     masks = [line(rest & (dy >= -3)), line(key), line(rest & (dy < -3)), line(low), line(front), H.cells(L['ridge'])]
     zones = [
-        zone('frontal', 'Frontal exposure', weights[0], 0.75, SIDE, 'bone over the frontal lobe, above and behind the pterion'),
-        zone('keyhole', 'Forward to the keyhole', weights[1], 0.75, SIDE, 'frontal bone 10 to 27 mm in front of the pterion'),
-        zone('temporal', 'Temporal exposure', weights[2], 0.75, SIDE, 'temporal squama behind the pterion'),
-        zone('low_temporal', 'Down to the middle fossa floor', weights[3], 0.75, SIDE, 'temporal squama from 15 to 31 mm below the pterion'),
-        zone('front_temporal', 'Over the temporal pole', weights[4], 0.75, SIDE, 'just below the pterion, forward over the temporal pole'),
+        zone('frontal', 'Frontal exposure', weights[0], 0.80, SIDE, 'bone over the frontal lobe, above and behind the pterion'),
+        zone('keyhole', 'Forward to the keyhole', weights[1], 0.80, SIDE, 'frontal bone 10 to 27 mm in front of the pterion'),
+        zone('temporal', 'Temporal exposure', weights[2], 0.80, SIDE, 'temporal squama behind the pterion'),
+        zone('low_temporal', 'Down to the middle fossa floor', weights[3], 0.80, SIDE, 'temporal squama from 15 to 31 mm below the pterion'),
+        zone('front_temporal', 'Over the temporal pole', weights[4], 0.80, SIDE, 'just below the pterion, forward over the temporal pole'),
         zone('ridge', 'Sphenoid ridge', weights[5], 0.60, None, 'the lateral ridge, 8 to 26 mm deep to the pterion'),
     ]
     return zones, masks
@@ -157,10 +157,11 @@ def orbitozygomatic(H):
     through the root of the arch; and across the roof and the superior rim lateral to the
     supraorbital foramen. Every zone but the keyhole and the ridge counts bone that came away in a
     piece ('lift'), whichever tool cut the piece free, and bone drilled away only up to as much as
-    came away in pieces (the cuts themselves): bone ground away earns nothing by itself. One piece
-    or two both do.
+    came away in pieces (the cuts themselves): bone ground away earns nothing by itself. Several
+    pieces do for that; `whole` is what one piece with all of it earns on top (rules 13): it has to
+    hold the share `held` of every part marked 'lift'.
     """
-    zones, masks = pterional_zones(H, (3, 3, 2, 4, 3, 3))
+    zones, masks = pterional_zones(H, (3, 3, 2, 3, 3, 3))
     for q in zones:
         if q['id'] != 'ridge':
             q['lift'] = True
@@ -206,15 +207,15 @@ def orbitozygomatic(H):
     malar = zyg & ~oz & (y > -38 + 0.45 * np.clip(z - 50, 0, 30)) & (z > 30)
     arch = (temp & (x < -55) & (y < -18) & (y > -36) & (z > 16)) | (zyg & ~oz & ~malar & (z <= 30) & (y > -36))
     extra = [
-        (zone('medial_frontal', 'Frontal bone to the supraorbital foramen', 4, 0.65, None, 'forward across the frontal bone and down to the rim at the supraorbital foramen'), medial),
-        (zone('mccarty', 'McCarty keyhole', 4, 0.5, None, 'a burr hole on the frontosphenoid suture behind the frontozygomatic suture, into the anterior fossa above and the orbit below'), keyhole),
-        (zone('sup_rim', 'Superior orbital rim', 4, 0.65, None, 'the rim from the frontozygomatic suture to the supraorbital foramen'), sup_rim),
-        (zone('lat_rim', 'Lateral orbital rim', 3, 0.65, None, 'the frontal process of the zygoma'), lat_rim),
-        (zone('roof', 'Orbital roof', 3, 0.55, None, 'the roof lateral to a cut from the keyhole forward to the rim at the supraorbital foramen'), roof),
-        (zone('lat_wall', 'Lateral orbital wall', 3, 0.55, None, 'from the keyhole down the lateral wall, behind the rim'), wall),
-        (zone('to_iof', 'Down to the inferior orbital fissure', 4, 0.55, None, 'the lowest 8 mm of the lateral wall, where its cut meets the fissure'), to_iof),
-        (zone('malar', 'Malar eminence', 4, 0.6, None, 'the upper body of the zygoma, above a cut from the fissure out across the eminence'), malar),
-        (zone('arch', 'Zygomatic arch', 3, 0.6, None, 'the arch back to its root'), arch),
+        (zone('medial_frontal', 'Frontal bone to the supraorbital foramen', 3, 0.8, None, 'forward across the frontal bone and down to the rim at the supraorbital foramen'), medial),
+        (zone('mccarty', 'McCarty keyhole', 3, 0.6, None, 'a burr hole on the frontosphenoid suture behind the frontozygomatic suture, into the anterior fossa above and the orbit below'), keyhole),
+        (zone('sup_rim', 'Superior orbital rim', 3, 0.8, None, 'the rim from the frontozygomatic suture to the supraorbital foramen'), sup_rim),
+        (zone('lat_rim', 'Lateral orbital rim', 3, 0.8, None, 'the frontal process of the zygoma'), lat_rim),
+        (zone('roof', 'Orbital roof', 3, 0.8, None, 'the roof lateral to a cut from the keyhole forward to the rim at the supraorbital foramen'), roof),
+        (zone('lat_wall', 'Lateral orbital wall', 3, 0.8, None, 'from the keyhole down the lateral wall, behind the rim'), wall),
+        (zone('to_iof', 'Down to the inferior orbital fissure', 3, 0.8, None, 'the lowest 8 mm of the lateral wall, where its cut meets the fissure'), to_iof),
+        (zone('malar', 'Malar eminence', 3, 0.8, None, 'the upper body of the zygoma, above a cut from the fissure out across the eminence'), malar),
+        (zone('arch', 'Zygomatic arch', 3, 0.8, None, 'the arch back to its root'), arch),
     ]
     for q, m in extra:
         if q['id'] != 'mccarty':
@@ -222,7 +223,7 @@ def orbitozygomatic(H):
         zones.append(q); masks.append(m)
     allowed = H.bone('Frontal bone', 'Right parietal bone', 'Right temporal bone', 'Sphenoid bone', 'Right zygomatic bone')
     near = (outline_distance(H.side['dz'], H.side['dy'])[:, :, None] < 10) | dilate(medial | oz | keyhole | malar | arch, 8)
-    return dict(title='Orbitozygomatic', side='right', flap=dict(points=0, full_cm3=6.0),
+    return dict(title='Orbitozygomatic', side='right', flap=dict(points=0, full_cm3=6.0), whole=dict(points=6, held=0.2),
                 view=dict(az=58, el=10, target=[-30, 0, 35], dist=470),
                 show=['zone:orbit'],   # the small vessels and nerves of the orbit, which start hidden
                 retract=['Sphenoid bone', 'Right zygomatic bone'], zones=zones, masks=masks, allowed=allowed & near & (x < -12), guards=[])
@@ -471,7 +472,7 @@ def main(only=()):
             label[(H.owner == 0) & ~H.c1] = 0
         if id in FRONTOTEMPORAL:
             label[(label == 0) & wide(H)] = WIDE
-        assert sum(op.get(k, {}).get('points', 0) for k in ('flap', 'dura', 'piece')) + sum(q['points'] for q in op['zones']) == 50, 'the progress bar goes to 50'
+        assert sum(op.get(k, {}).get('points', 0) for k in ('flap', 'whole', 'dura', 'piece')) + sum(q['points'] for q in op['zones']) == 50, 'the progress bar goes to 50'
         for q in op['zones'] + op['guards']:
             n = int((label == q['label']).sum())
             q['cells'] = n

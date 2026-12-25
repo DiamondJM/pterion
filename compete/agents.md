@@ -156,7 +156,8 @@ starts at 50 and can only go down. Progress starts at 0 and can reach 50. Every 
 run and its clock go on.
 
 **Progress.** Each part listed below is worth its points in proportion to how
-much of it is open, with full marks at between a half and three quarters of it. The flap is
+much of it is open. In the pterional and the orbitozygomatic full marks come at 80% of it, but for the
+sphenoid ridge and the McCarty keyhole, where they come at 60%; in the far lateral at 60 to 70%. The flap is
 worth its points when one large piece comes out whole; bone ground away or cut into small pieces
 does not count as a flap. In the pterional and the orbitozygomatic, most parts count only bone
 that came away in a piece (see below).
@@ -269,19 +270,22 @@ down instead of lifted earns nothing by itself.
 
 | Part | Points |
 | --- | --- |
-| The five parts of the pterional opening, in the order above | 3, 3, 2, 4, 3 |
+| The five parts of the pterional opening, in the order above | 3, 3, 2, 3, 3 |
 | Sphenoid ridge (drilled is fine) | 3 |
-| Frontal bone forward to the supraorbital foramen, above the rim | 4 |
-| McCarty keyhole (drilled is fine) | 4 |
-| Superior orbital rim, from the frontozygomatic suture to the supraorbital foramen | 4 |
+| Frontal bone forward to the supraorbital foramen, above the rim | 3 |
+| McCarty keyhole (drilled is fine) | 3 |
+| Superior orbital rim, from the frontozygomatic suture to the supraorbital foramen | 3 |
 | Lateral orbital rim: the frontal process of the zygoma | 3 |
 | Orbital roof lateral to a line from the keyhole forward to the rim at the foramen | 3 |
 | Lateral orbital wall, from the keyhole down, behind the rim | 3 |
-| Down to the inferior orbital fissure: the lowest 8 mm of the lateral wall | 4 |
-| Malar eminence: the upper body of the zygoma, above the cut from the fissure | 4 |
+| Down to the inferior orbital fissure: the lowest 8 mm of the lateral wall | 3 |
+| Malar eminence: the upper body of the zygoma, above the cut from the fissure | 3 |
 | Zygomatic arch, back to its root | 3 |
+| En bloc: the flap, the orbital bar and the zygoma in one piece | 6 |
 
-There are no separate points for the flap here: one piece or two both do.
+The parts earn the same in one piece or several. The 6 points for en bloc are all or nothing: a single piece has to
+hold at least a fifth of every part in the table except the keyhole and the ridge. There are no separate points
+for a flap without the rest.
 
 ### `far-lateral`
 

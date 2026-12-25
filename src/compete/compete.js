@@ -8,7 +8,7 @@
 // again (score.js). The score is the two added up. A critical event, such as opening a great artery, ends the run with zero, and so
 // does safety running out.
 
-import { OPERATIONS, RULES, WIDE, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, disaster, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
+import { OPERATIONS, RULES, WHOLE, WIDE, TIME_LIMIT, loadOperation, HEALTH, PROGRESS, HAND_IN, damage, disaster, strayBone, unharmed, healthAt, progressOf, evaluate } from './score.js';
 import { leaderboard, submit, keep, load, shared, unshared } from './store.js';
 import { encode, decode, apply, Recorder } from './film.js';
 import * as player from './watch.js';
@@ -20,7 +20,7 @@ const $ = (s) => document.querySelector(s);
 const atlas = window.atlas;
 const ABOUT = {
   'pterional': 'A right frontotemporal craniotomy: one flap, in front of and below the pterion rather than centred on it, with the sphenoid ridge drilled flat and the orbit left closed.',
-  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and an osteotomy of the orbital bar: a McCarty keyhole, the lateral wall cut down to the inferior orbital fissure, the malar eminence and the arch root cut, and the roof and rim cut to the foramen. The bone has to come away in pieces.',
+  'orbitozygomatic': 'A larger frontotemporal opening, its frontal limb carried down to the rim at the supraorbital foramen, and an osteotomy of the orbital bar: a McCarty keyhole, the lateral wall cut down to the inferior orbital fissure, the malar eminence and the arch root cut, and the roof and rim cut to the foramen. The bone has to come away in pieces, and earns more if it all comes away in one.',
   'far-lateral': 'A right suboccipital opening from the midline to the sigmoid sinus, down through the foramen magnum, with the back third of the condyle drilled and the right half of the C1 arch removed.',
   'temporal-lobectomy': 'A right temporal craniotomy, the dura opened, and the front 4 to 5 cm of the temporal lobe taken out with the hippocampus, the parahippocampal gyrus, the uncus and the lower third of the amygdala. The temporal pole earns more if it comes out in one large piece.',
 };
@@ -222,7 +222,7 @@ async function lobby() {
   try {
     const op = await operation(id);
     if (id !== chosen) return;
-    const goals = [...op.zones.map((z) => [z.title, z.points]), ...(op.flap.points ? [['Bone flap in one piece', op.flap.points]] : []),
+    const goals = [...op.zones.map((z) => [z.title, z.points]), ...(op.flap.points ? [['Bone flap in one piece', op.flap.points]] : []), ...(op.whole ? [[WHOLE, op.whole.points]] : []),
       ...(op.dura ? [['Dura opened', op.dura.points]] : []), ...(op.piece ? [['Temporal pole in one piece', op.piece.points]] : [])];
     $('#op-goals').replaceChildren(...goals.map(([t, p]) => el('li', '', t, el('span', '', `${p} points`))));
   } catch (err) {
