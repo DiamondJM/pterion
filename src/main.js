@@ -855,6 +855,7 @@ function warmSectionShaders() {
   try {
     state.section.on = true;
     applySectionMode();
+    renderHighlightMask(true);
     // A render target would compile different output-color/tone-mapping variants.
     renderer.render(scene, camera);
   } finally {
@@ -4938,11 +4939,11 @@ window.addEventListener('keydown', (e) => {
 const isHighlightBone = (p) => !!p && p.solid && p.mesh.visible;
 const maskHidden = [outline, gizmo, highlight.selected.line, highlight.hovered.line, edgePass];
 
-/** Draw the id mask the outline pass reads (see MASK). Skipped when no bone is highlighted. */
-function renderHighlightMask() {
+/** Draw the id mask; `prepare` also initializes its shaders before the first highlight. */
+function renderHighlightMask(prepare = false) {
   const needed = isHighlightBone(state.selected) || isHighlightBone(state.hovered);
   edgePass.visible = false;
-  if (!needed) return;
+  if (!needed && !prepare) return;
   const was = maskHidden.map((o) => o.visible);
   for (const o of maskHidden) o.visible = false;
   const sNeed = renderer.shadowMap.needsUpdate;
@@ -4957,7 +4958,7 @@ function renderHighlightMask() {
   maskUniforms.uMaskOn.value = 0;
   renderer.shadowMap.needsUpdate = sNeed;
   maskHidden.forEach((o, i) => { o.visible = was[i]; });
-  edgePass.visible = true;
+  edgePass.visible = needed;
 }
 
 // ---------------------------------------------------------------- what a phone need not draw
