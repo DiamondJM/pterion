@@ -205,7 +205,10 @@ let barrierShown = false; // whether any of them is dura or brain
 // ---------------------------------------------------------------- materials
 
 const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
-const NO_CLIP = [];
+// Keep one plane in every toggleable material: Section changes a uniform, not the
+// shader's plane count. The idle plane is placed below all anatomy once it loads.
+const keepAllPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const SECTION_CLIP = [clipPlane], KEEP_ALL_CLIP = [keepAllPlane];
 
 // The black line around a highlighted bone is found in image space. Whenever a bone is
 // hovered or selected the scene is drawn a second time into an off-screen "mask", with every
@@ -320,7 +323,10 @@ duraEdgeMat.onBeforeCompile = (shader) => injectMask(shader, 0);
 // Compose material detail with the anatomical clipping/mask hooks. Cache by shader
 // family, not by structure or selection, so every tissue reuses the same programs.
 for (const [key, set] of [...Object.entries(mats), ['pia', { underside }], ['dura', { duraEdgeMat }]]) {
-  for (const m of Object.values(set)) applyTissue(m, key);
+  for (const m of Object.values(set)) {
+    m.clippingPlanes = KEEP_ALL_CLIP;
+    applyTissue(m, key);
+  }
 }
 // Shadows have to respect removed bone too, or a craniotomy would let no light in. The same for dura.
 const duraDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -472,9 +478,8 @@ const carvePass = {
 };
 carvePass.back.onBeforeCompile = carveShader;
 carvePass.front.onBeforeCompile = carveShader;
-// Not clipped until a cross-section is switched on (see applySectionMode); left clipped, the count
-// would miss every hole on the hidden side of the idle plane and those walls would not be drawn.
-carvePass.back.clippingPlanes = carvePass.front.clippingPlanes = NO_CLIP;
+// Keep all bone until Section is on; the idle cut must not hide craniotomy walls.
+carvePass.back.clippingPlanes = carvePass.front.clippingPlanes = KEEP_ALL_CLIP;
 wallUniforms.uKeyDir.value.copy(keyLight.position).normalize();
 const carveClear = new THREE.Mesh(
   new THREE.PlaneGeometry(2, 2),
@@ -813,6 +818,7 @@ async function load() {
       addPart(m, `${m.id}-L`, m.mirrorName, mpos, midx);
     }
   }
+  keepAllPlane.constant = 1 - modelBox.min.y;
   const skull = new THREE.Box3();
   for (const p of parts) if (p.capKey === 'bone' && p.group !== 'Cervical spine') skull.union(p.mesh.geometry.boundingBox);
   carve = new CarveVolume(skull);
@@ -1693,17 +1699,11 @@ function applySectionMode() {
   for (const [key, set] of Object.entries(mats)) {
     const clipped = s.on && (!(key === 'artery' || key === 'vein' || key === 'sinus') || s.cutVessels);
     for (const m of Object.values(set)) {
-      m.clippingPlanes = clipped ? [clipPlane] : NO_CLIP;
-      m.needsUpdate = true;
+      m.clippingPlanes = clipped ? SECTION_CLIP : KEEP_ALL_CLIP;
     }
   }
-  for (const m of [carvePass.back, carvePass.front]) {
-    m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
-    m.needsUpdate = true;
-  }
-  for (const m of [duraEdgeMat, underside]) { // the cut edge of the dura and the inner side of the pia, which are none of `mats`
-    m.clippingPlanes = s.on ? [clipPlane] : NO_CLIP;
-    m.needsUpdate = true;
+  for (const m of [carvePass.back, carvePass.front, duraEdgeMat, underside]) {
+    m.clippingPlanes = s.on ? SECTION_CLIP : KEEP_ALL_CLIP;
   }
   wallUniforms.uClipOn.value = s.on ? 1 : 0;
   syncClipCulling();

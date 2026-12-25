@@ -508,6 +508,8 @@ rebuild that leaves the bone alone, put them back with `git checkout data/compet
 
 Run `node tools/test-loading.mjs`, `node tools/check-grid.mjs`, `node tools/check-dura.mjs`, and `node tools/check-shaders.mjs` for CPU regression checks. Shader composition checks do not replace browser GPU and visual checks.
 
+Section uses one clipping plane per surface in both modes, keeping the shader programs reusable. With Section off, that plane sits below the entire atlas. For first-use timings, serve the checkout and open `tools/profile-section.html`; it measures toggling, drawing and GPU completion separately. Browser and driver shader caches can persist across reloads.
+
 `python3 tools/build-preview.py --output /tmp/pterion-preview.html` bundles the checkout as a single offline HTML file, with local scores and no accounts or telemetry. Keep this generated preview out of source control.
 
 ## Publishing
