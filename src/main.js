@@ -124,6 +124,7 @@ canvas.addEventListener('webglcontextrestored', () => {
   }
   lighting.rebuildEnvironment();
   fitView();
+  if (loaded) warmSectionShaders();
   invalidateShadows();
   hlDirty = true;
   requestRender();
@@ -841,8 +842,28 @@ async function load() {
   refreshVisibility();
   planeFromSliders();
   syncCarve();
-  $('#loading').remove();
   loaded = true;
+  $('#loading-text').textContent = 'Preparing cross-sections';
+  warmSectionShaders();
+  $('#loading').remove();
+}
+
+/** Prepare the first section while loading, using the actual display shader variants. */
+function warmSectionShaders() {
+  const on = state.section.on, visibility = canvas.style.visibility;
+  canvas.style.visibility = 'hidden';
+  try {
+    state.section.on = true;
+    applySectionMode();
+    // A render target would compile different output-color/tone-mapping variants.
+    renderer.render(scene, camera);
+  } finally {
+    state.section.on = on;
+    canvas.style.visibility = visibility;
+    applySectionMode();
+    // Restore the requested view before yielding, even if C was pressed during load.
+    renderer.render(scene, camera);
+  }
 }
 
 // ---------------------------------------------------------------- visibility, selection
