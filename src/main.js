@@ -175,9 +175,9 @@ const state = {
   burrRadius: 3,
   cusaRadius: 1.5, // the aspirator's tip, mm
   soft: false,     // and it is one on the brain (see bony)
-  compete: false,  // a scored run is on: no undo of bone, no cross-section, every bone on show, cuts not saved
+  compete: false,  // a scored run is on: no undo of bone, no cross-section, nothing can be hidden (see allShown), cuts not saved
   locked: false,   // the bone tools are switched off (a run has ended)
-  review: false,   // a finished run is being looked at or played back: the cross-section is there again
+  review: false,   // a finished run is being looked at or played back: the cross-section and the layers are there again
   advanced: false, // craniotome starts at a hole, a cut or a bone edge and cuts a line; the flap lifts out once cut free
   section: {
     on: false, preset: 'axial', flip: -1, t: 0, a: 0, b: 0,
@@ -1017,6 +1017,9 @@ function syncInfoCard() {
   $('#info').hidden = $('#info-body').hidden;
 }
 
+/** During a run nothing can be hidden, or shown beyond what it began with. In a replay, and on the head after a run, it can. */
+const allShown = () => state.compete && !state.review;
+
 function syncIsolateUI() {
   const btn = $('#btn-isolate');
   if (!btn) return;
@@ -1067,7 +1070,8 @@ function setSelected(p, { reveal = false } = {}) {
 }
 
 function removeParts(list) {
-  const changed = list.filter((p) => p.on && !(state.compete && p.kind === 'bone')); // in a run, bone goes only by the tools
+  if (allShown()) return;
+  const changed = list.filter((p) => p.on && !(state.compete && p.kind === 'bone')); // a run's bone went by the tools, and that is what is looked at
   if (!changed.length) return;
   if (state.isolated && changed.includes(state.isolated.part)) state.isolated = null;
   for (const p of changed) p.on = false;
@@ -1518,6 +1522,7 @@ function buildTree() {
     if (head && e.target.tagName !== 'INPUT') head.parentElement.classList.toggle('open');
   });
   tree.addEventListener('change', (e) => {
+    if (allShown()) { syncTree(); return; }
     const row = e.target.closest('.part');
     if (row) {
       row._part.on = e.target.checked;
@@ -1601,6 +1606,7 @@ function syncLayerUI() {
 }
 /** Tick the default set of the given size classes, or untick all of them. */
 function setSizes(keys, on) {
+  if (allShown()) return;
   if (on) {
     for (const p of ofSize(...keys)) if (isDefaultOn(p)) p.on = true;
     refreshVisibility();
@@ -1617,6 +1623,7 @@ function syncBoneShadows() {
 }
 
 function setLayers(patch) {
+  if (allShown()) { syncLayerUI(); return; }
   if (state.compete) patch.bone = true;
   Object.assign(state.layers, patch);
   syncLayerUI();
@@ -1624,6 +1631,7 @@ function setLayers(patch) {
   refreshVisibility();
 }
 function toggleMajorOnly() {
+  if (allShown()) return;
   state.layers.vessels = state.layers.nerves = true;
   if (majorOnly()) {
     setSizes(SMALL, true); // those outside the skull are left for their own button
@@ -1638,6 +1646,7 @@ for (const k of Object.keys(state.layers)) {
 }
 for (const k of SIZES) {
   $(`#layer-${k}`).addEventListener('click', () => {
+    if (allShown()) return;
     state.layers[k.startsWith('nerve') ? 'nerves' : 'vessels'] = true;
     setSizes([k], !ofSize(k).some((p) => p.on));
     refreshVisibility();
@@ -3473,7 +3482,7 @@ function entryNear(clientX, clientY) {
 const vRoomA = new THREE.Vector3(), vRoomB = new THREE.Vector3(), vRoomAxis = new THREE.Vector3();
 /**
  * Whether the opening found by entryNear will take the craniotome's footplate: a burr hole has
- * to be ENTRY_WIDE across and ENTRY_LONG long. A cut that runs from such a hole will do, and so will a bone flap's
+ * to be ENTRY_WIDE across and ENTRY_LONG long all the way through the bone, not only at its surface. A cut that runs from such a hole will do, and so will a bone flap's
  * bed or the open side of a natural edge; a hole or a groove made with a small burr will not.
  * It is measured in the bone itself (BoneGrid.room), so it does not change with the view.
  */
@@ -4191,7 +4200,6 @@ function vesselAt(clientX, clientY, hit = {}) {
   if (!part || !part.vessel) return null;
   if (!softParts) softParts = parts.filter(isSoft);
   if (!unshielded(part) && crosses(duraHere(), hit.t - 0.2)) return null;
-  if (state.compete && !state.layers.brain && crosses(brainGrid.parts, hit.t - 1)) return null;
   const point = new THREE.Vector3().copy(raycaster.ray.direction).multiplyScalar(hit.t).add(raycaster.ray.origin);
   // Seen through the dura, the triangle under the cursor is not the vessel's own.
   return { part, t: hit.t, point, get tri() { bvhOf(part).nearest(point.x, point.y, point.z, BAND_REACH); return part.bvh.hit; } };

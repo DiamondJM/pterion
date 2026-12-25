@@ -111,7 +111,7 @@ Both bone tools work on bone you can see. Dura and brain that are displayed and 
 you and a piece of bone stop the tool, so a burr that has gone through the skull meets dura
 rather than the far side of the head, and deep bone (the anterior clinoid from a pterional
 opening, say) can be drilled at any depth once nothing covers it: hide or remove the dura or
-gyri in the way, as you would retract them. Only when no dura or brain is displayed at all is
+gyri in the way, as you would retract them (in training: nothing can be hidden during a Compete run). Only when no dura or brain is displayed at all is
 there nothing to stop a tool; it is then kept within 70 mm of the first bone surface, more when
 zoomed in or with a small burr (`reachable` in `src/main.js`).
 
@@ -263,8 +263,10 @@ Tick Advanced craniotome and the craniotome works as it does in theatre. It is o
 - A stroke can also start anywhere on displayed dura or brain. Nothing happens until it is
   dragged to an edge the footplate can go under, and from there it cuts.
 - The footplate has to fit: a burr hole takes the craniotome only if it is at least 6 mm wide
-  and 8 mm long (and through, or about as deep as half its width). An 8 mm burr does it in one
-  press; a 6 mm burr has to be moved 2 mm to make a slot. A cut that runs from such a hole can be picked up anywhere
+  and 8 mm long all the way through the bone, where it comes out inside as well as at the surface
+  (`room` in `src/bonegrid.js`, with 0.3 mm of grace). The burr is a ball, so a hole it has only just come through is
+  narrow inside: an 8 mm burr has to go about 2 mm past the inner surface, or be moved a little
+  there, and a 6 mm burr has to be moved a little over 2 mm to make a slot. A cut that runs from such a hole can be picked up anywhere
   along its length; a hole or a groove made with a small burr cannot, and a label says so.
 - A stroke cuts a line 2.4 mm wide along the path you drag, not a loop, and always right
   through the bone.
@@ -376,7 +378,7 @@ lateral and temporal lobectomy. Each has its own leaderboard, for humans, agents
   of the frontal lobe and for the insula 8 a cm³ past the first 0.1, at most 15 each (`CORTEX` in `src/compete/score.js`). The deep nuclei cost a good deal, and
   the putamen, globus pallidus and optic tract are critical. Opening the dura costs nothing, and time takes 1 a minute.
   The uncus is no part of the atlas: it is the medial side of the parahippocampal gyrus in front (`temporal_lobectomy` in `tools/build_compete.py`).
-- In a run the craniotome is always the advanced one, bone cannot be put back or hidden, and
+- In a run the craniotome is always the advanced one, bone cannot be put back, nothing can be hidden (Inspect still names what you point at or click), and
   there is no cross-section until the run is over. Cuts made in training are kept apart and are still there afterwards.
 
 Every run is recorded and can be watched from the leaderboard on the head itself, at the speed it
@@ -388,7 +390,7 @@ decides in which order the bone goes (`src/compete/wear.js`): every stroke ends 
 that was scored. A replay also works
 the score out again, and says so if it is not the one that was handed in.
 
-The cross-section can be used in a replay, and on the head after a run (`state.review` in `src/main.js`). Switching it on stops the
+The cross-section and the layers can be used in a replay, and on the head after a run (`state.review` in `src/main.js`). Switching it on stops the
 replay at that moment and leaves the camera to the viewer. The time can still be moved with the section on; Play switches it off and
 goes on, from the surgeon's view if it was that before.
 

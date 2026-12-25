@@ -285,6 +285,7 @@ body.competing:not(.reviewing) #section, body.competing:not(.reviewing) #sec-tog
 body.competing #sidebar-toggle,
 body:not(.reviewing) #hud-scoring, body.reviewing #hud-finish,
 body.competing #update-note, body.competing #info-empty, body.competing #btn-isolate,
+body.competing:not(.reviewing) #btn-remove, body.competing:not(.reviewing) .hud-layers > :not(#hud-note),
 body.competing #click-removes-wrap, body.competing #carve-reset, body.competing #log-toggle,
 body.competing #log-popover, body.competing #tool-advanced-row, body.competing #tool-help,
 body.competing #btn-undo:disabled, body.competing #btn-arrow, body.competing #btn-arrows-clear,
@@ -325,7 +326,7 @@ body.watching .hud-actions, body.watching #info, body.watching #tool { display: 
 #hud-health.hit { animation: hit .35s; }
 @keyframes hit { 30% { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent); } }
 
-.hud-layers { display: flex; align-items: center; gap: 5px; }
+.hud-layers { display: flex; align-items: center; gap: 5px; min-height: 15px; } /* a line for the note, so that the head does not change size when there is one */
 .hud-layers .eyebrow, .hud-layers .pill { flex: none; }
 .hud-layers .eyebrow { margin-right: 2px; }
 #hud-note {

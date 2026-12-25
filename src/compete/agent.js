@@ -190,7 +190,6 @@ async function press(el, did) {
 const choose = (v, all, what) => { if (!all.includes(v)) throw new Error(`${what}: one of ${all.join(', ')}.`); return v; };
 
 const VIEWS = ['anterior', 'posterior', 'left', 'right', 'superior', 'inferior', 'home'];
-const LAYERS = ['dura', 'brain', 'ventricles', 'nerves', 'vessels'];
 
 const HELP = `pterion: operate on the head. Points are pixels of the screenshot you are looking at; shot is that screenshot's [width, height].
   await pterion.start({surgery, model, key}) surgery: ${OPERATIONS.join(', ')}. The clock starts
@@ -206,7 +205,6 @@ const HELP = `pterion: operate on the head. Points are pixels of the screenshot 
   await pterion.tool('burr')                 off, craniotome, burr, bipolar; in temporal-lobectomy also knife, aspirator
   await pterion.burrSize(6)                  2 to 16 mm
   await pterion.aspiratorSize(3)             ${CUSA_MM.join(', ')} mm
-  await pterion.layer('dura', false)         ${LAYERS.join(' ')}
   await pterion.finish()                     hand in, from 25 progress; the score is safety + progress`;
 
 export function install(api) {
@@ -233,7 +231,7 @@ export function install(api) {
       draw(true);
       return report({ did: 'started', as: dryRun ? 'dry run' : `${entry.nickname ? `${entry.nickname}, ` : ''}agent of ${entry.username}` });
     },
-    async state() { return report({ layers: { ...atlas.state.layers } }); },
+    async state() { return report(); },
     stroke, hover, zoom,
     view: (v) => press($(`#views button[data-view="${choose(v, VIEWS, 'view')}"]`), `view ${v}`),
     tool: (v) => press($(`#tool button[data-v="${choose(v, ['off', 'craniotome', 'burr', 'bipolar', ...(atlas.state.soft ? ['knife', 'aspirator'] : [])], 'tool') === 'off' ? 'pointer' : v}"]`), `tool ${v}`),
@@ -253,10 +251,7 @@ export function install(api) {
       box.dispatchEvent(new Event('input', { bubbles: true }));
       return report({ did: `aspirator ${mm} mm` });
     },
-    async layer(name, on) {
-      choose(name, LAYERS, 'layer');
-      return atlas.state.layers[name] === !!on ? report({ did: 'nothing: it is already so' }) : press($(`#layer-${name}`), `${name} ${on ? 'on' : 'off'}`);
-    },
+    async layer() { throw new Error('Nothing can be hidden during a run.'); }, // it could be until 2026-12-24
     async finish() {
       const { health, ...result } = await api.handIn();
       return { safety: health, ...result };

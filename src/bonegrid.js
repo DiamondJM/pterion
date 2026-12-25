@@ -28,6 +28,39 @@ const SCRAP_LIMIT = 4000;
 const SUTURE_HOLD = 0.5;
 /** The most removed cells followed from a cut looking for a hole wide enough (see room). */
 const ROOM_LIMIT = 200000;
+/** Shafts (see room): cells out of bone that end one, the most cells it goes either way, and the most places one is looked for. */
+const SHAFT_GAP = 3, SHAFT_MOST = 56, SHAFT_TRIES = 1500;
+/** Their directions: degrees from square to the bone, degrees between two, cells of bone that say what is square, cells that this holds for, and how many that served are kept. */
+const SHAFT_LEAN = 42, SHAFT_STEP = 7, SHAFT_FEEL = 9, SHAFT_NEAR = 10, SHAFTS_KEPT = 12;
+/** A direction a shaft may run in. Its cells are worked out a slice at a time, when they are first needed. */
+class Way {
+  constructor(x, y, z) {
+    const n = Math.hypot(x, y, z);
+    this.a = [x / n, y / n, z / n];
+    this.R = 0;
+    this.slices = new Map();
+  }
+
+  /** The cells k steps along it and within R of it, as offsets. A slice is one cell thick, so every cell is in one. */
+  slice(k, R) {
+    if (this.R !== R) { this.R = R; this.slices.clear(); }
+    let out = this.slices.get(k);
+    if (out) return out;
+    const [a, b, c] = this.a, x0 = Math.round(a * k), y0 = Math.round(b * k), z0 = Math.round(c * k), m = Math.ceil(R) + 1, at = [];
+    for (let z = z0 - m; z <= z0 + m; z++) for (let y = y0 - m; y <= y0 + m; y++) for (let x = x0 - m; x <= x0 + m; x++) {
+      const along = a * x + b * y + c * z;
+      if (Math.round(along) === k && x * x + y * y + z * z - along * along <= R * R) at.push(x, y, z);
+    }
+    this.slices.set(k, out = Int8Array.from(at));
+    return out;
+  }
+}
+/** Directions SHAFT_STEP apart, all round: one of each pair of opposite ones. */
+const WAYS = [];
+for (let lean = 0; lean <= 90; lean += SHAFT_STEP) {
+  const s = Math.sin(lean * Math.PI / 180), n = Math.max(1, Math.round(360 * s / SHAFT_STEP));
+  for (let k = 0; k < n; k++) WAYS.push(new Way(s * Math.cos(2 * Math.PI * k / n), s * Math.sin(2 * Math.PI * k / n), Math.cos(lean * Math.PI / 180)));
+}
 /** Where in a cell, across y and z, the lines go that measure how much of it is bone (see showSolid). */
 const SUB = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
 /** Edge length (in voxels) of each lazy tile for carve.solid (8 voxels = 6.4 mm). */
@@ -53,6 +86,7 @@ export class BoneGrid {
     this.solidRow = new Float32Array(carve.nx);
     this.mark = new Uint8Array(n);                      // scratch for freePieces
     this.queue = new Int32Array(LIMIT + 8);
+    this.shafts = [];                                   // directions of openings that took the craniotome, latest first
   }
 
   /** @param parts the bone parts the tools can work on (each with name, mesh and a lazily built bvh) */
@@ -413,15 +447,18 @@ export class BoneGrid {
    * opening (1 mm long).
    *
    * In a hole or a cut, the removed cells are followed from p (along a cut back to its burr
-   * hole, say) until one is found that was bone and has no bone left standing within wide / 2
-   * of it. That takes a hole wide enough across and about as deep as half its width, or
-   * through; a narrow hole, a narrow groove, or a shallow dish with a pinhole in it has no such
-   * cell. In space that never held bone (off an edge the skull has of its own) the room is
-   * looked for straight out from the edge.
+   * hole, say) until a passage is found: a straight shaft `wide` across that was bone and has none
+   * left standing in it, from the outer surface to the inner. So the hole has to be that wide at
+   * every depth, and one that is wide outside and narrow within, as a ball leaves it when it has
+   * only just come through, is not. In space that never held bone (off an edge the skull has of
+   * its own) the room is looked for straight out from the edge.
    *
-   * With `long` more than `wide` the opening also has to be that long: two such cells are needed,
-   * long - wide apart across `axis` (the line the hole was drilled along, as near as it is known),
-   * so that a slot or a larger round hole will do and a round hole only `wide` across will not.
+   * With `long` more than `wide` the opening also has to be that long: two such shafts are needed,
+   * side by side with their middles long - wide apart, so that a slot or a larger round hole will
+   * do and a round hole only `wide` across will not.
+   *
+   * A shaft may run along `axis` (the line of sight), along one that has served before, or up to
+   * SHAFT_LEAN from square to the bone, so that turning the head does not change the answer.
    */
   room(p, away, wide, long = wide, axis = null) {
     const c = this.carve, d = c.data, own = this.owner, mark = this.mark, queue = this.queue;
@@ -463,16 +500,28 @@ export class BoneGrid {
       for (let k = 3; k <= 8; k++) if (out(k) && (span <= 0 || out(k + Math.ceil(span)))) return true;
       return false;
     }
-    // Cells clear all round, kept to see whether two of them are far enough apart.
-    const roomy = [];
-    const apart = (x, y, z) => {
-      if (span <= 0) return true;
-      for (let k = 0; k < roomy.length; k += 3) {
-        let dx = (x - roomy[k]) * VOXEL, dy = (y - roomy[k + 1]) * VOXEL, dz = (z - roomy[k + 2]) * VOXEL;
-        if (axis) { const a = dx * axis.x + dy * axis.y + dz * axis.z; dx -= a * axis.x; dy -= a * axis.y; dz -= a * axis.z; }
-        if (dx * dx + dy * dy + dz * dz >= span * span - 1e-6) return true;
+    // Middles of the shafts found so far along each axis, to see whether two are far enough apart.
+    let ways = null, from = null, tries = 0;
+    const seen = axis && axis.lengthSq() > 0 ? [new Way(axis.x, axis.y, axis.z)] : [];
+    const passage = (x, y, z) => {
+      if (tries++ > SHAFT_TRIES) return false;
+      if (!ways || (x - from[0]) ** 2 + (y - from[1]) ** 2 + (z - from[2]) ** 2 > SHAFT_NEAR ** 2) {
+        from = [x, y, z];
+        ways = [...seen, ...this.shafts, ...this.fan(x, y, z)].map((way) => ({ way, at: [] }));
       }
-      if (roomy.length < 600) roomy.push(x, y, z);
+      for (const { way, at } of ways) {
+        if (!this.shaft(x, y, z, way, R)) continue;
+        const a = way.a;
+        let fits = span <= 0;
+        for (let k = 0; k < at.length && !fits; k += 3) {
+          const dx = (x - at[k]) * VOXEL, dy = (y - at[k + 1]) * VOXEL, dz = (z - at[k + 2]) * VOXEL;
+          const along = dx * a[0] + dy * a[1] + dz * a[2];
+          fits = dx * dx + dy * dy + dz * dz - along * along >= span * span - 1e-6;
+        }
+        if (!fits) { at.push(x, y, z); continue; }
+        if (!this.shafts.includes(way)) this.shafts = [way, ...this.shafts].slice(0, SHAFTS_KEPT);
+        return true;
+      }
       return false;
     };
 
@@ -484,7 +533,7 @@ export class BoneGrid {
       const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / sl) | 0;
       if (x < 1 || y < 1 || z < 1 || x > nx - 2 || y > ny - 2 || z > nz - 2) continue;
       if (!this.filled[y + z * ny]) this.column(y, z);
-      if (own[i] !== 0 && clear(x, y, z) && apart(x, y, z)) { found = true; break; }
+      if (own[i] !== 0 && clear(x, y, z) && passage(x, y, z)) { found = true; break; }
       if (tail > ROOM_LIMIT) continue;
       for (let s = 0; s < 6; s++) {
         const j = i + STEP[s];
@@ -493,6 +542,76 @@ export class BoneGrid {
     }
     for (let k = 0; k < tail; k++) mark[queue[k]] = 0;
     return found;
+  }
+
+  /**
+   * Whether a shaft through cell x, y, z, of radius R (in cells), is free of standing bone. It
+   * reaches as far as the bone there did before any cutting: to where the line through its middle
+   * has been out of bone for SHAFT_GAP cells, either way.
+   */
+  shaft(x, y, z, way, R) {
+    const c = this.carve, d = c.data, own = this.owner, { nx, ny, nz } = c, sl = nx * ny, a = way.a;
+    // A cell: 0 none or never bone, 1 cut away, 2 standing.
+    const at = (xx, yy, zz) => {
+      if (xx < 1 || yy < 1 || zz < 1 || xx > nx - 2 || yy > ny - 2 || zz > nz - 2) return 0;
+      if (!this.filled[yy + zz * ny]) this.column(yy, zz);
+      const j = xx + yy * nx + zz * sl;
+      return own[j] === 0 ? 0 : d[j] > 127 ? 1 : 2;
+    };
+    const ends = [0, 0];
+    for (let s = 0; s < 2; s++) {
+      for (let k = 1, out = 0; out < SHAFT_GAP && k < SHAFT_MOST; k++) {
+        const t = s ? k : -k, is = at(x + Math.round(a[0] * t), y + Math.round(a[1] * t), z + Math.round(a[2] * t));
+        if (is === 2) return false;
+        if (is === 1) { ends[s] = k; out = 0; } else out++;
+      }
+    }
+    // A cell is bone by its middle, so the last of them stops short of the surface by up to a cell. The hole
+    // has to be as wide where it comes out: under each bit of bone taken there, the cut goes on for a cell more.
+    const [ax, ay, az] = a.map(Math.round);
+    for (const s of [-1, 1]) {
+      const cells = way.slice(s < 0 ? -ends[0] - 1 : ends[1] + 1, R);
+      for (let q = 0; q < cells.length; q += 3) {
+        const xx = x + cells[q], yy = y + cells[q + 1], zz = z + cells[q + 2];
+        if (at(xx - s * ax, yy - s * ay, zz - s * az) === 1 && d[xx + yy * nx + zz * sl] <= 127) return false;
+      }
+    }
+    // The rest from the ends inward, since it is at an end that a hole is narrow.
+    for (let lo = -ends[0], hi = ends[1], k = lo; lo <= hi; k = k === lo ? (lo++, hi) : (hi--, lo)) {
+      const cells = way.slice(k, R);
+      for (let q = 0; q < cells.length; q += 3) if (at(x + cells[q], y + cells[q + 1], z + cells[q + 2]) === 2) return false;
+    }
+    return true;
+  }
+
+  /** The ways a hole at cell x, y, z may have been drilled: square to the bone as it was there, or leaning from that. */
+  fan(x, y, z) {
+    const { nx, ny, nz } = this.carve, m = SHAFT_FEEL, sum = [0, 0, 0], sq = [0, 0, 0, 0, 0, 0];
+    let n = 0;
+    for (let dz = -m; dz <= m; dz++) for (let dy = -m; dy <= m; dy++) {
+      const yy = y + dy, zz = z + dz;
+      if (yy < 1 || zz < 1 || yy > ny - 2 || zz > nz - 2) continue;
+      if (!this.filled[yy + zz * ny]) this.column(yy, zz);
+      for (let dx = -m; dx <= m; dx++) {
+        const xx = x + dx;
+        if (xx < 1 || xx > nx - 2 || dx * dx + dy * dy + dz * dz > m * m || this.owner[xx + yy * nx + zz * nx * ny] === 0) continue;
+        n++;
+        sum[0] += dx; sum[1] += dy; sum[2] += dz;
+        sq[0] += dx * dx; sq[1] += dy * dy; sq[2] += dz * dz; sq[3] += dx * dy; sq[4] += dx * dz; sq[5] += dy * dz;
+      }
+    }
+    // The bone is a plate, and square to it is the way it extends least: the least axis of its cells' spread.
+    const [mx, my, mz] = sum.map((v) => v / n);
+    const xx = sq[0] / n - mx * mx, yy = sq[1] / n - my * my, zz = sq[2] / n - mz * mz, xy = sq[3] / n - mx * my, xz = sq[4] / n - mx * mz, yz = sq[5] / n - my * mz;
+    const t = xx + yy + zz;
+    let v = [0.48, 0.6, 0.64];
+    for (let k = 0; k < 40; k++) {
+      const w = [(t - xx) * v[0] - xy * v[1] - xz * v[2], (t - yy) * v[1] - xy * v[0] - yz * v[2], (t - zz) * v[2] - xz * v[0] - yz * v[1]];
+      const len = Math.hypot(...w) || 1;
+      v = w.map((q) => q / len);
+    }
+    const least = Math.cos(SHAFT_LEAN * Math.PI / 180), square = ({ a }) => Math.abs(a[0] * v[0] + a[1] * v[1] + a[2] * v[2]);
+    return WAYS.filter((w) => square(w) >= least).sort((p, q) => square(q) - square(p));
   }
 
   /** A loose piece's cells plus the empty or already cut cells within two of them. */

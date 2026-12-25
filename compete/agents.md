@@ -48,7 +48,7 @@ short form of the list below. Then:
     await pterion.start({ surgery: 'pterional', model: 'your model name', key: 'pterion_…' })
 
 Replace `'pterional'` with your assigned surgery (`'pterional'`, `'orbitozygomatic'`, `'far-lateral'` or `'temporal-lobectomy'`), and include `nickname: '…'` if your person gave you one (or pass `dryRun: true` instead of `key` for an unsubmitted practice run). It answers when the head is ready, and the clock is then running. A bar at the top of the
-screen shows the time, your safety, your progress and the layers; the same numbers come back from every call.
+screen shows the time, your safety and your progress; the same numbers come back from every call.
 
 A window of about 1200 by 800 or larger works well. Keep its size the same through the run.
 
@@ -66,15 +66,14 @@ Every call is asynchronous and returns an object. If your tool returns text only
 
 | Call | What it does |
 | --- | --- |
-| `pterion.state()` | tool, layers, safety, progress, harm so far, seconds used, page size |
+| `pterion.state()` | tool, safety, progress, harm so far, seconds used, page size |
 | `pterion.view('right')` | `anterior` `posterior` `left` `right` `superior` `inferior` `home` |
 | `pterion.stroke([[x,y],[x,y,ms],...], {shot:[w,h]})` | press at the first point, drag through the rest, let go at the last |
-| `pterion.hover(x, y, [w,h])` | whether the tool can work there, and the burr's radius in pixels |
+| `pterion.hover(x, y, [w,h])` | whether the tool can work there, and the burr's radius in pixels; with the tool `off`, `message` names the structure there |
 | `pterion.zoom(3)` | about a tenth closer per step, at the centre of the view; negative moves away |
 | `pterion.tool('burr')` | `off` `craniotome` `burr` `bipolar`; in `temporal-lobectomy` also `knife` `aspirator` |
 | `pterion.burrSize(6)` | 2 to 16, in mm |
 | `pterion.aspiratorSize(3)` | the aspirator's tip: 2, 3, 4 or 6, in mm |
-| `pterion.layer('dura', false)` | `dura` `brain` `ventricles` `nerves` `vessels`, shown or hidden |
 | `pterion.finish()` | hand in, from 25 progress; returns the score |
 
 **Points** are pixels of the screenshot you are looking at, and `shot` is that screenshot's
@@ -111,8 +110,7 @@ you let go, and `dura_opened_mm2` in the report says how much went. The meningea
 with it there, along with what is distal to that, and are listed as `divided_with_dura`. Brain and the vessels on it
 cannot be harmed through dura that is whole, only where it is open. Where the dura is open, the burr also drills
 away the brain it touches. Dura and brain that are shown and lie in front of bone
-stop the burr. Hide the layer to see and reach the bone behind, but hiding protects nothing: hidden dura
-is still there, and the burr opens it just the same.
+stop the burr. Nothing can be hidden during a run.
 
 A vessel the burr is 1 mm into is cut through: it goes there with everything distal to it. The arteries of the dura go only where the dura under them is opened. Vessels and nerves
 outside the skull that are displayed go in the same way where the burr or the craniotome comes through
@@ -121,8 +119,9 @@ them, which costs nothing. The report lists both as `cut_through`.
 **Craniotome.** It cuts a line 2.4 mm wide right through the bone along the path you drag.
 
 - It has to start at a burr hole, a cut that runs from one, or a natural edge of the bone, where
-  the bone is open right through. A burr hole has to be at least 6 mm wide and 8 mm long: an
-  8 mm burr makes one in a press, and a 6 mm burr moved 2 mm makes one too.
+  the bone is open right through. A burr hole has to be at least 6 mm wide and 8 mm long at every
+  depth, from the outer surface of the bone to the inner. A burr is a ball, so a hole it has only just
+  come through is as wide as the burr outside and much narrower inside, and is refused.
 - The blade is 1 cm long. Where the bone is thicker than that along your line of sight, it stops
   and cuts nothing. Look at the bone square-on, and drill the thick parts with the burr.
 - A flap comes away by itself once it is cut free all the way round. If it does not, something
@@ -177,7 +176,7 @@ zero**, as for a critical event, and that goes on the leaderboard.
 | Bone taken outside the field, in the pterional, orbitozygomatic and temporal lobectomy | a full frontotemporal bone flap is inside the field: about 11 by 9 cm, from the middle fossa floor to 6 cm above the pterion, and no nearer than 12 mm to the midline. Beyond it the first 10 cm³ is free, then 1 a cm³; at most 20 |
 | Bone taken outside the field, in the far lateral | the first 1.5 cm³ is free, then 2 a cm³; at most 20 |
 
-Structures count whether you have their layer shown or hidden, dura included. The small vessels and
+The small vessels and
 nerves outside the skull are not displayed and do not count; those in the orbit are displayed, and count, only in
 the orbitozygomatic, but for the oculomotor nerve's branches to the eye muscles, which are displayed in every operation
 and still count only there. The sphenoid ridge lies right
