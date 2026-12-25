@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // Patient-space directions are shared by the reflection panels and their direct lights.
-const KEY = [-260, 430, 360], RIM = [320, 140, -380], FILL = [220, 100, 520];
+const KEY = [-260, 430, 360], RIM = [320, 140, -380], FILL = [220, -240, 420];
 
 /** A compact radiance environment: linear HDR values, no images or baked highlights. */
 export class LightingEnvironment extends THREE.Scene {
@@ -43,7 +43,7 @@ export function createLighting(renderer, scene, lowPower) {
   key.shadow.normalBias = 0.3;
   const rim = new THREE.DirectionalLight(0xd9e4ff, 0.45);
   rim.position.fromArray(RIM);
-  const fill = new THREE.DirectionalLight(0xffffff, 0.38);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.55);
   fill.position.fromArray(FILL);
   scene.add(key, rim, fill);
 
@@ -64,7 +64,7 @@ export function createLighting(renderer, scene, lowPower) {
   return {
     key, rebuildEnvironment,
     // A section removes occluders and exposes the underside; keep it legible.
-    setSection(on) { fill.intensity = on ? 1.2 : 0.38; },
+    setSection(on) { fill.intensity = on ? 1.2 : 0.55; },
     dispose() {
       if (scene.environment === target?.texture) scene.environment = null;
       target?.dispose();

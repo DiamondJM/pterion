@@ -1556,7 +1556,7 @@ function setSizes(keys, on) {
 }
 // Bone stops casting shadows when it is see-through (no solid shadow on the vessels inside)
 // and when a cut is open (no hard shadow edge across the exposed interior). The front fill
-// comes up with the cut so the inside of the skull stays readable from any side.
+// comes up with the cut to help illuminate the exposed interior.
 function syncBoneShadows() {
   const cast = state.boneOpacity >= 1 && !state.section.on;
   for (const p of parts) if (p.kind === 'bone') p.mesh.castShadow = cast;
