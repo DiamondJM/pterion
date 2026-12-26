@@ -388,7 +388,7 @@ function cutApproach(carve, renderer, op) {
     apply(atlas.torn, renderer, [was.dura]);
     apply(atlas.resect, renderer, [was.brain]);
     apply(atlas.pial, renderer, [was.pia]);
-    atlas.coag.apply(was.closed);
+    atlas.coag.apply(was.closed, { remember: true });
     return;
   }
   const cached = cutCache.get(op.id);

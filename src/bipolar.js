@@ -283,11 +283,23 @@ export class Coagulation {
     this.marks = [];
     const gone = [];
     this.tree.gone.forEach((v, id) => { if (v) gone.push(id); });
-    this.reopen([], gone);
+    this.tree.restore(gone);
+    this.trim(gone, true);
   }
-  /** Make marks again, in order. Those that mean nothing here are passed over. */
-  apply(marks) {
+  /**
+   * Make marks again, in order. Those that mean nothing here are passed over.
+   * `remember` is for immutable preview mark arrays; only a whole tree can reuse their result.
+   */
+  apply(marks, { remember = false } = {}) {
     if (!Array.isArray(marks)) return;
+    const cache = remember && !this.active ? (this.previews ||= new WeakMap()) : null;
+    const cached = cache?.get(marks);
+    if (cached) {
+      this.marks = cached.marks.slice();
+      for (const id of cached.ids) this.tree.gone[id] = 1;
+      if (cached.ids.length) this.trim(cached.ids);
+      return;
+    }
     const byId = new Map(this.parts.map((p) => [p.id, p])), changed = [];
     for (const m of marks.slice(0, 4000)) {
       if (!Array.isArray(m) || !byId.has(m[0]) || !Number.isInteger(m[1])) continue;
@@ -304,6 +316,7 @@ export class Coagulation {
       }
     }
     if (changed.length) this.trim(changed);
+    if (cache) cache.set(marks, { marks: this.marks.slice(), ids: changed });
   }
   /** Take the one slice at a mark that foldWith made, and add it to `ids`. The meshes are left to the caller (trim). */
   fold(part, mark, ids) {
@@ -317,22 +330,23 @@ export class Coagulation {
   }
 
   /** Bring the meshes of the vessels these slices belong to in line with what is gone. Returns their parts. */
-  trim(ids) {
+  trim(ids, restoreWhole = false) {
     const { tree } = this, ks = [...new Set(ids.map((id) => tree.nodes[id].vessel))];
-    for (const k of ks) this.redraw(k);
+    for (const k of ks) this.redraw(k, restoreWhole);
     if (this.changed) this.changed();
     return ks.map((k) => this.parts[k]);
   }
 
-  redraw(k) {
+  redraw(k, restoreWhole = false) {
     const { tree } = this, part = this.parts[k], whole = this.whole[k], g = part.mesh.geometry;
     const idx = whole.index.array, at = tree.vessels[k].at, gone = (v) => tree.gone[tree.node[at[v]]];
     const kept = [];
-    for (let t = 0; t < idx.length; t += 3) if (!gone(idx[t]) && !gone(idx[t + 1]) && !gone(idx[t + 2])) kept.push(idx[t], idx[t + 1], idx[t + 2]);
+    // clear() has restored every slice: the original attributes are already the exact result.
+    if (!restoreWhole) for (let t = 0; t < idx.length; t += 3) if (!gone(idx[t]) && !gone(idx[t + 1]) && !gone(idx[t + 2])) kept.push(idx[t], idx[t + 1], idx[t + 2]);
     g.dispose();
     part.bvh = null;
-    part.gone = !kept.length;
-    if (kept.length === idx.length) {
+    part.gone = !(restoreWhole ? idx.length : kept.length);
+    if (restoreWhole || kept.length === idx.length) {
       g.setAttribute('position', whole.position);
       g.setAttribute('normal', whole.normal);
       g.setIndex(whole.index);
