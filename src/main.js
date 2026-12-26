@@ -2905,6 +2905,8 @@ function openPreview(first, w, h) {
   coag.clear();
   function setScene({ show: s = [], hide: hd = [], without = [], soft = false, cut: fn }) {
     if (closed) return;
+    // Restore vessels before visibility reads the previous scene's `gone` flags.
+    coag.clear();
     state.soft = soft;
     for (const k of Object.keys(state.layers)) state.layers[k] = !hd.includes(k);
     for (const p of parts) {
@@ -2913,7 +2915,6 @@ function openPreview(first, w, h) {
       p.mesh.visible = p.shown;
     }
     for (const v of [carve, torn, resect, pial]) v.clear(renderer);
-    coag.clear();
     if (fn) fn(carve);
     syncCarve();
     if (!sized) {
@@ -5419,7 +5420,9 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (anim) stepAnim(now); else controls.update();
   if (pointer.pending && !anim && !planeDrag && !panDrag && !pinchDrag && !modActive() && !toolDrag && !rollDrag) updateHover();
-  if (dirty) {
+  // Preview.draw owns rendering while the Compete specimen borrows the canvas.
+  // Keep invalidations pending for Train instead of drawing every preview frame twice.
+  if (dirty && !previewing) {
     dirty = false;
     if (FULL_DPR > 1 && !slowGpu && !interactDpr) {
       const dt = now - lastFrameAt;

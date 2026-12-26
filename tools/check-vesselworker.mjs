@@ -59,7 +59,35 @@ if (!isMainThread) {
     assert.deepEqual(a.index.array, b.index.array);
     for (const key of ['position', 'normal']) assert.deepEqual(a.attributes[key].array, b.attributes[key].array);
   });
-  for (const coag of [synchronous, background]) coag.clear();
+  for (const coag of [synchronous, background]) {
+    const affected = new Set();
+    coag.tree.gone.forEach((gone, id) => { if (gone) affected.add(coag.tree.nodes[id].vessel); });
+    const unchanged = coag.parts.map((p) => ({ bvh: p.bvh, gone: p.gone }));
+    let changed = 0, disposed = 0;
+    coag.changed = () => changed++;
+    for (const k of affected) {
+      // A tool may have built a BVH on the trimmed mesh since the replay.
+      coag.parts[k].bvh = { trimmed: true };
+      coag.parts[k].mesh.geometry.addEventListener('dispose', () => disposed++);
+    }
+    coag.clear();
+    assert.equal(changed, 1, 'clear notifies once after restoring the meshes');
+    assert.equal(disposed, affected.size, 'each affected GPU geometry is invalidated once');
+    assert.deepEqual(coag.marks, []);
+    assert.ok(coag.tree.gone.every((v) => v === 0));
+    coag.parts.forEach((p, k) => {
+      const g = p.mesh.geometry, whole = coag.whole[k];
+      assert.equal(g.attributes.position, whole.position, 'clear reuses the original positions');
+      assert.equal(g.attributes.normal, whole.normal, 'clear reuses the original normals');
+      assert.equal(g.index, whole.index, 'clear reuses the original indices');
+      assert.equal(p.bvh, affected.has(k) ? null : unchanged[k].bvh);
+      assert.equal(p.gone, affected.has(k) ? false : unchanged[k].gone);
+    });
+    coag.clear();
+    assert.equal(changed, 1, 'a repeated clear does nothing');
+    assert.equal(disposed, affected.size);
+    coag.changed = null;
+  }
   equal(background, synchronous);
   await background.prepare();
   assert.equal(started, 1, 'a ready tree starts no additional worker');

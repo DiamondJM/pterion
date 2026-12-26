@@ -86,4 +86,56 @@ assert.ok(oldDraws > batchDraws);
 reference.clear(); batched.clear();
 assert.deepEqual(batched.tree.gone, reference.tree.gone);
 assert.deepEqual(batched.marks, []);
-console.log(`Loading checks passed; ${checked}/4 real operation files checked; vessel batch notifications ${oldDraws - 1} → ${batchDraws - 1}.`);
+
+// Immutable preview recordings may reuse whole-tree results. Partial live state must never
+// populate or consume that cache, and ordinary recordings can still be edited between uses.
+const ordinary = new Coagulation(parts()), remembered = new Coagulation(parts());
+ordinary.ready(); remembered.ready();
+let walks = 0;
+const coagulate = remembered.tree.coagulate;
+remembered.tree.coagulate = function(...args) { walks++; return coagulate.apply(this, args); };
+function sameReplay() {
+  assert.deepEqual(remembered.marks, ordinary.marks);
+  assert.deepEqual(remembered.tree.gone, ordinary.tree.gone);
+  ordinary.parts.forEach((p, k) => {
+    const q = remembered.parts[k];
+    assert.equal(q.gone, p.gone);
+    assert.deepEqual(q.mesh.geometry.index.array, p.mesh.geometry.index.array);
+    for (const key of ['position', 'normal']) assert.deepEqual(q.mesh.geometry.attributes[key].array, p.mesh.geometry.attributes[key].array);
+  });
+}
+const replay = (marks, remember = true) => {
+  walks = 0;
+  ordinary.apply(marks); remembered.apply(marks, { remember }); sameReplay();
+  return walks;
+};
+const clear = () => { ordinary.clear(); remembered.clear(); sameReplay(); };
+const immutable = (marks) => Object.freeze(marks.map(Object.freeze));
+const fixed = immutable([['artery-0', 16, 'fold'], ['artery-0', 210, 'cut'], ['artery-1', 360]]);
+const other = immutable([['artery-1', 16, 'fold']]), residual = immutable([['artery-0', 300]]);
+assert.ok(replay(fixed) > 0); clear();
+assert.equal(replay(fixed), 0, 'a repeated preview reuses its closure result'); clear();
+replay(other);
+assert.ok(replay(fixed) > 0, 'existing cuts prevent reuse of a whole-tree result'); clear();
+assert.equal(replay(fixed), 0, 'partial-state replay did not replace the cached whole result'); clear();
+replay(other);
+assert.ok(replay(residual) > 0); clear();
+assert.ok(replay(residual) > 0, 'a first replay over existing cuts was not cached'); clear();
+assert.equal(replay(residual), 0); clear();
+const undo = [ordinary, remembered].map((c) => c.close(c.parts[0], 160));
+assert.ok(undo.every(Boolean)); sameReplay();
+[ordinary, remembered].forEach((c, i) => c.reopen([undo[i].mark], undo[i].ids));
+sameReplay();
+assert.equal(replay(fixed), 0, 'live close and undo preserve immutable preview results'); clear();
+const mutable = [['artery-0', 120]];
+assert.ok(replay(mutable, false) > 0); clear();
+mutable[0][1] = 500;
+assert.ok(replay(mutable, false) > 0, 'ordinary replay observes changed mark contents'); clear();
+const empty = new Coagulation(parts()), invalid = [null, ['missing', 0], ['artery-0', 1.5]];
+empty.changed = () => assert.fail('invalid marks must not notify');
+for (let i = 0; i < 2; i++) {
+  empty.apply(invalid, { remember: true }); empty.apply([], { remember: true });
+  assert.equal(empty.tree, null, 'an empty cached result does not force tree construction');
+  assert.deepEqual(empty.marks, []);
+}
+console.log(`Loading checks passed; ${checked}/4 real operation files checked; vessel batch notifications ${oldDraws - 1} → ${batchDraws - 1}; immutable preview replay, live cuts, undo and mutable recordings.`);
